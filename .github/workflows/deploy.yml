@@ -39,9 +39,10 @@ jobs:
       cancel-in-progress: false
     env:
       TF_STATE_BUCKET: 521studios-infra-tfstate-242288027927
-      OIDC_ISSUER: https://lets-roll.staging.521studios.com
+      # cy73.24: staging user sign-in is on auth-service. LETS_ROLL_URL stays lets-roll
+      # (its /api/v1 GM check and the combat push).
+      OIDC_ISSUER: https://auth.staging.521studios.com
       LETS_ROLL_URL: https://lets-roll.staging.521studios.com
-      # we5k.2.6 end-to-end check: service tokens only. Not the cut-over; OIDC_ISSUER stays lets-roll.
       SVC_OIDC_ISSUER: https://auth.staging.521studios.com
     steps:
       - uses: actions/checkout@v6
