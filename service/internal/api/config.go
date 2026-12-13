@@ -88,7 +88,7 @@ func BuildConfig(ctx context.Context, envDefault string) (Config, error) {
 		cfg.PartyTreasure = partytreasure.New(url, awsCfg.Credentials, awsCfg.Region)
 	}
 	// we5k.2.3: off until lets-roll serves POST /api/v1/games/:id/eb_encounters
-	// (lets-roll-f6e). lets-roll is the OIDC issuer host.
+	// (lets-roll-f6e). It calls lets-roll at LETS_ROLL_URL, not the issuer.
 	if os.Getenv("LETS_ROLL_COMBAT_PUSH") == "true" {
 		push := combatpush.New(lrURL, env, awsCfg.Credentials, awsCfg.Region)
 		cfg.CombatPush = push
