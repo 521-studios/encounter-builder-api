@@ -274,6 +274,18 @@ type Exit struct {
 	DC    int    `json:"dc,omitempty"`
 }
 
+// Precondition gates running an encounter on another one (d886): A25's
+// Vampiric Mist appears only once the A11 haunt is defeated. AfterEncounterID
+// is a SOFT reference like Exit.ToEncounterID, and Note carries what the module
+// says ("after A11 is destroyed; its DC drops to 20"). Authoring only: EB shows
+// preconditions but doesn't stop the GM running the encounter. Like exits, a
+// blank row is a placeholder and isn't validated. (Not Gate: that's a treasure
+// pool's discovery check.)
+type Precondition struct {
+	AfterEncounterID string `json:"after_encounter_id,omitempty"`
+	Note             string `json:"note,omitempty"`
+}
+
 // Currency is the coin reward.
 type Currency struct {
 	CP int `json:"cp"`
@@ -446,6 +458,8 @@ type Encounter struct {
 	Challenges      []ChallengeItem `json:"challenges,omitempty"` // unified ordered list; supersedes the monsters/hazards/afflictions/skill_checks/challenge_blocks arrays above (migrated on the client)
 	Content         []ContentItem   `json:"content,omitempty"`    // the single ordered "Encounter" list; supersedes text_blocks + challenges + treasure/treasure_pools/xp_awards/rewards/currency (all migrated on the client)
 	Exits           []Exit          `json:"exits,omitempty"`
+	Preconditions   []Precondition  `json:"preconditions,omitempty"`
+	Repeats         string          `json:"repeats,omitempty"` // free text, e.g. "once per night" (d886)
 	Currency        Currency        `json:"currency"`
 	// PartyLevel/PartySize are the encounter's expected party level and PC count
 	// used for treasure/difficulty budgeting. nil means "inherit" — the client
@@ -969,6 +983,9 @@ type EncounterInput struct {
 	// CloseoutNotes is omit-keeps (nil leaves it): a client that predates it
 	// (an old cached SPA tab) must not wipe the GM's close-out notes on autosave.
 	CloseoutNotes *string `json:"closeout_notes,omitempty"`
+	// Preconditions/Repeats are omit-keeps (nil leaves them) for the same reason.
+	Preconditions *[]Precondition `json:"preconditions,omitempty"`
+	Repeats       *string         `json:"repeats,omitempty"`
 	// Status is honored only by update, and only among prepared/executing/complete/skipped
 	// (legacy draft/run accepted; release has its own endpoint). Empty means
 	// "leave unchanged".
