@@ -33,7 +33,7 @@ func (h *handler) markKill(w http.ResponseWriter, r *http.Request) {
 	enc.MarkKill(in.Key, model.Kill{Killed: in.Killed, At: now, Source: model.KillSourceEB})
 	enc.UpdatedAt = now
 	if err := h.cfg.Store.Put(r.Context(), enc); err != nil {
-		writeJSON(w, http.StatusInternalServerError, errBody("could not save encounter"))
+		writeSaveError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, presentEncounter(enc))
@@ -99,7 +99,7 @@ func (h *handler) killReports(w http.ResponseWriter, r *http.Request) {
 	if changed {
 		enc.UpdatedAt = now
 		if err := h.cfg.Store.Put(r.Context(), enc); err != nil {
-			writeJSON(w, http.StatusInternalServerError, errBody("could not save encounter"))
+			writeSaveError(w, err)
 			return
 		}
 	}

@@ -29,6 +29,10 @@ func compositeKey(k map[string]types.AttributeValue) string {
 }
 
 func (f *fakeDynamo) PutItem(_ context.Context, in *dynamodb.PutItemInput, _ ...func(*dynamodb.Options)) (*dynamodb.PutItemOutput, error) {
+	// The store's only condition is attribute_not_exists(released).
+	if in.ConditionExpression != nil && f.items[compositeKey(in.Item)]["released"] != nil {
+		return nil, &types.ConditionalCheckFailedException{}
+	}
 	f.items[compositeKey(in.Item)] = in.Item
 	return &dynamodb.PutItemOutput{}, nil
 }
@@ -106,6 +110,29 @@ func TestStore_PutGetRoundTrip(t *testing.T) {
 	gotJSON, _ := json.Marshal(got)
 	if string(wantJSON) != string(gotJSON) {
 		t.Fatalf("round trip mismatch:\n want %s\n got  %s", wantJSON, gotJSON)
+	}
+}
+
+// 554x: released is one-way at the store: a non-released Put over a released
+// item is refused, while a released Put (the push receipt) still lands.
+func TestStore_PutNeverUnreleases(t *testing.T) {
+	st := New(newFake(), "test-table")
+	ctx := context.Background()
+	enc := sampleEncounter()
+	enc.Status = model.StatusReleased
+	if err := st.Put(ctx, enc); err != nil {
+		t.Fatalf("release Put: %v", err)
+	}
+	if err := st.Put(ctx, enc); err != nil {
+		t.Fatalf("re-Put released: %v", err)
+	}
+	stale := enc
+	stale.Status = model.StatusComplete
+	if err := st.Put(ctx, stale); !errors.Is(err, ErrReleased) {
+		t.Fatalf("stale Put err = %v, want ErrReleased", err)
+	}
+	if got, _ := st.Get(ctx, enc.CampaignID, enc.ID); got.Status != model.StatusReleased {
+		t.Fatalf("status after stale Put = %q, want released", got.Status)
 	}
 }
 

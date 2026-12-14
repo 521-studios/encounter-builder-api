@@ -24,6 +24,9 @@ import (
 
 type memDynamo struct {
 	items map[string]map[string]types.AttributeValue
+	// afterGet, when set, runs once after the next GetItem: a write that lands
+	// between a handler's load and its Put.
+	afterGet func()
 }
 
 func newMem() *memDynamo {
@@ -33,11 +36,20 @@ func av(v types.AttributeValue) string            { return v.(*types.AttributeVa
 func ck(k map[string]types.AttributeValue) string { return av(k["pk"]) + "\x00" + av(k["sk"]) }
 
 func (m *memDynamo) PutItem(_ context.Context, in *dynamodb.PutItemInput, _ ...func(*dynamodb.Options)) (*dynamodb.PutItemOutput, error) {
+	// The store's only condition is attribute_not_exists(released).
+	if in.ConditionExpression != nil && m.items[ck(in.Item)]["released"] != nil {
+		return nil, &types.ConditionalCheckFailedException{}
+	}
 	m.items[ck(in.Item)] = in.Item
 	return &dynamodb.PutItemOutput{}, nil
 }
 func (m *memDynamo) GetItem(_ context.Context, in *dynamodb.GetItemInput, _ ...func(*dynamodb.Options)) (*dynamodb.GetItemOutput, error) {
-	return &dynamodb.GetItemOutput{Item: m.items[ck(in.Key)]}, nil
+	out := &dynamodb.GetItemOutput{Item: m.items[ck(in.Key)]}
+	if f := m.afterGet; f != nil {
+		m.afterGet = nil
+		f()
+	}
+	return out, nil
 }
 func (m *memDynamo) DeleteItem(_ context.Context, in *dynamodb.DeleteItemInput, _ ...func(*dynamodb.Options)) (*dynamodb.DeleteItemOutput, error) {
 	delete(m.items, ck(in.Key))
@@ -1024,6 +1036,32 @@ func TestUpdate_HappyPathAndStatusTransition(t *testing.T) {
 	// update may not jump straight to released
 	if rec = do(t, router, http.MethodPut, base, `{"name":"x","status":"released"}`); rec.Code != http.StatusBadRequest {
 		t.Fatalf("update->released = %d, want 400", rec.Code)
+	}
+}
+
+// 554x: a /release that commits between an autosave's load and its Put must not
+// be reverted: the Put is refused with 409 and the encounter stays released.
+func TestUpdate_ConcurrentReleaseIsNotReverted(t *testing.T) {
+	h, mem := newHandler(t, true, 0)
+	router := campaignRoutes(h)
+	rec := do(t, router, http.MethodPost, encPath, `{"name":"orig"}`)
+	var enc model.Encounter
+	_ = json.Unmarshal(rec.Body.Bytes(), &enc)
+	closeOut(t, h, enc.ID)
+
+	mem.afterGet = func() {
+		got, _ := h.cfg.Store.Get(context.Background(), "g1", enc.ID)
+		got.Status = model.StatusReleased
+		if err := h.cfg.Store.Put(context.Background(), got); err != nil {
+			t.Errorf("release put: %v", err)
+		}
+	}
+	if rec = do(t, router, http.MethodPut, encPath+"/"+enc.ID, `{"name":"autosave","status":"complete"}`); rec.Code != http.StatusConflict {
+		t.Fatalf("autosave over a concurrent release = %d, want 409; body=%s", rec.Code, rec.Body)
+	}
+	got, err := h.cfg.Store.Get(context.Background(), "g1", enc.ID)
+	if err != nil || got.Status != model.StatusReleased || got.Name != "orig" {
+		t.Fatalf("encounter after the race = %+v (err %v), want released and unchanged", got, err)
 	}
 }
 

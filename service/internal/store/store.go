@@ -21,6 +21,11 @@ import (
 // ErrNotFound is returned when an encounter doesn't exist.
 var ErrNotFound = errors.New("encounter not found")
 
+// ErrReleased is returned when a write would replace a released encounter with a
+// non-released copy (554x): e.g. an autosave that loaded the row just before a
+// concurrent /release committed.
+var ErrReleased = errors.New("encounter is released")
+
 // DynamoAPI is the subset of the DynamoDB client the store uses, so tests can
 // inject a fake.
 type DynamoAPI interface {
@@ -92,9 +97,30 @@ func decodePayload[T any](item map[string]types.AttributeValue) (T, error) {
 	return v, nil
 }
 
-// Put creates or replaces an encounter.
+// Put creates or replaces an encounter. Released is one-way: a released item
+// carries a top-level `released` attribute, and any non-released write is
+// conditional on its absence, so a stale load-modify-Put can't un-release it
+// (ErrReleased). Items released before this attribute existed aren't guarded,
+// but they fail every handler's load-time status check, and the race only
+// opens for a release that commits after deploy, which sets the attribute.
 func (s *Store) Put(ctx context.Context, enc model.Encounter) error {
-	return s.putPayload(ctx, s.key(enc.CampaignID, enc.ID), enc)
+	payload, err := json.Marshal(enc)
+	if err != nil {
+		return fmt.Errorf("store: marshal payload: %w", err)
+	}
+	in := &dynamodb.PutItemInput{TableName: aws.String(s.table), Item: s.key(enc.CampaignID, enc.ID)}
+	in.Item["payload"] = &types.AttributeValueMemberS{Value: string(payload)}
+	if enc.Status == model.StatusReleased {
+		in.Item["released"] = &types.AttributeValueMemberBOOL{Value: true}
+	} else {
+		in.ConditionExpression = aws.String("attribute_not_exists(released)")
+	}
+	_, err = s.db.PutItem(ctx, in)
+	var ccf *types.ConditionalCheckFailedException
+	if errors.As(err, &ccf) {
+		return ErrReleased
+	}
+	return err
 }
 
 // Get returns one encounter, or ErrNotFound.
