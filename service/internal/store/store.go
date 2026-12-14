@@ -113,7 +113,8 @@ func (s *Store) Put(ctx context.Context, enc model.Encounter) error {
 	if enc.Status == model.StatusReleased {
 		in.Item["released"] = &types.AttributeValueMemberBOOL{Value: true}
 	} else {
-		in.ConditionExpression = aws.String("attribute_not_exists(released)")
+		in.ConditionExpression = aws.String("attribute_not_exists(#released)")
+		in.ExpressionAttributeNames = map[string]string{"#released": "released"} // reserved-word safe
 	}
 	_, err = s.db.PutItem(ctx, in)
 	var ccf *types.ConditionalCheckFailedException

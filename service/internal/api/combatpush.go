@@ -83,7 +83,8 @@ func (h *handler) pushCombat(w http.ResponseWriter, r *http.Request) {
 		err = h.cfg.Store.Put(saveCtx, enc)
 	}
 	if errors.Is(err, store.ErrReleased) {
-		writeSaveError(w, err) // released mid-push: nothing left to record
+		// Released mid-push: the receipt can't be recorded on a released encounter.
+		writeJSON(w, http.StatusConflict, errBody("pushed to lets-roll, but the encounter was released meanwhile"))
 		return
 	}
 	if err != nil {
