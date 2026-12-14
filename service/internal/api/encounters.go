@@ -193,7 +193,7 @@ func (h *handler) updateEncounter(w http.ResponseWriter, r *http.Request) {
 	existing.UpdatedAt = now
 
 	if err := h.cfg.Store.Put(r.Context(), existing); err != nil {
-		writeJSON(w, http.StatusInternalServerError, errBody("could not save encounter"))
+		writeSaveError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, presentEncounter(existing))
@@ -304,6 +304,16 @@ func (h *handler) pushRelease(r *http.Request, enc *model.Encounter) {
 		slog.ErrorContext(ctx, "could not save release push result",
 			"encounter", enc.ID, "campaign", enc.CampaignID, "error", err)
 	}
+}
+
+// writeSaveError answers a failed encounter Put: 409 when a concurrent /release
+// committed after this request loaded the row (554x), else 500.
+func writeSaveError(w http.ResponseWriter, err error) {
+	if errors.Is(err, store.ErrReleased) {
+		writeJSON(w, http.StatusConflict, errBody("encounter was released meanwhile and can no longer be edited"))
+		return
+	}
+	writeJSON(w, http.StatusInternalServerError, errBody("could not save encounter"))
 }
 
 // loadEncounter fetches the path-addressed encounter, writing 404/500 and
