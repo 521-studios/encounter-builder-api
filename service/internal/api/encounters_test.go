@@ -1065,6 +1065,34 @@ func TestUpdate_ConcurrentReleaseIsNotReverted(t *testing.T) {
 	}
 }
 
+// d886: preconditions/repeats are set on create, kept when an update omits them
+// (an SPA tab cached from before them), and cleared by an explicit empty value.
+func TestPreconditionsAndRepeats(t *testing.T) {
+	h, _ := newHandler(t, true, 0)
+	router := campaignRoutes(h)
+	rec := do(t, router, http.MethodPost, encPath,
+		`{"name":"A25","preconditions":[{"after_encounter_id":"a11","note":"after A11 is destroyed"},{}],"repeats":"once per night"}`)
+	var enc model.Encounter
+	_ = json.Unmarshal(rec.Body.Bytes(), &enc)
+	if rec.Code != http.StatusCreated || len(enc.Preconditions) != 2 || enc.Preconditions[0].AfterEncounterID != "a11" || enc.Repeats != "once per night" {
+		t.Fatalf("create = %d %+v, want both preconditions (blank row kept) and repeats", rec.Code, enc)
+	}
+	base := encPath + "/" + enc.ID
+
+	rec = do(t, router, http.MethodPut, base, `{"name":"A25 renamed"}`)
+	_ = json.Unmarshal(rec.Body.Bytes(), &enc)
+	if len(enc.Preconditions) != 2 || enc.Repeats != "once per night" {
+		t.Fatalf("update without the fields wiped them: %+v", enc)
+	}
+
+	rec = do(t, router, http.MethodPut, base, `{"name":"A25","preconditions":[],"repeats":""}`)
+	var cleared model.Encounter
+	_ = json.Unmarshal(rec.Body.Bytes(), &cleared)
+	if len(cleared.Preconditions) != 0 || cleared.Repeats != "" {
+		t.Fatalf("explicit empty values didn't clear: %+v", cleared)
+	}
+}
+
 func TestUpdate_MissingIs404(t *testing.T) {
 	h, _ := newHandler(t, true, 0)
 	rec := do(t, campaignRoutes(h), http.MethodPut, encPath+"/nope", `{"name":"x"}`)
