@@ -382,3 +382,59 @@ func TestEncounterMapImage_Rejects(t *testing.T) {
 		t.Fatalf("create with image = %d, want 400", rec.Code)
 	}
 }
+
+// ugom.2: an image content item reuses the encounter's upload prefix; a new key is
+// checked and kept once, a blank key saves (picked later), and the URL is presented.
+func TestContentImage_KeepPresentAndReject(t *testing.T) {
+	router, fm, path, key := encMapFixture(t)
+	item := func(k string) string {
+		return `,"content":[{"id":"i1","type":"image","image":{"key":"` + k + `","caption":"The altar","alt":"a bloodstained altar","url":"/evil"}}]`
+	}
+
+	if code, _ := putEncounter(t, router, path, item("")); code != http.StatusOK {
+		t.Fatalf("blank key = %d, want 200 (not picked yet)", code)
+	}
+	code, enc := putEncounter(t, router, path, item(key))
+	if code != http.StatusOK {
+		t.Fatalf("set = %d", code)
+	}
+	img := enc.Content[0].Image
+	if img == nil || img.URL != "/"+key || img.Caption != "The altar" || img.Alt != "a bloodstained altar" {
+		t.Fatalf("presented image wrong: %+v", img)
+	}
+	if len(fm.cleared) != 1 || fm.cleared[0] != key {
+		t.Fatalf("new key must be checked and kept: cleared=%v", fm.cleared)
+	}
+	// Re-saving the same key doesn't touch storage again.
+	if code, _ := putEncounter(t, router, path, item(key)); code != http.StatusOK || len(fm.heads) != 1 {
+		t.Fatalf("resave = %d heads=%v, want 200 and no new HEAD", code, fm.heads)
+	}
+	// A completed image item leaves no gap.
+	if gaps := model.IncompleteContent(enc.Content); len(gaps) != 0 {
+		t.Fatalf("gaps = %+v, want none", gaps)
+	}
+
+	for _, bad := range []string{"maps/g1/ch1/a.png", "maps/g1/encounters/other/a.png", strings.Replace(key, "a.png", "missing.png", 1)} {
+		if code, _ := putEncounter(t, router, path, item(bad)); code != http.StatusBadRequest {
+			t.Fatalf("key %q = %d, want 400", bad, code)
+		}
+	}
+	gif := strings.Replace(key, "a.png", "b.gif", 1)
+	fm.objects[gif] = "image/gif"
+	if code, _ := putEncounter(t, router, path, item(gif)); code != http.StatusBadRequest {
+		t.Fatalf("gif = %d, want 400", code)
+	}
+	if code, _ := putEncounter(t, router, path, `,"content":[{"id":"i1","type":"image"}]`); code != http.StatusBadRequest {
+		t.Fatalf("missing payload = %d, want 400", code)
+	}
+	if rec := do(t, router, http.MethodPost, encPath, `{"name":"N"`+item(key)+`}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("create with an image = %d, want 400", rec.Code)
+	}
+}
+
+func TestContentImage_BlankKeyIsAGap(t *testing.T) {
+	gaps := model.IncompleteContent([]model.ContentItem{{ID: "i1", Type: model.ContentImage, Image: &model.ImageBlock{Caption: "x"}}})
+	if len(gaps) != 1 || gaps[0].Missing[0] != "image" {
+		t.Fatalf("gaps = %+v, want one 'image' gap", gaps)
+	}
+}
