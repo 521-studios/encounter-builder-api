@@ -22,7 +22,10 @@ import (
 // Compat serves the campaign-keyed API from modules and runs.
 type Compat struct {
 	*Store
-	resolved sync.Map // game id → binding; DEFAULT is write-once, so never stale
+	// resolved caches game id → binding; DEFAULT is write-once, so it's never stale.
+	// Concurrent map: cmd/local serves the same router under net/http, whose
+	// requests run concurrently (Lambda serves one invocation at a time).
+	resolved sync.Map
 }
 
 type binding struct{ module, run string }
