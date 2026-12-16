@@ -104,6 +104,12 @@ func (h *handler) createEncounter(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, errBody("map_image can only be set on an existing encounter"))
 		return
 	}
+	for _, c := range in.Content {
+		if c.Image != nil && c.Image.Key != "" {
+			writeJSON(w, http.StatusBadRequest, errBody("an image can only be uploaded to an existing encounter"))
+			return
+		}
+	}
 	if err := h.cfg.Store.Put(r.Context(), enc); err != nil {
 		writeJSON(w, http.StatusInternalServerError, errBody("could not save encounter"))
 		return
@@ -181,6 +187,7 @@ func (h *handler) updateEncounter(w http.ResponseWriter, r *http.Request) {
 	existing.Rewards = in.Rewards
 	existing.SkillChecks = in.SkillChecks
 	existing.Challenges = in.Challenges
+	before := existing.Content
 	existing.Content = in.Content
 	existing.Exits = in.Exits
 	existing.Currency = in.Currency
@@ -200,6 +207,9 @@ func (h *handler) updateEncounter(w http.ResponseWriter, r *http.Request) {
 		existing.MapRegion = in.MapRegion.Value
 	}
 	if !h.applyMapImage(w, r, &existing.MapImage, encounterMapKeyPrefix(existing.CampaignID, existing.ID), in.MapImage) {
+		return
+	}
+	if !h.keepContentImages(w, r, before, existing.Content, encounterMapKeyPrefix(existing.CampaignID, existing.ID)) {
 		return
 	}
 	existing.UpdatedAt = now

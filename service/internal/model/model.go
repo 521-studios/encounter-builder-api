@@ -395,7 +395,19 @@ const (
 	ContentCoin       ContentType = "coin"        // a coin drop (Currency amount)
 	ContentXPAward    ContentType = "xp_award"    // a non-combat XP award
 	ContentReward     ContentType = "reward"      // a non-treasure reward
+	ContentImage      ContentType = "image"       // an inline uploaded image (ugom.2)
 )
+
+// ImageBlock is the payload of an `image` content item: an image the GM uploaded
+// through the encounter's map-image upload URL, with an optional caption and alt
+// text. Key may be blank while the GM hasn't picked a file yet; a set key is checked
+// against storage on save. URL is read-only, added on the way out.
+type ImageBlock struct {
+	Key     string `json:"key,omitempty"`
+	URL     string `json:"url,omitempty"`
+	Caption string `json:"caption,omitempty"`
+	Alt     string `json:"alt,omitempty"`
+}
 
 // PoolHeader is the payload of a `pool` content item: a named treasure group with an
 // optional discovery Gate. Grouping is POSITIONAL — treasure/coin items following the
@@ -434,6 +446,7 @@ type ContentItem struct {
 	Coin       *CoinDrop     `json:"coin,omitempty"`
 	XPAward    *XPAward      `json:"xp_award,omitempty"`
 	Reward     *Reward       `json:"reward,omitempty"`
+	Image      *ImageBlock   `json:"image,omitempty"`
 }
 
 type Encounter struct {
@@ -763,7 +776,7 @@ var validChallengeTypes = map[ChallengeType]bool{
 var validContentTypes = map[ContentType]bool{
 	ContentMarkdown: true, ContentBoxText: true, ContentMonster: true, ContentHazard: true,
 	ContentAffliction: true, ContentSkillCheck: true, ContentPool: true, ContentTreasure: true,
-	ContentCoin: true, ContentXPAward: true, ContentReward: true,
+	ContentCoin: true, ContentXPAward: true, ContentReward: true, ContentImage: true,
 }
 
 // Per-payload validators, shared by the `content` list. Messages use a content[i]
@@ -883,6 +896,10 @@ func IncompleteContent(items []ContentItem) []ContentGap {
 						break
 					}
 				}
+			}
+		case ContentImage:
+			if c.Image == nil || blank(c.Image.Key) {
+				m = append(m, "image")
 			}
 		case ContentSkillCheck:
 			s := c.SkillCheck
@@ -1239,6 +1256,11 @@ func (in *EncounterInput) Validate() error {
 			if err := validateMonsterPayload(c.Monster, c.Type == ContentMonster, at); err != nil {
 				return err
 			}
+		case ContentImage:
+			if c.Image == nil {
+				return fmt.Errorf("%s: image requires an image payload", at)
+			}
+			c.Image.URL = "" // read-only
 		case ContentSkillCheck:
 			if c.SkillCheck == nil {
 				return fmt.Errorf("%s: skill_check requires a skill_check payload", at)

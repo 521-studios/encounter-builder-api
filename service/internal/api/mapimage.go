@@ -3,8 +3,10 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/521studios/encounter-builder-api/internal/maps"
 	"github.com/521studios/encounter-builder-api/internal/model"
@@ -95,35 +97,71 @@ func (h *handler) applyMapImage(w http.ResponseWriter, r *http.Request, cur **mo
 		writeJSON(w, http.StatusBadRequest, errBody(err.Error()))
 		return false
 	}
-	if *cur == nil || (*cur).Key != img.Key {
-		if h.cfg.Maps == nil {
-			writeJSON(w, http.StatusServiceUnavailable, errBody("map uploads are not configured"))
-			return false
-		}
-		ct, err := h.cfg.Maps.ContentType(r.Context(), img.Key)
-		if errors.Is(err, maps.ErrNotFound) {
-			writeJSON(w, http.StatusBadRequest, errBody("map_image.key has not been uploaded"))
-			return false
-		}
-		if err != nil {
-			slog.Error("head map image", "key", img.Key, "err", err)
-			writeJSON(w, http.StatusBadGateway, errBody("could not check map image"))
-			return false
-		}
-		if _, ok := mapImageExt[ct]; !ok {
-			writeJSON(w, http.StatusBadRequest, errBody("map_image.key is not a png, jpeg or webp image"))
-			return false
-		}
-		if err := h.cfg.Maps.ClearPending(r.Context(), img.Key); err != nil {
-			slog.Error("clear map image pending tag", "key", img.Key, "err", err)
-			writeJSON(w, http.StatusBadGateway, errBody("could not keep map image"))
-			return false
-		}
+	if (*cur == nil || (*cur).Key != img.Key) && !h.keepUpload(w, r, img.Key, "map_image.key") {
+		return false
 	}
 	// ponytail: a replaced or removed image's old object stays in the bucket (and so
 	// does a deleted chapter's or encounter's). Add a DeleteObject here and in the
 	// delete handlers if storage cost ever matters.
 	*cur = &img
+	return true
+}
+
+// keepUpload checks that a newly referenced upload exists with an image content type
+// and clears its pending tag so lifecycle keeps it. field names the key in errors. On
+// failure it writes the error response and returns false.
+func (h *handler) keepUpload(w http.ResponseWriter, r *http.Request, key, field string) bool {
+	if h.cfg.Maps == nil {
+		writeJSON(w, http.StatusServiceUnavailable, errBody("map uploads are not configured"))
+		return false
+	}
+	ct, err := h.cfg.Maps.ContentType(r.Context(), key)
+	if errors.Is(err, maps.ErrNotFound) {
+		writeJSON(w, http.StatusBadRequest, errBody(field+" has not been uploaded"))
+		return false
+	}
+	if err != nil {
+		slog.Error("head uploaded image", "key", key, "err", err)
+		writeJSON(w, http.StatusBadGateway, errBody("could not check image"))
+		return false
+	}
+	if _, ok := mapImageExt[ct]; !ok {
+		writeJSON(w, http.StatusBadRequest, errBody(field+" is not a png, jpeg or webp image"))
+		return false
+	}
+	if err := h.cfg.Maps.ClearPending(r.Context(), key); err != nil {
+		slog.Error("clear upload pending tag", "key", key, "err", err)
+		writeJSON(w, http.StatusBadGateway, errBody("could not keep image"))
+		return false
+	}
+	return true
+}
+
+// keepContentImages checks every image content item whose key wasn't already on the
+// encounter (ugom.2): it must sit directly under the encounter's upload prefix (the
+// same presigned upload the room image uses) and pass keepUpload. A blank key is an
+// image not picked yet and is left for the completeness gate.
+func (h *handler) keepContentImages(w http.ResponseWriter, r *http.Request, before, after []model.ContentItem, prefix string) bool {
+	known := map[string]bool{}
+	for _, c := range before {
+		if c.Image != nil && c.Image.Key != "" {
+			known[c.Image.Key] = true
+		}
+	}
+	for i, c := range after {
+		if c.Type != model.ContentImage || c.Image == nil || c.Image.Key == "" || known[c.Image.Key] {
+			continue
+		}
+		field := fmt.Sprintf("content[%d].image.key", i)
+		if name, ok := strings.CutPrefix(c.Image.Key, prefix); !ok || name == "" || strings.Contains(name, "/") {
+			writeJSON(w, http.StatusBadRequest, errBody(field+" must be an object directly under "+prefix))
+			return false
+		}
+		if !h.keepUpload(w, r, c.Image.Key, field) {
+			return false
+		}
+		known[c.Image.Key] = true
+	}
 	return true
 }
 
@@ -145,6 +183,19 @@ func presentChapter(ch model.Chapter) model.Chapter {
 
 func presentEncounter(enc model.Encounter) model.Encounter {
 	enc.MapImage = presentMapImage(enc.MapImage)
+	if len(enc.Content) > 0 {
+		// Copy before adding URLs: the slice is shared with the stored encounter.
+		content := make([]model.ContentItem, len(enc.Content))
+		copy(content, enc.Content)
+		for i, c := range content {
+			if c.Image != nil && c.Image.Key != "" {
+				img := *c.Image
+				img.URL = "/" + img.Key
+				content[i].Image = &img
+			}
+		}
+		enc.Content = content
+	}
 	enc.Status = enc.Status.Canonical() // stored rows may still say draft/run
 	return enc
 }
