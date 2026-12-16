@@ -95,7 +95,7 @@ func TestForwardCopiesAndIsIdempotent(t *testing.T) {
 	orig := seed(t, st)
 	g := Game{ID: "42", GMSub: "u7", Name: "Abomination Vaults"}
 
-	dry, err := Forward(ctx, st, g, false)
+	dry, err := Forward(ctx, st, g, false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +106,7 @@ func TestForwardCopiesAndIsIdempotent(t *testing.T) {
 		t.Fatal("dry run wrote items")
 	}
 
-	rep, err := Forward(ctx, st, g, true)
+	rep, err := Forward(ctx, st, g, true, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +164,10 @@ func TestForwardCopiesAndIsIdempotent(t *testing.T) {
 		t.Fatalf("campaign items = %d", db.count("CAMPAIGN#42\x00"))
 	}
 
-	again, err := Forward(ctx, st, g, true)
+	if _, err := Forward(ctx, st, g, true, false); err == nil {
+		t.Fatal("a forward write to a migrated game must need force")
+	}
+	again, err := Forward(ctx, st, g, true, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +180,7 @@ func TestForwardCopiesAndIsIdempotent(t *testing.T) {
 
 	// Deleted from the campaign after the copy: the module keeps it, and the report lists it.
 	_ = st.Delete(ctx, "42", "a2")
-	gone, _ := Forward(ctx, st, g, false)
+	gone, _ := Forward(ctx, st, g, false, false)
 	if len(gone.ModuleOnly) != 1 || !strings.HasPrefix(gone.ModuleOnly[0], "encounter a2") {
 		t.Fatalf("module-only = %v", gone.ModuleOnly)
 	}
@@ -187,7 +190,7 @@ func TestForwardCopiesAndIsIdempotent(t *testing.T) {
 	upd := orig[0]
 	upd.Name, upd.UpdatedAt = "A1 renamed", t0.Add(time.Hour)
 	_ = st.Put(ctx, upd)
-	late, _ := Forward(ctx, st, g, true)
+	late, _ := Forward(ctx, st, g, true, true)
 	if late.Encounters != 1 || late.Progress != 1 {
 		t.Fatalf("late write report: %+v", late)
 	}
@@ -201,7 +204,7 @@ func TestReverseWritesNewerModuleStateBack(t *testing.T) {
 	db := &mem{items: map[string]map[string]types.AttributeValue{}}
 	st := store.New(db, "t")
 	seed(t, st)
-	if _, err := Forward(ctx, st, Game{ID: "42", GMSub: "u7"}, true); err != nil {
+	if _, err := Forward(ctx, st, Game{ID: "42", GMSub: "u7"}, true, false); err != nil {
 		t.Fatal(err)
 	}
 	mid, rid := IDs("42")

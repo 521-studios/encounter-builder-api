@@ -60,10 +60,18 @@ func newer(src, dst time.Time) bool { return src.After(dst) }
 
 // Forward copies one game's CAMPAIGN# items into its module and run. write=false
 // only counts.
-func Forward(ctx context.Context, st *store.Store, g Game, write bool) (Report, error) {
+//
+// Once a game has a DEFAULT run its API serves from the module/run layout, and a
+// forward write would bring back, from the frozen CAMPAIGN# items, anything deleted
+// through the app since. So writing to such a game needs force: only for the
+// planned rerun right after the switch deploys.
+func Forward(ctx context.Context, st *store.Store, g Game, write, force bool) (Report, error) {
 	rep := Report{Game: g.ID}
 	moduleID, runID := IDs(g.ID)
 	if def, err := st.DefaultRun(ctx, g.ID); err == nil {
+		if write && !force {
+			return rep, fmt.Errorf("game %s is already migrated (run %s); a forward write would restore deleted encounters. Use -pointers, or -force for the rerun right after the switch", g.ID, def)
+		}
 		run, err := st.GetRun(ctx, def)
 		if err != nil {
 			return rep, fmt.Errorf("default run %s: %w", def, err)
