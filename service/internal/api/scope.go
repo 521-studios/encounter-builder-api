@@ -73,21 +73,17 @@ func (h *handler) requireModuleOwner(next http.Handler) http.Handler {
 	})
 }
 
-// loadModule fetches the path's module, answering 404 when it doesn't exist and
-// 403 when the caller doesn't own it.
+// loadModule fetches the path's module. A module the caller doesn't own is a 404,
+// the same as one that doesn't exist (as lets-roll answers), so ids don't leak.
 func (h *handler) loadModule(w http.ResponseWriter, r *http.Request) (model.Module, bool) {
 	m, err := h.cfg.Store.GetModule(r.Context(), chi.URLParam(r, "moduleID"))
-	if errors.Is(err, store.ErrNotFound) {
+	if errors.Is(err, store.ErrNotFound) || (err == nil && m.OwnerSub != auth.Subject(r.Context())) {
 		writeJSON(w, http.StatusNotFound, errBody("module not found"))
-		return m, false
+		return model.Module{}, false
 	}
 	if err != nil {
 		slog.ErrorContext(r.Context(), "load module", "module", chi.URLParam(r, "moduleID"), "error", err)
 		writeJSON(w, http.StatusInternalServerError, errBody("could not load module"))
-		return m, false
-	}
-	if m.OwnerSub != auth.Subject(r.Context()) {
-		writeJSON(w, http.StatusForbidden, errBody("only the module's owner can change it"))
 		return m, false
 	}
 	return m, true

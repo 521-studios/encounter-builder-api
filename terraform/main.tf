@@ -219,6 +219,9 @@ data "aws_iam_policy_document" "dynamo" {
       "dynamodb:UpdateItem",
       "dynamodb:DeleteItem",
       "dynamodb:Query",
+      # oxgu.1: a module-encounter delete is one transaction with a condition
+      # check on every other run's progress (released receipts keep it).
+      "dynamodb:ConditionCheckItem",
     ]
     resources = [
       aws_dynamodb_table.encounters.arn,

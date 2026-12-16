@@ -49,11 +49,20 @@ func (m *memDynamo) PutItem(_ context.Context, in *dynamodb.PutItemInput, _ ...f
 	return &dynamodb.PutItemOutput{}, nil
 }
 func (m *memDynamo) TransactWriteItems(_ context.Context, in *dynamodb.TransactWriteItemsInput, _ ...func(*dynamodb.Options)) (*dynamodb.TransactWriteItemsOutput, error) {
+	// All-or-nothing: check every condition (only the released guard is sent) first.
 	reasons := make([]types.CancellationReason, len(in.TransactItems))
 	failed := false
-	for i, it := range in.TransactItems { // all-or-nothing: check every condition first
+	for i, it := range in.TransactItems {
+		var k map[string]types.AttributeValue
+		var cond *string
+		switch {
+		case it.Put != nil:
+			k, cond = it.Put.Item, it.Put.ConditionExpression
+		case it.ConditionCheck != nil:
+			k, cond = it.ConditionCheck.Key, it.ConditionCheck.ConditionExpression
+		}
 		code := "None"
-		if it.Put.ConditionExpression != nil && m.items[ck(it.Put.Item)]["released"] != nil {
+		if cond != nil && m.items[ck(k)]["released"] != nil {
 			code, failed = "ConditionalCheckFailed", true
 		}
 		reasons[i] = types.CancellationReason{Code: aws.String(code)}
@@ -62,7 +71,12 @@ func (m *memDynamo) TransactWriteItems(_ context.Context, in *dynamodb.TransactW
 		return nil, &types.TransactionCanceledException{CancellationReasons: reasons}
 	}
 	for _, it := range in.TransactItems {
-		m.items[ck(it.Put.Item)] = it.Put.Item
+		switch {
+		case it.Put != nil:
+			m.items[ck(it.Put.Item)] = it.Put.Item
+		case it.Delete != nil:
+			delete(m.items, ck(it.Delete.Key))
+		}
 	}
 	return &dynamodb.TransactWriteItemsOutput{}, nil
 }

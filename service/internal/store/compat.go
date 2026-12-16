@@ -181,34 +181,46 @@ func (c *Compat) List(ctx context.Context, sc Scope) ([]model.Encounter, error) 
 
 // Delete removes a module encounter (and, with a run in scope, that run's progress
 // for it). Refused with ErrInUse while any other run of the module has released it,
-// so a receipt never loses its encounter.
+// so a receipt never loses its encounter: the delete is one transaction with a
+// condition check on every other run's progress, so a release racing it can't slip
+// between the check and the delete.
 func (c *Compat) Delete(ctx context.Context, sc Scope, id string) error {
 	runs, err := c.ListModuleRuns(ctx, sc.Module)
 	if err != nil {
 		return err
 	}
-	var released []string
+	tx := []types.TransactWriteItem{{Delete: &types.Delete{TableName: aws.String(c.table), Key: key(modulePK(sc.Module), skPrefix+id)}}}
+	if sc.Run != "" {
+		tx = append(tx, types.TransactWriteItem{Delete: &types.Delete{TableName: aws.String(c.table), Key: key(runPK(sc.Run), progressSK+id)}})
+	}
+	var others []string
 	for _, run := range runs {
 		if run == sc.Run {
 			continue
 		}
-		p, err := c.GetProgress(ctx, run, id)
-		if err == nil && p.Status == model.StatusReleased {
-			released = append(released, run)
-		} else if err != nil && !errors.Is(err, ErrNotFound) {
-			return err
-		}
+		others = append(others, run)
+		tx = append(tx, types.TransactWriteItem{ConditionCheck: &types.ConditionCheck{
+			TableName:                aws.String(c.table),
+			Key:                      key(runPK(run), progressSK+id),
+			ConditionExpression:      aws.String("attribute_not_exists(#released)"),
+			ExpressionAttributeNames: map[string]string{"#released": "released"},
+		}})
 	}
-	if len(released) > 0 {
-		return &ErrInUse{Runs: released}
-	}
-	if err := c.DeleteModuleEncounter(ctx, sc.Module, id); err != nil {
+	err = c.transact(ctx, tx...)
+	var tce *types.TransactionCanceledException
+	if !errors.As(err, &tce) {
 		return err
 	}
-	if sc.Run == "" {
-		return nil
+	var released []string
+	for i, r := range tce.CancellationReasons {
+		if j := i - (len(tx) - len(others)); j >= 0 && aws.ToString(r.Code) == "ConditionalCheckFailed" {
+			released = append(released, others[j])
+		}
 	}
-	return c.DeleteProgress(ctx, sc.Run, id)
+	if len(released) == 0 {
+		return err
+	}
+	return &ErrInUse{Runs: released}
 }
 
 func (c *Compat) PutChapter(ctx context.Context, sc Scope, ch model.Chapter) error {

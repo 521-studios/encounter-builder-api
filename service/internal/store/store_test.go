@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/521studios/encounter-builder-api/internal/model"
+	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 )
@@ -44,20 +45,34 @@ func (f *fakeDynamo) PutItem(_ context.Context, in *dynamodb.PutItemInput, _ ...
 // TransactWriteItems applies puts all-or-nothing; the only condition sent is the
 // released guard.
 func (f *fakeDynamo) TransactWriteItems(_ context.Context, in *dynamodb.TransactWriteItemsInput, _ ...func(*dynamodb.Options)) (*dynamodb.TransactWriteItemsOutput, error) {
+	// All-or-nothing: check every condition (only the released guard is sent) first.
 	reasons := make([]types.CancellationReason, len(in.TransactItems))
 	failed := false
 	for i, it := range in.TransactItems {
+		var k map[string]types.AttributeValue
+		var cond *string
+		switch {
+		case it.Put != nil:
+			k, cond = it.Put.Item, it.Put.ConditionExpression
+		case it.ConditionCheck != nil:
+			k, cond = it.ConditionCheck.Key, it.ConditionCheck.ConditionExpression
+		}
 		code := "None"
-		if it.Put.ConditionExpression != nil && f.items[compositeKey(it.Put.Item)]["released"] != nil {
+		if cond != nil && f.items[compositeKey(k)]["released"] != nil {
 			code, failed = "ConditionalCheckFailed", true
 		}
-		reasons[i] = types.CancellationReason{Code: &code}
+		reasons[i] = types.CancellationReason{Code: aws.String(code)}
 	}
 	if failed {
 		return nil, &types.TransactionCanceledException{CancellationReasons: reasons}
 	}
 	for _, it := range in.TransactItems {
-		f.items[compositeKey(it.Put.Item)] = it.Put.Item
+		switch {
+		case it.Put != nil:
+			f.items[compositeKey(it.Put.Item)] = it.Put.Item
+		case it.Delete != nil:
+			delete(f.items, compositeKey(it.Delete.Key))
+		}
 	}
 	return &dynamodb.TransactWriteItemsOutput{}, nil
 }

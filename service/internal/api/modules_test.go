@@ -68,8 +68,8 @@ func TestModules_CRUDAndOwnership(t *testing.T) {
 		{http.MethodPost, base + "/chapters", `{"name":"One"}`},
 		{http.MethodGet, base + "/settings", ""},
 	} {
-		if rec := do(t, other, c.method, c.path, c.body); rec.Code != http.StatusForbidden {
-			t.Errorf("%s %s by a non-owner = %d, want 403", c.method, c.path, rec.Code)
+		if rec := do(t, other, c.method, c.path, c.body); rec.Code != http.StatusNotFound {
+			t.Errorf("%s %s by a non-owner = %d, want 404", c.method, c.path, rec.Code)
 		}
 	}
 	if rec := do(t, me, http.MethodGet, "/api/app/modules/nope", ""); rec.Code != http.StatusNotFound {
