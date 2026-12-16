@@ -50,6 +50,12 @@ func (h *handler) requireGM(next http.Handler) http.Handler {
 			writeJSON(w, http.StatusForbidden, errBody("only the GM can manage encounters"))
 			return
 		}
+		// oxgu.1: the campaign's data lives in a module + run; a GM's first visit makes them.
+		if err := h.cfg.Store.Ensure(r.Context(), campaignID, auth.Subject(r.Context()), game.Name); err != nil {
+			slog.ErrorContext(r.Context(), "requireGM: ensure module/run failed", "campaign", campaignID, "error", err)
+			writeJSON(w, http.StatusInternalServerError, errBody("could not open campaign"))
+			return
+		}
 		next.ServeHTTP(w, r)
 	})
 }

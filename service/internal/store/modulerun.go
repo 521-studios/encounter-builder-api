@@ -10,6 +10,8 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -237,4 +239,36 @@ func (s *Store) GetProgress(ctx context.Context, runID, encounterID string) (mod
 
 func (s *Store) ListProgress(ctx context.Context, runID string) ([]model.Progress, error) {
 	return listItems[model.Progress](ctx, s, runPK(runID), progressSK)
+}
+
+func (s *Store) del(ctx context.Context, pk, sk string) error {
+	_, err := s.db.DeleteItem(ctx, &dynamodb.DeleteItemInput{TableName: aws.String(s.table), Key: key(pk, sk)})
+	return err
+}
+
+func (s *Store) GetModuleChapter(ctx context.Context, moduleID, id string) (model.Chapter, error) {
+	return getItem[model.Chapter](ctx, s, modulePK(moduleID), chapterSKPrefix+id)
+}
+
+func (s *Store) DeleteModuleChapter(ctx context.Context, moduleID, id string) error {
+	return s.del(ctx, modulePK(moduleID), chapterSKPrefix+id)
+}
+
+func (s *Store) DeleteModuleEncounter(ctx context.Context, moduleID, id string) error {
+	return s.del(ctx, modulePK(moduleID), skPrefix+id)
+}
+
+func (s *Store) DeleteProgress(ctx context.Context, runID, encounterID string) error {
+	return s.del(ctx, runPK(runID), progressSK+encounterID)
+}
+
+// DerivedIDs is the module and run a lets-roll game's campaign maps to when the
+// migration or a first compat visit creates them. Deterministic, so both (and a
+// rerun, or a run that died between writes) land on the same partitions.
+func DerivedIDs(gameID string) (moduleID, runID string) {
+	h := func(kind string) string {
+		sum := sha256.Sum256([]byte("eb-" + kind + ":" + gameID))
+		return hex.EncodeToString(sum[:16])
+	}
+	return h("module"), h("run")
 }

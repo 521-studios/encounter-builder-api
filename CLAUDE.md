@@ -53,6 +53,15 @@ the combat push sends EB's client-credentials token (scope `lr:eb-push`,
 in `X-Service-Token` and the GM's token in `X-Access-Token`, instead of the STS
 identity. If that secret can't be read, the push stays off.
 
+## Storage (oxgu.1)
+One DynamoDB table. Authored content lives in `MODULE#<id>` (META, ENCOUNTER#,
+CHAPTER#, SETTINGS) and play state in `RUN#<id>` (META, PROGRESS#<eid>). The
+`/campaigns/{game_id}` routes go through `store.Compat`, which resolves the game
+via `LRGAME#<game_id>/DEFAULT` and splits or merges each encounter
+(`model.SplitEncounter`/`MergeEncounter`). The GM gate's `Ensure` creates the module
+and run on a GM's first visit. The old `CAMPAIGN#<game_id>` items are kept read-only
+for `cmd/migrate` and its `-reverse` rollback. Plan: docs/plans/oxgu1-module-run-split.md.
+
 ## Dev
 ```bash
 docker compose up                        # Air hot-reload on :8090

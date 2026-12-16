@@ -41,8 +41,21 @@ func (f *fakeDynamo) PutItem(_ context.Context, in *dynamodb.PutItemInput, _ ...
 	return &dynamodb.PutItemOutput{}, nil
 }
 
-// TransactWriteItems applies unconditional puts (all the store sends).
+// TransactWriteItems applies puts all-or-nothing; the only condition sent is the
+// released guard.
 func (f *fakeDynamo) TransactWriteItems(_ context.Context, in *dynamodb.TransactWriteItemsInput, _ ...func(*dynamodb.Options)) (*dynamodb.TransactWriteItemsOutput, error) {
+	reasons := make([]types.CancellationReason, len(in.TransactItems))
+	failed := false
+	for i, it := range in.TransactItems {
+		code := "None"
+		if it.Put.ConditionExpression != nil && f.items[compositeKey(it.Put.Item)]["released"] != nil {
+			code, failed = "ConditionalCheckFailed", true
+		}
+		reasons[i] = types.CancellationReason{Code: &code}
+	}
+	if failed {
+		return nil, &types.TransactionCanceledException{CancellationReasons: reasons}
+	}
 	for _, it := range in.TransactItems {
 		f.items[compositeKey(it.Put.Item)] = it.Put.Item
 	}

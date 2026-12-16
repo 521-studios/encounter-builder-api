@@ -130,6 +130,18 @@ func TestForwardCopiesAndIsIdempotent(t *testing.T) {
 			t.Fatalf("merged %s differs:\n got %+v\nwant %+v", want.ID, got, want)
 		}
 	}
+	// After the switch the API reads through store.Compat: every migrated encounter
+	// must come back exactly as the old store served it.
+	compat := store.NewCompat(db, "t")
+	for _, want := range orig {
+		got, err := compat.Get(ctx, "42", want.ID)
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("compat %s = %+v, %v\nwant %+v", want.ID, got, err, want)
+		}
+	}
+	if chs, _ := compat.ListChapters(ctx, "42"); len(chs) != 1 || chs[0].CampaignID != "42" {
+		t.Fatalf("compat chapters = %+v", chs)
+	}
 	if db.count("CAMPAIGN#42\x00") != 4 { // 2 encounters, 1 chapter, settings: untouched
 		t.Fatalf("campaign items = %d", db.count("CAMPAIGN#42\x00"))
 	}

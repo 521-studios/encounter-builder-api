@@ -15,6 +15,7 @@ import (
 	"github.com/521studios/encounter-builder-api/internal/model"
 	"github.com/521studios/encounter-builder-api/internal/partytreasure"
 	"github.com/521studios/encounter-builder-api/internal/store"
+	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 	"github.com/go-chi/chi/v5"
@@ -36,12 +37,34 @@ func av(v types.AttributeValue) string            { return v.(*types.AttributeVa
 func ck(k map[string]types.AttributeValue) string { return av(k["pk"]) + "\x00" + av(k["sk"]) }
 
 func (m *memDynamo) PutItem(_ context.Context, in *dynamodb.PutItemInput, _ ...func(*dynamodb.Options)) (*dynamodb.PutItemOutput, error) {
-	// The store's only condition is attribute_not_exists(released).
-	if in.ConditionExpression != nil && m.items[ck(in.Item)]["released"] != nil {
-		return nil, &types.ConditionalCheckFailedException{}
+	// Conditions: attribute_not_exists(#released) (the released guard) or
+	// attribute_not_exists(pk) (create-only).
+	if c := in.ConditionExpression; c != nil {
+		cur := m.items[ck(in.Item)]
+		if (strings.Contains(*c, "(pk)") && cur != nil) || cur["released"] != nil {
+			return nil, &types.ConditionalCheckFailedException{}
+		}
 	}
 	m.items[ck(in.Item)] = in.Item
 	return &dynamodb.PutItemOutput{}, nil
+}
+func (m *memDynamo) TransactWriteItems(_ context.Context, in *dynamodb.TransactWriteItemsInput, _ ...func(*dynamodb.Options)) (*dynamodb.TransactWriteItemsOutput, error) {
+	reasons := make([]types.CancellationReason, len(in.TransactItems))
+	failed := false
+	for i, it := range in.TransactItems { // all-or-nothing: check every condition first
+		code := "None"
+		if it.Put.ConditionExpression != nil && m.items[ck(it.Put.Item)]["released"] != nil {
+			code, failed = "ConditionalCheckFailed", true
+		}
+		reasons[i] = types.CancellationReason{Code: aws.String(code)}
+	}
+	if failed {
+		return nil, &types.TransactionCanceledException{CancellationReasons: reasons}
+	}
+	for _, it := range in.TransactItems {
+		m.items[ck(it.Put.Item)] = it.Put.Item
+	}
+	return &dynamodb.TransactWriteItemsOutput{}, nil
 }
 func (m *memDynamo) GetItem(_ context.Context, in *dynamodb.GetItemInput, _ ...func(*dynamodb.Options)) (*dynamodb.GetItemOutput, error) {
 	out := &dynamodb.GetItemOutput{Item: m.items[ck(in.Key)]}
@@ -113,7 +136,7 @@ func newHandler(t *testing.T, amGM bool, status int) (*handler, *memDynamo) {
 	mem := newMem()
 	return &handler{cfg: Config{
 		Env:      "test",
-		Store:    store.New(mem, "t"),
+		Store:    store.NewCompat(mem, "t"),
 		LetsRoll: letsroll.New(srv.URL),
 	}}, mem
 }
@@ -1350,7 +1373,7 @@ func (e errorString) Error() string { return string(e) }
 func TestHandlers_StoreErrorsAre500(t *testing.T) {
 	srv := gmServer(t, true, 0)
 	t.Cleanup(srv.Close)
-	h := &handler{cfg: Config{Env: "test", Store: store.New(errDynamo{}, "t"), LetsRoll: letsroll.New(srv.URL)}}
+	h := &handler{cfg: Config{Env: "test", Store: store.NewCompat(errDynamo{}, "t"), LetsRoll: letsroll.New(srv.URL)}}
 	router := campaignRoutes(h)
 
 	cases := map[string]struct {
@@ -1467,6 +1490,9 @@ func TestUpdate_LifecycleAndCloseout(t *testing.T) {
 func TestGet_PresentsLegacyStatus(t *testing.T) {
 	h, _ := newHandler(t, true, 0)
 	now := time.Now().UTC()
+	if err := h.cfg.Store.Ensure(context.Background(), "g1", "gm", "Test"); err != nil { // as the GM gate would
+		t.Fatal(err)
+	}
 	for legacy, want := range map[string]model.Status{"draft": model.StatusPrepared, "run": model.StatusExecuting} {
 		id := "old-" + legacy
 		if err := h.cfg.Store.Put(context.Background(), model.Encounter{ID: id, CampaignID: "g1", Name: "Old", Status: model.Status(legacy), CreatedAt: now, UpdatedAt: now}); err != nil {

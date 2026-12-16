@@ -9,8 +9,6 @@ package migrate
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"time"
@@ -55,15 +53,8 @@ func (r Report) String() string {
 	return s
 }
 
-// IDs derives a migrated game's module and run ids, so a rerun (or a run that
-// died between writes) lands on the same partitions instead of making orphans.
-func IDs(gameID string) (moduleID, runID string) {
-	h := func(kind string) string {
-		sum := sha256.Sum256([]byte("eb-" + kind + ":" + gameID))
-		return hex.EncodeToString(sum[:16])
-	}
-	return h("module"), h("run")
-}
+// IDs is store.DerivedIDs: the module and run a game's campaign migrates into.
+func IDs(gameID string) (moduleID, runID string) { return store.DerivedIDs(gameID) }
 
 func newer(src, dst time.Time) bool { return src.After(dst) }
 
