@@ -46,6 +46,34 @@ func TestMonstersFrom_ExpandsCountAndSkipsNonMonsters(t *testing.T) {
 	}
 }
 
+// q9o4: lets-roll accepts only template layers in modifications, so hzg8's
+// instance_overrides entry (and anything else without a template_game_id) is
+// dropped from the pushed ref; template layers keep their order.
+func TestMonstersFrom_PushesOnlyTemplateLayers(t *testing.T) {
+	mods := []json.RawMessage{
+		json.RawMessage(`{"template_game_id":"elite"}`),
+		json.RawMessage(`{"template_game_id":"  "}`),
+		json.RawMessage(`{"template_game_id":"undead"}`),
+		json.RawMessage(`{"instance_overrides":{"pronouns":"she/her","initiative":"Stealth +9"}}`),
+	}
+	stored := model.ContentRef{GameID: "gob", Modifications: mods}
+	enc := model.Encounter{Content: []model.ContentItem{
+		{ID: "a", Type: model.ContentMonster, Monster: &model.MonsterEntry{Ref: stored, Count: 1}},
+		{ID: "b", Type: model.ContentMonster, Monster: &model.MonsterEntry{Ref: model.ContentRef{GameID: "wolf", Modifications: mods[3:]}, Count: 1}},
+	}}
+	got, _ := MonstersFrom(enc)
+	b, _ := json.Marshal(got[0].Ref)
+	if string(b) != `{"game_id":"gob","modifications":[{"template_game_id":"elite"},{"template_game_id":"undead"}]}` {
+		t.Fatalf("pushed ref = %s", b)
+	}
+	if b, _ := json.Marshal(got[1].Ref); string(b) != `{"game_id":"wolf"}` {
+		t.Fatalf("overrides-only ref = %s, want no modifications key", b)
+	}
+	if len(stored.Modifications) != 4 || string(stored.Modifications[3]) != string(mods[3]) {
+		t.Fatalf("stored ref was changed: %s", stored.Modifications)
+	}
+}
+
 // The push carries a decodable presigned STS GetCallerIdentity whose SIGNED
 // headers bind the audience and the exact push body hash.
 func TestPush_SendsBoundSTSIdentity(t *testing.T) {

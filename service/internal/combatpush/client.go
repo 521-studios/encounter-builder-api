@@ -88,13 +88,34 @@ func MonstersFrom(enc model.Encounter) (out []Monster, legacy []string) {
 		for i := 1; i <= n; i++ {
 			out = append(out, Monster{
 				Key:      model.MonsterKey(c.ID, i),
-				Ref:      c.Monster.Ref,
+				Ref:      templatesOnly(c.Monster.Ref),
 				Nickname: c.Monster.Nickname,
 				Killed:   enc.Kills[model.MonsterKey(c.ID, i)].Killed,
 			})
 		}
 	}
 	return out, legacy
+}
+
+// templatesOnly is the ref with only its template layers (entries naming a
+// template_game_id), which is all lets-roll accepts in modifications. Other
+// entries, such as hzg8's {instance_overrides}, would make lets-roll refuse the
+// whole push; they travel separately once lets-roll takes them (abio).
+func templatesOnly(ref model.ContentRef) model.ContentRef {
+	mods := ref.Modifications[:0:0]
+	for _, m := range ref.Modifications {
+		var t struct {
+			TemplateGameID string `json:"template_game_id"`
+		}
+		if json.Unmarshal(m, &t) == nil && strings.TrimSpace(t.TemplateGameID) != "" {
+			mods = append(mods, m)
+		}
+	}
+	if len(mods) == 0 {
+		mods = nil
+	}
+	ref.Modifications = mods
+	return ref
 }
 
 type httpDoer interface {
