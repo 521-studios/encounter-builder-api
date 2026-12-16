@@ -1,0 +1,95 @@
+package api
+
+import (
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/521studios/encounter-builder-api/internal/auth"
+	"github.com/521studios/encounter-builder-api/internal/model"
+)
+
+// Modules (oxgu.1): a GM's authored content, owned by their sub, with no lets-roll
+// game needed. /api/app/modules lists and creates the caller's own.
+
+type moduleInput struct {
+	Name string `json:"name"`
+}
+
+func (in moduleInput) name(w http.ResponseWriter) (string, bool) {
+	name := strings.TrimSpace(in.Name)
+	if name == "" || len(name) > 200 {
+		writeJSON(w, http.StatusBadRequest, errBody("name is required (at most 200 characters)"))
+		return "", false
+	}
+	return name, true
+}
+
+func (h *handler) listModules(w http.ResponseWriter, r *http.Request) {
+	mods, err := h.cfg.Store.ListModules(r.Context(), auth.Subject(r.Context()))
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, errBody("could not list modules"))
+		return
+	}
+	writeJSON(w, http.StatusOK, mods)
+}
+
+func (h *handler) createModule(w http.ResponseWriter, r *http.Request) {
+	var in moduleInput
+	if !decodeBody(w, r, &in) {
+		return
+	}
+	name, ok := in.name(w)
+	if !ok {
+		return
+	}
+	now := time.Now().UTC()
+	m := model.Module{ID: newID(), OwnerSub: auth.Subject(r.Context()), Name: name, CreatedAt: now, UpdatedAt: now}
+	if err := h.cfg.Store.PutModule(r.Context(), m); err != nil {
+		writeJSON(w, http.StatusInternalServerError, errBody("could not save module"))
+		return
+	}
+	writeJSON(w, http.StatusCreated, m)
+}
+
+func (h *handler) getModule(w http.ResponseWriter, r *http.Request) {
+	if m, ok := h.loadModule(w, r); ok {
+		writeJSON(w, http.StatusOK, m)
+	}
+}
+
+func (h *handler) updateModule(w http.ResponseWriter, r *http.Request) {
+	m, ok := h.loadModule(w, r)
+	if !ok {
+		return
+	}
+	var in moduleInput
+	if !decodeBody(w, r, &in) {
+		return
+	}
+	if m.Name, ok = in.name(w); !ok {
+		return
+	}
+	m.UpdatedAt = time.Now().UTC()
+	if err := h.cfg.Store.PutModule(r.Context(), m); err != nil {
+		writeJSON(w, http.StatusInternalServerError, errBody("could not save module"))
+		return
+	}
+	writeJSON(w, http.StatusOK, m)
+}
+
+func (h *handler) deleteModule(w http.ResponseWriter, r *http.Request) {
+	m, ok := h.loadModule(w, r)
+	if !ok {
+		return
+	}
+	err := h.cfg.Store.DeleteModule(r.Context(), m)
+	if writeInUse(w, err, "runs still use this module; their play history keeps it") {
+		return
+	}
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, errBody("could not delete module"))
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

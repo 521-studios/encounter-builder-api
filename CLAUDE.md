@@ -58,7 +58,9 @@ One DynamoDB table. Authored content lives in `MODULE#<id>` (META, ENCOUNTER#,
 CHAPTER#, SETTINGS) and play state in `RUN#<id>` (META, PROGRESS#<eid>). The
 `/campaigns/{game_id}` routes go through `store.Compat`, which resolves the game
 via `LRGAME#<game_id>/DEFAULT` and splits or merges each encounter
-(`model.SplitEncounter`/`MergeEncounter`). The GM gate's `Ensure` creates the module
+(`model.SplitEncounter`/`MergeEncounter`). `/api/app/modules[/{mid}/encounters|chapters|settings]`
+serves a caller's own modules (authored fields only; answers carry `module_id`, never
+`campaign_id`). Handlers read the route's scope (`api/scope.go`), not URL ids. The GM gate's `Ensure` creates the module
 and run on a GM's first visit. The old `CAMPAIGN#<game_id>` items are kept read-only
 for `cmd/migrate` and its `-reverse` rollback. Plan: docs/plans/oxgu1-module-run-split.md.
 

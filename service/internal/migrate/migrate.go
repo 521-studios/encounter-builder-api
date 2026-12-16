@@ -85,7 +85,13 @@ func Forward(ctx context.Context, st *store.Store, g Game, write bool) (Report, 
 	} else if err != nil {
 		return rep, err
 	}
-	if _, err := st.GetRun(ctx, runID); errors.Is(err, store.ErrNotFound) {
+	if run, err := st.GetRun(ctx, runID); err == nil {
+		if write { // re-put: backfills pointers added since (MODULE#/RUN#, oxgu.1 PR C)
+			if err := st.PutRun(ctx, run); err != nil {
+				return rep, err
+			}
+		}
+	} else if errors.Is(err, store.ErrNotFound) {
 		rep.Created = true
 		if write {
 			// party_id = game id until party-treasure re-keys (oxgu.3 / 32oq.1).

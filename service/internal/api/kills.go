@@ -32,11 +32,11 @@ func (h *handler) markKill(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().UTC()
 	enc.MarkKill(in.Key, model.Kill{Killed: in.Killed, At: now, Source: model.KillSourceEB})
 	enc.UpdatedAt = now
-	if err := h.cfg.Store.Put(r.Context(), enc); err != nil {
+	if err := h.cfg.Store.Put(r.Context(), scopeOf(r).Scope, enc); err != nil {
 		writeSaveError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, presentEncounter(enc))
+	writeJSON(w, http.StatusOK, scopeOf(r).encounter(enc))
 }
 
 // killReport is one creature's change as lets-roll saw it: killed when the GM
@@ -98,7 +98,7 @@ func (h *handler) killReports(w http.ResponseWriter, r *http.Request) {
 	}
 	if changed {
 		enc.UpdatedAt = now
-		if err := h.cfg.Store.Put(r.Context(), enc); err != nil {
+		if err := h.cfg.Store.Put(r.Context(), scopeOf(r).Scope, enc); err != nil {
 			writeSaveError(w, err)
 			return
 		}

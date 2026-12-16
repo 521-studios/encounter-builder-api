@@ -51,9 +51,9 @@ func TestMarkKill(t *testing.T) {
 		t.Fatalf("unknown field = %d, want 400", rec.Code)
 	}
 	// Released: the package is gone, so kills are frozen.
-	stored, _ := h.cfg.Store.Get(context.Background(), "g1", e.ID)
+	stored, _ := h.cfg.Store.Get(context.Background(), g1(t, h), e.ID)
 	stored.Status = model.StatusReleased
-	_ = h.cfg.Store.Put(context.Background(), stored)
+	_ = h.cfg.Store.Put(context.Background(), g1(t, h), stored)
 	if rec := do(t, router, http.MethodPost, base+"/kills", `{"eb_monster_key":"m1:1","killed":true}`); rec.Code != http.StatusConflict {
 		t.Fatalf("released = %d, want 409", rec.Code)
 	}
@@ -80,7 +80,7 @@ func TestKillReports(t *testing.T) {
 	h, _ := newHandler(t, true, 0)
 	gm := campaignRoutes(h)
 	lr := chi.NewRouter() // the lrident middleware is tested in its own package
-	lr.Post("/api/app/campaigns/{campaignID}/encounters/{encounterID}/kill-reports", h.killReports)
+	lr.With(h.letsRollGameScope).Post("/api/app/campaigns/{campaignID}/encounters/{encounterID}/kill-reports", h.killReports)
 
 	rec := do(t, gm, http.MethodPost, encPath, goblins)
 	var e model.Encounter

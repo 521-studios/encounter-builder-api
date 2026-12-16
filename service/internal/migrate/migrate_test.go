@@ -133,13 +133,21 @@ func TestForwardCopiesAndIsIdempotent(t *testing.T) {
 	// After the switch the API reads through store.Compat: every migrated encounter
 	// must come back exactly as the old store served it.
 	compat := store.NewCompat(db, "t")
+	game, err := compat.GameScope(ctx, "42")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, want := range orig {
-		got, err := compat.Get(ctx, "42", want.ID)
+		got, err := compat.Get(ctx, game, want.ID)
+		got.CampaignID = "42" // the /campaigns presenter names the game
 		if err != nil || !reflect.DeepEqual(got, want) {
 			t.Fatalf("compat %s = %+v, %v\nwant %+v", want.ID, got, err, want)
 		}
 	}
-	if chs, _ := compat.ListChapters(ctx, "42"); len(chs) != 1 || chs[0].CampaignID != "42" {
+	if runs, _ := compat.ListModuleRuns(ctx, mid); len(runs) != 1 || runs[0] != rid {
+		t.Fatalf("module runs = %v", runs)
+	}
+	if chs, _ := compat.ListChapters(ctx, game); len(chs) != 1 {
 		t.Fatalf("compat chapters = %+v", chs)
 	}
 	if db.count("CAMPAIGN#42\x00") != 4 { // 2 encounters, 1 chapter, settings: untouched

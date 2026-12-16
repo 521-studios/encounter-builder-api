@@ -129,14 +129,16 @@ func (s *Store) GetModule(ctx context.Context, id string) (model.Module, error) 
 	return getItem[model.Module](ctx, s, modulePK(id), metaSK)
 }
 
-// PutRun writes a run's META with its GM pointer and, when linked, its lets-roll
-// game pointer, in one transaction.
+// PutRun writes a run's META with its GM and module pointers and, when linked, its
+// lets-roll game pointer, in one transaction. Idempotent: a rewrite of the same run
+// re-puts the same pointers.
 func (s *Store) PutRun(ctx context.Context, r model.Run) error {
 	meta, err := item(runPK(r.ID), metaSK, r)
 	if err != nil {
 		return err
 	}
-	items := []types.TransactWriteItem{put(s.table, meta), put(s.table, key(gmPK(r.GMSub), runSKPrefix+r.ID))}
+	items := []types.TransactWriteItem{put(s.table, meta), put(s.table, key(gmPK(r.GMSub), runSKPrefix+r.ID)),
+		put(s.table, key(modulePK(r.ModuleID), runSKPrefix+r.ID))} // the module's runs (ListModuleRuns)
 	if r.LetsRollGameID != "" {
 		items = append(items, put(s.table, key(lrGamePK(r.LetsRollGameID), runSKPrefix+r.ID)))
 	}

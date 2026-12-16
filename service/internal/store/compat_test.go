@@ -13,19 +13,19 @@ func TestCompatWritesModuleAndRunNotCampaign(t *testing.T) {
 	ctx := context.Background()
 	f := newFake()
 	c := NewCompat(f, "t")
-	if err := c.Put(ctx, model.Encounter{ID: "e1", CampaignID: "42"}); err == nil {
-		t.Fatal("a write before Ensure must fail, not invent an owner")
-	}
-	if err := c.Ensure(ctx, "42", "u7", "AV"); err != nil {
+	sc, err := c.Ensure(ctx, "42", "u7", "AV")
+	if err != nil {
 		t.Fatal(err)
 	}
 	mod, run := DerivedIDs("42")
+	if sc != (Scope{Module: mod, Run: run, Mode: Both}) {
+		t.Fatalf("scope = %+v", sc)
+	}
 	enc := sampleEncounter()
-	enc.CampaignID = "42"
-	if err := c.Put(ctx, enc); err != nil {
+	if err := c.Put(ctx, sc, enc); err != nil {
 		t.Fatal(err)
 	}
-	_ = c.PutChapter(ctx, model.Chapter{ID: "c1", CampaignID: "42", Name: "One"})
+	_ = c.PutChapter(ctx, sc, model.Chapter{ID: "c1", Name: "One"})
 	for k := range f.items {
 		if strings.HasPrefix(k, "CAMPAIGN#") {
 			t.Fatalf("compat wrote a legacy item %q", k)
@@ -34,19 +34,19 @@ func TestCompatWritesModuleAndRunNotCampaign(t *testing.T) {
 	if f.items["MODULE#"+mod+"\x00ENCOUNTER#"+enc.ID] == nil || f.items["RUN#"+run+"\x00PROGRESS#"+enc.ID] == nil {
 		t.Fatal("encounter not split into module + run")
 	}
-	got, err := c.Get(ctx, "42", enc.ID)
-	if err != nil || got.CampaignID != "42" || got.Status != enc.Status || got.Name != enc.Name {
+	got, err := c.Get(ctx, sc, enc.ID)
+	if err != nil || got.Status != enc.Status || got.Name != enc.Name {
 		t.Fatalf("Get = %+v, %v", got, err)
 	}
-	list, _ := c.List(ctx, "42")
-	chs, _ := c.ListChapters(ctx, "42")
-	if len(list) != 1 || len(chs) != 1 || chs[0].CampaignID != "42" {
+	list, _ := c.List(ctx, sc)
+	chs, _ := c.ListChapters(ctx, sc)
+	if len(list) != 1 || len(chs) != 1 {
 		t.Fatalf("list=%v chapters=%v", list, chs)
 	}
-	if err := c.Delete(ctx, "42", enc.ID); err != nil {
+	if err := c.Delete(ctx, sc, enc.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.Get(ctx, "42", enc.ID); !errors.Is(err, ErrNotFound) {
+	if _, err := c.Get(ctx, sc, enc.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("after delete: %v", err)
 	}
 	if f.items["RUN#"+run+"\x00PROGRESS#"+enc.ID] != nil {
@@ -57,16 +57,16 @@ func TestCompatWritesModuleAndRunNotCampaign(t *testing.T) {
 func TestCompatNeverUnreleases(t *testing.T) {
 	ctx := context.Background()
 	c := NewCompat(newFake(), "t")
-	_ = c.Ensure(ctx, "42", "u7", "AV")
-	enc := model.Encounter{ID: "e1", CampaignID: "42", Name: "A", Status: model.StatusReleased}
-	if err := c.Put(ctx, enc); err != nil {
+	sc, _ := c.Ensure(ctx, "42", "u7", "AV")
+	enc := model.Encounter{ID: "e1", Name: "A", Status: model.StatusReleased}
+	if err := c.Put(ctx, sc, enc); err != nil {
 		t.Fatal(err)
 	}
 	enc.Status, enc.Name = model.StatusComplete, "stale"
-	if err := c.Put(ctx, enc); !errors.Is(err, ErrReleased) {
+	if err := c.Put(ctx, sc, enc); !errors.Is(err, ErrReleased) {
 		t.Fatalf("err = %v, want ErrReleased", err)
 	}
-	got, _ := c.Get(ctx, "42", "e1")
+	got, _ := c.Get(ctx, sc, "e1")
 	if got.Status != model.StatusReleased || got.Name != "A" {
 		t.Fatalf("a refused write changed the encounter: %+v", got)
 	}
@@ -79,15 +79,70 @@ func TestCompatEnsureKeepsAnExistingDefault(t *testing.T) {
 	_ = st.PutModule(ctx, model.Module{ID: "m9", OwnerSub: "u7"})
 	_ = st.PutRun(ctx, model.Run{ID: "r9", ModuleID: "m9", GMSub: "u7", LetsRollGameID: "42"})
 	_, _ = st.SetDefaultRun(ctx, "42", "r9")
-	c := NewCompat(f, "t")
-	if err := c.Ensure(ctx, "42", "u7", "AV"); err != nil {
-		t.Fatal(err)
-	}
-	_ = c.Put(ctx, model.Encounter{ID: "e1", CampaignID: "42"})
-	if f.items["MODULE#m9\x00ENCOUNTER#e1"] == nil {
-		t.Fatal("compat ignored the game's existing default run")
+	sc, err := NewCompat(f, "t").Ensure(ctx, "42", "u7", "AV")
+	if err != nil || sc.Module != "m9" || sc.Run != "r9" {
+		t.Fatalf("scope = %+v, %v", sc, err)
 	}
 	if mod, _ := DerivedIDs("42"); f.items["MODULE#"+mod+"\x00META"] != nil {
 		t.Fatal("Ensure created a second module")
+	}
+}
+
+func TestCompatModuleScopeIsAuthoredOnly(t *testing.T) {
+	ctx := context.Background()
+	f := newFake()
+	c := NewCompat(f, "t")
+	game, _ := c.Ensure(ctx, "42", "u7", "AV")
+	_ = c.Put(ctx, game, model.Encounter{ID: "e1", Name: "A", Status: model.StatusComplete, CloseoutNotes: "fled"})
+
+	mod := Scope{Module: game.Module, Mode: Authored}
+	a, err := c.Get(ctx, mod, "e1")
+	if err != nil || a.Status != "" || a.CloseoutNotes != "" {
+		t.Fatalf("module view carried play state: %+v, %v", a, err)
+	}
+	a.Name, a.Status = "A renamed", model.StatusPrepared // a module write can't touch the run
+	if err := c.Put(ctx, mod, a); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := c.Get(ctx, game, "e1")
+	if got.Name != "A renamed" || got.Status != model.StatusComplete || got.CloseoutNotes != "fled" {
+		t.Fatalf("run state after a module edit: %+v", got)
+	}
+}
+
+func TestCompatDeleteGuards(t *testing.T) {
+	ctx := context.Background()
+	c := NewCompat(newFake(), "t")
+	game, _ := c.Ensure(ctx, "42", "u7", "AV")
+	_ = c.Put(ctx, game, model.Encounter{ID: "e1", Status: model.StatusReleased})
+	m, _ := c.GetModule(ctx, game.Module)
+
+	// The game's own run is in scope: the compat delete is allowed, as today.
+	// From the module, the run's released receipt keeps the encounter.
+	err := c.Delete(ctx, Scope{Module: game.Module, Mode: Authored}, "e1")
+	var inUse *ErrInUse
+	if !errors.As(err, &inUse) || len(inUse.Runs) != 1 || inUse.Runs[0] != game.Run {
+		t.Fatalf("module delete of a released encounter: %v", err)
+	}
+	if err := c.DeleteModule(ctx, m); !errors.As(err, &inUse) {
+		t.Fatalf("module delete with a run: %v", err)
+	}
+	if err := c.Delete(ctx, game, "e1"); err != nil {
+		t.Fatalf("compat delete: %v", err)
+	}
+
+	// A module with no runs deletes cleanly, with its owner pointer.
+	_ = c.PutModule(ctx, model.Module{ID: "solo", OwnerSub: "u7", Name: "Solo"})
+	solo := Scope{Module: "solo", Mode: Authored}
+	_ = c.Put(ctx, solo, model.Encounter{ID: "x"})
+	if err := c.DeleteModule(ctx, model.Module{ID: "solo", OwnerSub: "u7"}); err != nil {
+		t.Fatal(err)
+	}
+	mods, _ := c.ListModules(ctx, "u7")
+	if len(mods) != 1 || mods[0].ID != game.Module {
+		t.Fatalf("modules after delete = %+v", mods)
+	}
+	if left, _ := c.List(ctx, solo); len(left) != 0 {
+		t.Fatalf("deleted module kept encounters: %+v", left)
 	}
 }

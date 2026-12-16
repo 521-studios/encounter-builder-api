@@ -24,11 +24,10 @@ func (h *handler) createChapter(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now().UTC()
 	ch := model.Chapter{
-		ID:         newID(),
-		CampaignID: chi.URLParam(r, "campaignID"),
-		Name:       in.Name,
-		CreatedAt:  now,
-		UpdatedAt:  now,
+		ID:        newID(),
+		Name:      in.Name,
+		CreatedAt: now,
+		UpdatedAt: now,
 	}
 	if in.Order != nil {
 		ch.Order = *in.Order
@@ -43,21 +42,23 @@ func (h *handler) createChapter(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, errBody("map_image can only be set on an existing chapter"))
 		return
 	}
-	if err := h.cfg.Store.PutChapter(r.Context(), ch); err != nil {
+	sc := scopeOf(r)
+	if err := h.cfg.Store.PutChapter(r.Context(), sc.Scope, ch); err != nil {
 		writeJSON(w, http.StatusInternalServerError, errBody("could not save chapter"))
 		return
 	}
-	writeJSON(w, http.StatusCreated, ch)
+	writeJSON(w, http.StatusCreated, sc.chapter(ch))
 }
 
 func (h *handler) listChapters(w http.ResponseWriter, r *http.Request) {
-	list, err := h.cfg.Store.ListChapters(r.Context(), chi.URLParam(r, "campaignID"))
+	sc := scopeOf(r)
+	list, err := h.cfg.Store.ListChapters(r.Context(), sc.Scope)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, errBody("could not list chapters"))
 		return
 	}
 	for i := range list {
-		list[i] = presentChapter(list[i])
+		list[i] = sc.chapter(list[i])
 	}
 	writeJSON(w, http.StatusOK, list)
 }
@@ -99,19 +100,20 @@ func (h *handler) updateChapter(w http.ResponseWriter, r *http.Request) {
 		ch.MapPositions = *in.MapPositions
 	}
 	// map_image: omit keeps, null removes, an object sets (see applyMapImage).
-	if !h.applyMapImage(w, r, &ch.MapImage, mapKeyPrefix(ch.CampaignID, ch.ID), in.MapImage) {
+	sc := scopeOf(r)
+	if !h.applyMapImage(w, r, &ch.MapImage, mapKeyPrefix(sc.mapPrefix, ch.ID), in.MapImage) {
 		return
 	}
 	ch.UpdatedAt = time.Now().UTC()
-	if err := h.cfg.Store.PutChapter(r.Context(), ch); err != nil {
+	if err := h.cfg.Store.PutChapter(r.Context(), sc.Scope, ch); err != nil {
 		writeJSON(w, http.StatusInternalServerError, errBody("could not save chapter"))
 		return
 	}
-	writeJSON(w, http.StatusOK, presentChapter(ch))
+	writeJSON(w, http.StatusOK, sc.chapter(ch))
 }
 
 func (h *handler) deleteChapter(w http.ResponseWriter, r *http.Request) {
-	if err := h.cfg.Store.DeleteChapter(r.Context(), chi.URLParam(r, "campaignID"), chi.URLParam(r, "chapterID")); err != nil {
+	if err := h.cfg.Store.DeleteChapter(r.Context(), scopeOf(r).Scope, chi.URLParam(r, "chapterID")); err != nil {
 		writeJSON(w, http.StatusInternalServerError, errBody("could not delete chapter"))
 		return
 	}
@@ -121,7 +123,7 @@ func (h *handler) deleteChapter(w http.ResponseWriter, r *http.Request) {
 // loadChapter fetches the path-addressed chapter, writing 404/500 and returning
 // ok=false when it can't be served.
 func (h *handler) loadChapter(w http.ResponseWriter, r *http.Request) (model.Chapter, bool) {
-	ch, err := h.cfg.Store.GetChapter(r.Context(), chi.URLParam(r, "campaignID"), chi.URLParam(r, "chapterID"))
+	ch, err := h.cfg.Store.GetChapter(r.Context(), scopeOf(r).Scope, chi.URLParam(r, "chapterID"))
 	if errors.Is(err, store.ErrNotFound) {
 		writeJSON(w, http.StatusNotFound, errBody("chapter not found"))
 		return model.Chapter{}, false

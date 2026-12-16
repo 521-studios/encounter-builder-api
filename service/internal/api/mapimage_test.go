@@ -172,7 +172,7 @@ func TestMapImage_StoresNoURL(t *testing.T) {
 	if code, _ := putChapter(t, router, chPath+"/"+ch.ID, `{"key":"`+key+`","width":1,"height":1}`); code != http.StatusOK {
 		t.Fatalf("set = %d", code)
 	}
-	stored, err := h.cfg.Store.GetChapter(context.Background(), "g1", ch.ID)
+	stored, err := h.cfg.Store.GetChapter(context.Background(), g1(t, h), ch.ID)
 	if err != nil || stored.MapImage == nil || stored.MapImage.URL != "" {
 		t.Fatalf("stored map image must have no url: %+v err=%v", stored.MapImage, err)
 	}
