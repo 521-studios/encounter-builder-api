@@ -336,6 +336,12 @@ func WithToken(ctx context.Context, tok jwt.Token) context.Context {
 	return context.WithValue(ctx, tokenKey, tok)
 }
 
+// WithSubject seeds the verified subject the middleware sets, for tests of
+// handlers that read auth.Subject.
+func WithSubject(ctx context.Context, sub string) context.Context {
+	return context.WithValue(ctx, subjectKey, sub)
+}
+
 // WithRawToken seeds the bearer string the middleware sets. Exported so
 // downstream packages (and their tests) can construct an authorized context.
 func WithRawToken(ctx context.Context, raw string) context.Context {

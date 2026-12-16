@@ -49,11 +49,20 @@ func (m *memDynamo) PutItem(_ context.Context, in *dynamodb.PutItemInput, _ ...f
 	return &dynamodb.PutItemOutput{}, nil
 }
 func (m *memDynamo) TransactWriteItems(_ context.Context, in *dynamodb.TransactWriteItemsInput, _ ...func(*dynamodb.Options)) (*dynamodb.TransactWriteItemsOutput, error) {
+	// All-or-nothing: check every condition (only the released guard is sent) first.
 	reasons := make([]types.CancellationReason, len(in.TransactItems))
 	failed := false
-	for i, it := range in.TransactItems { // all-or-nothing: check every condition first
+	for i, it := range in.TransactItems {
+		var k map[string]types.AttributeValue
+		var cond *string
+		switch {
+		case it.Put != nil:
+			k, cond = it.Put.Item, it.Put.ConditionExpression
+		case it.ConditionCheck != nil:
+			k, cond = it.ConditionCheck.Key, it.ConditionCheck.ConditionExpression
+		}
 		code := "None"
-		if it.Put.ConditionExpression != nil && m.items[ck(it.Put.Item)]["released"] != nil {
+		if cond != nil && m.items[ck(k)]["released"] != nil {
 			code, failed = "ConditionalCheckFailed", true
 		}
 		reasons[i] = types.CancellationReason{Code: aws.String(code)}
@@ -62,7 +71,12 @@ func (m *memDynamo) TransactWriteItems(_ context.Context, in *dynamodb.TransactW
 		return nil, &types.TransactionCanceledException{CancellationReasons: reasons}
 	}
 	for _, it := range in.TransactItems {
-		m.items[ck(it.Put.Item)] = it.Put.Item
+		switch {
+		case it.Put != nil:
+			m.items[ck(it.Put.Item)] = it.Put.Item
+		case it.Delete != nil:
+			delete(m.items, ck(it.Delete.Key))
+		}
 	}
 	return &dynamodb.TransactWriteItemsOutput{}, nil
 }
@@ -88,6 +102,16 @@ func (m *memDynamo) Query(_ context.Context, in *dynamodb.QueryInput, _ ...func(
 		}
 	}
 	return &dynamodb.QueryOutput{Items: out}, nil
+}
+
+// g1 is the store scope of the test campaign "g1", made as the GM gate would.
+func g1(t *testing.T, h *handler) store.Scope {
+	t.Helper()
+	sc, err := h.cfg.Store.Ensure(context.Background(), "g1", "gm", "Test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sc
 }
 
 // campaignRoutes mounts only the campaign subtree with requireGM, seeding the
@@ -145,12 +169,12 @@ func newHandler(t *testing.T, amGM bool, status int) (*handler, *memDynamo) {
 // closed-out encounter (we5k.2.5), and a PUT would replace its content.
 func closeOut(t *testing.T, h *handler, id string) {
 	t.Helper()
-	enc, err := h.cfg.Store.Get(context.Background(), "g1", id)
+	enc, err := h.cfg.Store.Get(context.Background(), g1(t, h), id)
 	if err != nil {
 		t.Fatalf("closeOut get: %v", err)
 	}
 	enc.Status = model.StatusComplete
-	if err := h.cfg.Store.Put(context.Background(), enc); err != nil {
+	if err := h.cfg.Store.Put(context.Background(), g1(t, h), enc); err != nil {
 		t.Fatalf("closeOut put: %v", err)
 	}
 }
@@ -943,7 +967,9 @@ func routed(t *testing.T, ctx context.Context, id string) *http.Request {
 	rc.URLParams.Add("campaignID", "g1")
 	rc.URLParams.Add("encounterID", id)
 	req := httptest.NewRequest(http.MethodPost, encPath+"/"+id+"/release/retry", nil)
-	return req.WithContext(context.WithValue(ctx, chi.RouteCtxKey, rc))
+	mod, run := store.DerivedIDs("g1") // the scope the GM gate gives a first-visited game
+	return withScope(req.WithContext(context.WithValue(ctx, chi.RouteCtxKey, rc)),
+		gameScope("g1", store.Scope{Module: mod, Run: run, Mode: store.Both}))
 }
 
 // A client that hangs up mid-retry still gets its push and receipt recorded:
@@ -1073,16 +1099,16 @@ func TestUpdate_ConcurrentReleaseIsNotReverted(t *testing.T) {
 	closeOut(t, h, enc.ID)
 
 	mem.afterGet = func() {
-		got, _ := h.cfg.Store.Get(context.Background(), "g1", enc.ID)
+		got, _ := h.cfg.Store.Get(context.Background(), g1(t, h), enc.ID)
 		got.Status = model.StatusReleased
-		if err := h.cfg.Store.Put(context.Background(), got); err != nil {
+		if err := h.cfg.Store.Put(context.Background(), g1(t, h), got); err != nil {
 			t.Errorf("release put: %v", err)
 		}
 	}
 	if rec = do(t, router, http.MethodPut, encPath+"/"+enc.ID, `{"name":"autosave","status":"complete"}`); rec.Code != http.StatusConflict {
 		t.Fatalf("autosave over a concurrent release = %d, want 409; body=%s", rec.Code, rec.Body)
 	}
-	got, err := h.cfg.Store.Get(context.Background(), "g1", enc.ID)
+	got, err := h.cfg.Store.Get(context.Background(), g1(t, h), enc.ID)
 	if err != nil || got.Status != model.StatusReleased || got.Name != "orig" {
 		t.Fatalf("encounter after the race = %+v (err %v), want released and unchanged", got, err)
 	}
@@ -1490,12 +1516,9 @@ func TestUpdate_LifecycleAndCloseout(t *testing.T) {
 func TestGet_PresentsLegacyStatus(t *testing.T) {
 	h, _ := newHandler(t, true, 0)
 	now := time.Now().UTC()
-	if err := h.cfg.Store.Ensure(context.Background(), "g1", "gm", "Test"); err != nil { // as the GM gate would
-		t.Fatal(err)
-	}
 	for legacy, want := range map[string]model.Status{"draft": model.StatusPrepared, "run": model.StatusExecuting} {
 		id := "old-" + legacy
-		if err := h.cfg.Store.Put(context.Background(), model.Encounter{ID: id, CampaignID: "g1", Name: "Old", Status: model.Status(legacy), CreatedAt: now, UpdatedAt: now}); err != nil {
+		if err := h.cfg.Store.Put(context.Background(), g1(t, h), model.Encounter{ID: id, CampaignID: "g1", Name: "Old", Status: model.Status(legacy), CreatedAt: now, UpdatedAt: now}); err != nil {
 			t.Fatal(err)
 		}
 		rec := do(t, campaignRoutes(h), http.MethodGet, encPath+"/"+id, "")

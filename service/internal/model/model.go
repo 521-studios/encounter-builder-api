@@ -450,8 +450,12 @@ type ContentItem struct {
 }
 
 type Encounter struct {
-	ID              string          `json:"id"`
-	CampaignID      string          `json:"campaign_id"`
+	ID string `json:"id"`
+	// campaign_id names the lets-roll game on the /campaigns routes only; the
+	// /modules and /runs routes answer with module_id (and run_id) instead.
+	CampaignID      string          `json:"campaign_id,omitempty"`
+	ModuleID        string          `json:"module_id,omitempty"`
+	RunID           string          `json:"run_id,omitempty"`
 	Name            string          `json:"name"`
 	Status          Status          `json:"status"`
 	ChapterID       string          `json:"chapter_id,omitempty"`
@@ -595,7 +599,8 @@ type KeptMonster struct {
 // link is intentionally soft — see Encounter.ChapterID).
 type Chapter struct {
 	ID         string `json:"id"`
-	CampaignID string `json:"campaign_id"`
+	CampaignID string `json:"campaign_id,omitempty"` // the game, on /campaigns routes
+	ModuleID   string `json:"module_id,omitempty"`   // on /modules routes
 	Name       string `json:"name"`
 	Order      int    `json:"order"`
 	// PartyLevel/PartySize are the chapter's default expected party level and PC
@@ -742,7 +747,8 @@ func (in ChapterInput) Validate() error {
 // PartySize are the base of the inheritance chain (campaign -> chapter ->
 // encounter); nil means "unset", and the client falls back to an app default.
 type CampaignSettings struct {
-	CampaignID string     `json:"campaign_id"`
+	CampaignID string     `json:"campaign_id,omitempty"` // the game, on /campaigns routes
+	ModuleID   string     `json:"module_id,omitempty"`   // on /modules routes
 	PartyLevel *int       `json:"party_level,omitempty"`
 	PartySize  *int       `json:"party_size,omitempty"`
 	UpdatedAt  *time.Time `json:"updated_at,omitempty"`

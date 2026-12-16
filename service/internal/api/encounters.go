@@ -51,12 +51,13 @@ func (h *handler) requireGM(next http.Handler) http.Handler {
 			return
 		}
 		// oxgu.1: the campaign's data lives in a module + run; a GM's first visit makes them.
-		if err := h.cfg.Store.Ensure(r.Context(), campaignID, auth.Subject(r.Context()), game.Name); err != nil {
+		sc, err := h.cfg.Store.Ensure(r.Context(), campaignID, auth.Subject(r.Context()), game.Name)
+		if err != nil {
 			slog.ErrorContext(r.Context(), "requireGM: ensure module/run failed", "campaign", campaignID, "error", err)
 			writeJSON(w, http.StatusInternalServerError, errBody("could not open campaign"))
 			return
 		}
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(w, withScope(r, gameScope(campaignID, sc)))
 	})
 }
 
@@ -72,7 +73,6 @@ func (h *handler) createEncounter(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().UTC()
 	enc := model.Encounter{
 		ID:              newID(),
-		CampaignID:      chi.URLParam(r, "campaignID"),
 		Name:            in.Name,
 		Status:          model.StatusPrepared, // new encounters always start prepared
 		ChapterID:       in.ChapterID,
@@ -116,21 +116,26 @@ func (h *handler) createEncounter(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := h.cfg.Store.Put(r.Context(), enc); err != nil {
+	sc := scopeOf(r)
+	if err := h.cfg.Store.Put(r.Context(), sc.Scope, enc); err != nil {
 		writeJSON(w, http.StatusInternalServerError, errBody("could not save encounter"))
 		return
 	}
-	writeJSON(w, http.StatusCreated, presentEncounter(enc))
+	writeJSON(w, http.StatusCreated, sc.encounter(enc))
 }
 
 func (h *handler) listEncounters(w http.ResponseWriter, r *http.Request) {
-	list, err := h.cfg.Store.List(r.Context(), chi.URLParam(r, "campaignID"))
+	sc := scopeOf(r)
+	list, err := h.cfg.Store.List(r.Context(), sc.Scope)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, errBody("could not list encounters"))
 		return
 	}
+	if list == nil {
+		list = []model.Encounter{} // an empty module encodes as [] not null
+	}
 	for i := range list {
-		list[i] = presentEncounter(list[i])
+		list[i] = sc.encounter(list[i])
 	}
 	writeJSON(w, http.StatusOK, list)
 }
@@ -140,7 +145,7 @@ func (h *handler) getEncounter(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	writeJSON(w, http.StatusOK, presentEncounter(enc))
+	writeJSON(w, http.StatusOK, scopeOf(r).encounter(enc))
 }
 
 func (h *handler) updateEncounter(w http.ResponseWriter, r *http.Request) {
@@ -212,23 +217,28 @@ func (h *handler) updateEncounter(w http.ResponseWriter, r *http.Request) {
 	if in.MapRegion.Set {
 		existing.MapRegion = in.MapRegion.Value
 	}
-	if !h.applyMapImage(w, r, &existing.MapImage, encounterMapKeyPrefix(existing.CampaignID, existing.ID), in.MapImage) {
+	sc := scopeOf(r)
+	if !h.applyMapImage(w, r, &existing.MapImage, encounterMapKeyPrefix(sc.mapPrefix, existing.ID), in.MapImage) {
 		return
 	}
-	if !h.keepContentImages(w, r, before, existing.Content, encounterMapKeyPrefix(existing.CampaignID, existing.ID)) {
+	if !h.keepContentImages(w, r, before, existing.Content, encounterMapKeyPrefix(sc.mapPrefix, existing.ID)) {
 		return
 	}
 	existing.UpdatedAt = now
 
-	if err := h.cfg.Store.Put(r.Context(), existing); err != nil {
+	if err := h.cfg.Store.Put(r.Context(), sc.Scope, existing); err != nil {
 		writeSaveError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, presentEncounter(existing))
+	writeJSON(w, http.StatusOK, sc.encounter(existing))
 }
 
 func (h *handler) deleteEncounter(w http.ResponseWriter, r *http.Request) {
-	if err := h.cfg.Store.Delete(r.Context(), chi.URLParam(r, "campaignID"), chi.URLParam(r, "encounterID")); err != nil {
+	err := h.cfg.Store.Delete(r.Context(), scopeOf(r).Scope, chi.URLParam(r, "encounterID"))
+	if writeInUse(w, err, "another run has released this encounter; its receipt keeps it") {
+		return
+	}
+	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, errBody("could not delete encounter"))
 		return
 	}
@@ -269,7 +279,7 @@ func (h *handler) releaseEncounter(w http.ResponseWriter, r *http.Request) {
 	enc.Status = model.StatusReleased
 	enc.ReleasedAt = &now
 	enc.UpdatedAt = now
-	if err := h.cfg.Store.Put(r.Context(), enc); err != nil {
+	if err := h.cfg.Store.Put(r.Context(), scopeOf(r).Scope, enc); err != nil {
 		writeJSON(w, http.StatusInternalServerError, errBody("could not release encounter"))
 		return
 	}
@@ -279,7 +289,7 @@ func (h *handler) releaseEncounter(w http.ResponseWriter, r *http.Request) {
 	if h.cfg.PartyTreasure != nil {
 		h.pushRelease(r, &enc)
 	}
-	writeJSON(w, http.StatusOK, presentEncounter(enc))
+	writeJSON(w, http.StatusOK, scopeOf(r).encounter(enc))
 }
 
 // retryReleasePush re-pushes a released encounter's loot after a failed (or
@@ -299,7 +309,7 @@ func (h *handler) retryReleasePush(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.pushRelease(r, &enc)
-	writeJSON(w, http.StatusOK, presentEncounter(enc))
+	writeJSON(w, http.StatusOK, scopeOf(r).encounter(enc))
 }
 
 // pushRelease sends enc's loot to party-treasure and stores the receipt or error
@@ -310,27 +320,28 @@ func (h *handler) pushRelease(r *http.Request, enc *model.Encounter) {
 	// landed, so detach from the request, but still bound the push + Put.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 15*time.Second)
 	defer cancel()
+	sc := scopeOf(r)
 	items, coins := partytreasure.ReleasePayloadFromEncounter(*enc)
 	push := model.ReleasePush{At: time.Now().UTC()}
 	if len(items) == 0 && coins == (model.Currency{}) {
 		// Nothing moves (a monster-only room, or everything excluded): don't write an
 		// empty ledger entry into party-treasure (tdqh).
 		push.Empty = true
-	} else if rcpt, err := h.cfg.PartyTreasure.PushRelease(ctx, enc.CampaignID, partytreasure.ReleaseInput{
+	} else if rcpt, err := h.cfg.PartyTreasure.PushRelease(ctx, sc.party, partytreasure.ReleaseInput{
 		ClientULID: enc.ID,
 		Items:      items,
 		Coins:      coins,
 	}); err != nil {
 		slog.WarnContext(ctx, "party-treasure push failed",
-			"encounter", enc.ID, "campaign", enc.CampaignID, "error", err)
+			"encounter", enc.ID, "party", sc.party, "error", err)
 		push.Error = err.Error()
 	} else {
 		push.LedgerID, push.ItemCount = rcpt.LedgerID, rcpt.ItemCount
 	}
 	enc.ReleasePush = &push
-	if err := h.cfg.Store.Put(ctx, *enc); err != nil {
+	if err := h.cfg.Store.Put(ctx, sc.Scope, *enc); err != nil {
 		slog.ErrorContext(ctx, "could not save release push result",
-			"encounter", enc.ID, "campaign", enc.CampaignID, "error", err)
+			"encounter", enc.ID, "party", sc.party, "error", err)
 	}
 }
 
@@ -347,7 +358,7 @@ func writeSaveError(w http.ResponseWriter, err error) {
 // loadEncounter fetches the path-addressed encounter, writing 404/500 and
 // returning ok=false when it can't be served.
 func (h *handler) loadEncounter(w http.ResponseWriter, r *http.Request) (model.Encounter, bool) {
-	enc, err := h.cfg.Store.Get(r.Context(), chi.URLParam(r, "campaignID"), chi.URLParam(r, "encounterID"))
+	enc, err := h.cfg.Store.Get(r.Context(), scopeOf(r).Scope, chi.URLParam(r, "encounterID"))
 	if errors.Is(err, store.ErrNotFound) {
 		writeJSON(w, http.StatusNotFound, errBody("encounter not found"))
 		return model.Encounter{}, false

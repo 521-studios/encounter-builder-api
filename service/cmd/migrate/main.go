@@ -4,6 +4,11 @@
 //	AWS_PROFILE=521-Staging-Admin go run ./cmd/migrate -table <table> -games games.csv          # dry run
 //	AWS_PROFILE=521-Staging-Admin go run ./cmd/migrate -table <table> -games games.csv -write
 //	AWS_PROFILE=521-Staging-Admin go run ./cmd/migrate -table <table> -reverse -write            # rollback
+//	AWS_PROFILE=521-Staging-Admin go run ./cmd/migrate -table <table> -pointers -write           # backfill run pointers
+//
+// A forward write refuses a game that's already migrated: after the switch it would
+// bring back encounters deleted through the app since (CAMPAIGN# is frozen). The one
+// planned rerun, right after the switch deploys, passes -force.
 //
 // games.csv is exported from lets-roll (id, the GM's user id, name), with or
 // without a header row:
@@ -39,6 +44,8 @@ func main() {
 	write := flag.Bool("write", false, "write (default is a dry run)")
 	reverse := flag.Bool("reverse", false, "copy module/run state back into CAMPAIGN# (rollback)")
 	only := flag.String("game", "", "limit to one game id")
+	force := flag.Bool("force", false, "allow a forward write to an already-migrated game (only the rerun right after the switch)")
+	pointers := flag.Bool("pointers", false, "only re-put each game's default run, to backfill new run pointers (safe after the switch)")
 	flag.Parse()
 	if *table == "" {
 		log.Fatal("-table (or ENCOUNTERS_TABLE) is required")
@@ -63,6 +70,17 @@ func main() {
 		mode = "WRITE"
 	}
 	fmt.Printf("%s, %d campaigns in %s\n", mode, len(ids), *table)
+
+	if *pointers {
+		for _, id := range ids {
+			line, err := migrate.Pointers(ctx, st, id, *write)
+			if err != nil {
+				log.Fatalf("game %s: %v", id, err)
+			}
+			fmt.Println(line)
+		}
+		return
+	}
 
 	if *reverse {
 		for _, id := range ids {
@@ -89,7 +107,7 @@ func main() {
 			skipped = append(skipped, id)
 			continue
 		}
-		rep, err := migrate.Forward(ctx, st, g, *write)
+		rep, err := migrate.Forward(ctx, st, g, *write, *force)
 		if err != nil {
 			log.Fatalf("game %s: %v", id, err)
 		}

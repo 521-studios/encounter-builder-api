@@ -95,7 +95,7 @@ func TestForwardCopiesAndIsIdempotent(t *testing.T) {
 	orig := seed(t, st)
 	g := Game{ID: "42", GMSub: "u7", Name: "Abomination Vaults"}
 
-	dry, err := Forward(ctx, st, g, false)
+	dry, err := Forward(ctx, st, g, false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +106,7 @@ func TestForwardCopiesAndIsIdempotent(t *testing.T) {
 		t.Fatal("dry run wrote items")
 	}
 
-	rep, err := Forward(ctx, st, g, true)
+	rep, err := Forward(ctx, st, g, true, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,20 +133,41 @@ func TestForwardCopiesAndIsIdempotent(t *testing.T) {
 	// After the switch the API reads through store.Compat: every migrated encounter
 	// must come back exactly as the old store served it.
 	compat := store.NewCompat(db, "t")
+	game, err := compat.GameScope(ctx, "42")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, want := range orig {
-		got, err := compat.Get(ctx, "42", want.ID)
+		got, err := compat.Get(ctx, game, want.ID)
+		got.CampaignID = "42" // the /campaigns presenter names the game
 		if err != nil || !reflect.DeepEqual(got, want) {
 			t.Fatalf("compat %s = %+v, %v\nwant %+v", want.ID, got, err, want)
 		}
 	}
-	if chs, _ := compat.ListChapters(ctx, "42"); len(chs) != 1 || chs[0].CampaignID != "42" {
+	if runs, _ := compat.ListModuleRuns(ctx, mid); len(runs) != 1 || runs[0] != rid {
+		t.Fatalf("module runs = %v", runs)
+	}
+	// A run written before the module pointer existed gets it from Pointers alone.
+	_, _ = db.DeleteItem(ctx, &dynamodb.DeleteItemInput{Key: map[string]types.AttributeValue{
+		"pk": &types.AttributeValueMemberS{Value: "MODULE#" + mid}, "sk": &types.AttributeValueMemberS{Value: "RUN#" + rid}}})
+	before := len(db.items)
+	if _, err := Pointers(ctx, st, "42", true); err != nil {
+		t.Fatal(err)
+	}
+	if runs, _ := compat.ListModuleRuns(ctx, mid); len(runs) != 1 || len(db.items) != before+1 {
+		t.Fatalf("Pointers: runs=%v items %d→%d", runs, before, len(db.items))
+	}
+	if chs, _ := compat.ListChapters(ctx, game); len(chs) != 1 {
 		t.Fatalf("compat chapters = %+v", chs)
 	}
 	if db.count("CAMPAIGN#42\x00") != 4 { // 2 encounters, 1 chapter, settings: untouched
 		t.Fatalf("campaign items = %d", db.count("CAMPAIGN#42\x00"))
 	}
 
-	again, err := Forward(ctx, st, g, true)
+	if _, err := Forward(ctx, st, g, true, false); err == nil {
+		t.Fatal("a forward write to a migrated game must need force")
+	}
+	again, err := Forward(ctx, st, g, true, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +180,7 @@ func TestForwardCopiesAndIsIdempotent(t *testing.T) {
 
 	// Deleted from the campaign after the copy: the module keeps it, and the report lists it.
 	_ = st.Delete(ctx, "42", "a2")
-	gone, _ := Forward(ctx, st, g, false)
+	gone, _ := Forward(ctx, st, g, false, false)
 	if len(gone.ModuleOnly) != 1 || !strings.HasPrefix(gone.ModuleOnly[0], "encounter a2") {
 		t.Fatalf("module-only = %v", gone.ModuleOnly)
 	}
@@ -169,7 +190,7 @@ func TestForwardCopiesAndIsIdempotent(t *testing.T) {
 	upd := orig[0]
 	upd.Name, upd.UpdatedAt = "A1 renamed", t0.Add(time.Hour)
 	_ = st.Put(ctx, upd)
-	late, _ := Forward(ctx, st, g, true)
+	late, _ := Forward(ctx, st, g, true, true)
 	if late.Encounters != 1 || late.Progress != 1 {
 		t.Fatalf("late write report: %+v", late)
 	}
@@ -183,7 +204,7 @@ func TestReverseWritesNewerModuleStateBack(t *testing.T) {
 	db := &mem{items: map[string]map[string]types.AttributeValue{}}
 	st := store.New(db, "t")
 	seed(t, st)
-	if _, err := Forward(ctx, st, Game{ID: "42", GMSub: "u7"}, true); err != nil {
+	if _, err := Forward(ctx, st, Game{ID: "42", GMSub: "u7"}, true, false); err != nil {
 		t.Fatal(err)
 	}
 	mid, rid := IDs("42")

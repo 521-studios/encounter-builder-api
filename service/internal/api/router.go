@@ -72,7 +72,7 @@ func NewRouter(cfg Config) *chi.Mux {
 	// LETS_ROLL_TASK_ROLE_ARN is set.
 	r.Group(func(r chi.Router) {
 		r.Use(cfg.letsRollCaller("eb:kill-report"))
-		r.Post("/api/app/campaigns/{campaignID}/encounters/{encounterID}/kill-reports", h.killReports)
+		r.With(h.letsRollGameScope).Post("/api/app/campaigns/{campaignID}/encounters/{encounterID}/kill-reports", h.killReports)
 	})
 
 	// Everything below requires a valid lets-roll OIDC bearer token.
@@ -112,6 +112,8 @@ func NewRouter(cfg Config) *chi.Mux {
 			r.Get("/", h.getSettings)
 			r.Put("/", h.putSettings)
 		})
+
+		h.mountModules(r)
 	})
 
 	return r
@@ -177,4 +179,37 @@ func (cfg Config) letsRollCaller(scope string) func(http.Handler) http.Handler {
 			lr.ServeHTTP(w, r)
 		})
 	}
+}
+
+// mountModules adds the /modules routes (oxgu.1): the caller's own authored
+// content, no lets-roll game needed. Same handlers as the campaign routes,
+// authored fields only; play state (release, push, kills) belongs to a run.
+func (h *handler) mountModules(r chi.Router) {
+	r.Get("/api/app/modules", h.listModules)
+	r.Post("/api/app/modules", h.createModule)
+	r.Get("/api/app/modules/{moduleID}", h.getModule)
+	r.Put("/api/app/modules/{moduleID}", h.updateModule)
+	r.Delete("/api/app/modules/{moduleID}", h.deleteModule)
+	r.Route("/api/app/modules/{moduleID}/encounters", func(r chi.Router) {
+		r.Use(h.requireModuleOwner)
+		r.Post("/", h.createEncounter)
+		r.Get("/", h.listEncounters)
+		r.Get("/{encounterID}", h.getEncounter)
+		r.Put("/{encounterID}", h.updateEncounter)
+		r.Delete("/{encounterID}", h.deleteEncounter)
+		r.Post("/{encounterID}/map-image/upload-url", h.encounterMapImageUploadURL)
+	})
+	r.Route("/api/app/modules/{moduleID}/chapters", func(r chi.Router) {
+		r.Use(h.requireModuleOwner)
+		r.Post("/", h.createChapter)
+		r.Get("/", h.listChapters)
+		r.Put("/{chapterID}", h.updateChapter)
+		r.Delete("/{chapterID}", h.deleteChapter)
+		r.Post("/{chapterID}/map-image/upload-url", h.mapImageUploadURL)
+	})
+	r.Route("/api/app/modules/{moduleID}/settings", func(r chi.Router) {
+		r.Use(h.requireModuleOwner)
+		r.Get("/", h.getSettings)
+		r.Put("/", h.putSettings)
+	})
 }

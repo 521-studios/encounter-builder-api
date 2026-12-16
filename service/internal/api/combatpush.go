@@ -11,7 +11,6 @@ import (
 	"github.com/521studios/encounter-builder-api/internal/combatpush"
 	"github.com/521studios/encounter-builder-api/internal/model"
 	"github.com/521studios/encounter-builder-api/internal/store"
-	"github.com/go-chi/chi/v5"
 )
 
 // pushCombat sends the encounter's monsters into the campaign's lets-roll game
@@ -51,13 +50,14 @@ func (h *handler) pushCombat(w http.ResponseWriter, r *http.Request) {
 	// not lose the receipt, so detach from the request but bound the whole thing.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 15*time.Second)
 	defer cancel()
-	rcpt, err := h.cfg.CombatPush.Push(ctx, auth.RawToken(r.Context()), chi.URLParam(r, "campaignID"), combatpush.Input{
+	sc := scopeOf(r)
+	rcpt, err := h.cfg.CombatPush.Push(ctx, auth.RawToken(r.Context()), sc.letsRollGame, combatpush.Input{
 		EncounterID: enc.ID,
 		Name:        enc.Name,
 		Monsters:    monsters,
 	})
 	if err != nil {
-		slog.WarnContext(ctx, "lets-roll combat push failed", "encounter", enc.ID, "campaign", enc.CampaignID, "error", err)
+		slog.WarnContext(ctx, "lets-roll combat push failed", "encounter", enc.ID, "game", sc.letsRollGame, "error", err)
 		writeJSON(w, http.StatusBadGateway, errBody("lets-roll did not accept the push; try again"))
 		return
 	}
@@ -68,7 +68,7 @@ func (h *handler) pushCombat(w http.ResponseWriter, r *http.Request) {
 	saveCtx, cancelSave := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
 	defer cancelSave()
 	encID := enc.ID
-	enc, err = h.cfg.Store.Get(saveCtx, enc.CampaignID, encID)
+	enc, err = h.cfg.Store.Get(saveCtx, sc.Scope, encID)
 	if err == nil {
 		now := time.Now().UTC()
 		push := model.CombatPush{At: now, LetsRollEncounterID: rcpt.LetsRollEncounterID}
@@ -80,7 +80,7 @@ func (h *handler) pushCombat(w http.ResponseWriter, r *http.Request) {
 			enc.Status = model.StatusExecuting
 		}
 		enc.UpdatedAt = now
-		err = h.cfg.Store.Put(saveCtx, enc)
+		err = h.cfg.Store.Put(saveCtx, sc.Scope, enc)
 	}
 	if errors.Is(err, store.ErrReleased) {
 		// Released mid-push: the receipt can't be recorded on a released encounter.
@@ -93,5 +93,5 @@ func (h *handler) pushCombat(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, errBody("pushed to lets-roll, but could not save the result; push again"))
 		return
 	}
-	writeJSON(w, http.StatusOK, presentEncounter(enc))
+	writeJSON(w, http.StatusOK, sc.encounter(enc))
 }

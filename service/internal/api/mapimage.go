@@ -42,7 +42,7 @@ func (h *handler) mapImageUploadURL(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	h.presignMapImage(w, r, mapKeyPrefix(ch.CampaignID, ch.ID))
+	h.presignMapImage(w, r, mapKeyPrefix(scopeOf(r).mapPrefix, ch.ID))
 }
 
 // encounterMapImageUploadURL presigns an encounter's own room image (muz0.7).
@@ -55,7 +55,7 @@ func (h *handler) encounterMapImageUploadURL(w http.ResponseWriter, r *http.Requ
 	if !ok {
 		return
 	}
-	h.presignMapImage(w, r, encounterMapKeyPrefix(enc.CampaignID, enc.ID))
+	h.presignMapImage(w, r, encounterMapKeyPrefix(scopeOf(r).mapPrefix, enc.ID))
 }
 
 func (h *handler) presignMapImage(w http.ResponseWriter, r *http.Request, prefix string) {
@@ -91,6 +91,11 @@ func (h *handler) applyMapImage(w http.ResponseWriter, r *http.Request, cur **mo
 	if patch.Value == nil {
 		*cur = nil
 		return true
+	}
+	if *cur != nil && patch.Value.Key == (*cur).Key {
+		// The stored key stays valid whatever its prefix (oxgu.1: a module keeps the
+		// maps/<game_id>/ keys it migrated with); only a new key must sit under prefix.
+		prefix = (*cur).Key[:strings.LastIndex((*cur).Key, "/")+1]
 	}
 	img, err := patch.Value.Resolve(prefix)
 	if err != nil {

@@ -109,7 +109,10 @@ How it runs:
   writes but never deletes, so anything deleted between an earlier write and the switch
   would come back in the module. Keeping that window to minutes avoids it, and the
   report lists module-only items (new or resurrected) for hand deletion. Production at
-  M4 uses the same order.
+  M4 uses the same order: `migrate -write`, deploy, then `migrate -write -force`.
+  Without `-force`, a forward write refuses any game that already has a DEFAULT run,
+  so a stray rerun can't bring back deleted encounters. Backfill new run pointers
+  with `migrate -pointers -write`, which re-puts runs only.
 - **Counts:** game 1: 46 encounters, 9 chapters, settings. Game 2: 27 encounters,
   2 chapters. Game 3: settings only. The rerun after the switch wrote 0.
 - **Verification:** the full staging E2E (43 specs, including a templated combat push)
