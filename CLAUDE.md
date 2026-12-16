@@ -59,6 +59,7 @@ docker compose up                        # Air hot-reload on :8090
 cd service && go test ./...              # unit tests
 # live-provider auth check (needs network):
 cd service && OIDC_ISSUER=https://lets-roll.staging.521studios.com go test ./internal/auth -run Live
+tofu fmt -check -recursive terraform  # on ares the IaC CLI is tofu; terraform isn't installed
 ```
 
 ## Deploy
