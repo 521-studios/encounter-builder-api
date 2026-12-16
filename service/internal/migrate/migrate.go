@@ -85,13 +85,7 @@ func Forward(ctx context.Context, st *store.Store, g Game, write bool) (Report, 
 	} else if err != nil {
 		return rep, err
 	}
-	if run, err := st.GetRun(ctx, runID); err == nil {
-		if write { // re-put: backfills pointers added since (MODULE#/RUN#, oxgu.1 PR C)
-			if err := st.PutRun(ctx, run); err != nil {
-				return rep, err
-			}
-		}
-	} else if errors.Is(err, store.ErrNotFound) {
+	if _, err := st.GetRun(ctx, runID); errors.Is(err, store.ErrNotFound) {
 		rep.Created = true
 		if write {
 			// party_id = game id until party-treasure re-keys (oxgu.3 / 32oq.1).
@@ -314,4 +308,27 @@ func Reverse(ctx context.Context, st *store.Store, gameID string, write bool) (R
 		return rep, err
 	}
 	return rep, nil
+}
+
+// Pointers re-puts a game's default run so the pointers PutRun writes now exist
+// for runs written before them (MODULE#<mid>/RUN#<rid>, oxgu.1 PR C). It touches
+// nothing else. Unlike Forward it is safe after the switch: Forward would copy
+// back anything deleted through the app since, from the frozen CAMPAIGN# items.
+func Pointers(ctx context.Context, st *store.Store, gameID string, write bool) (string, error) {
+	runID, err := st.DefaultRun(ctx, gameID)
+	if errors.Is(err, store.ErrNotFound) {
+		return "game " + gameID + ": no default run", nil
+	} else if err != nil {
+		return "", err
+	}
+	run, err := st.GetRun(ctx, runID)
+	if err != nil {
+		return "", err
+	}
+	if write {
+		if err := st.PutRun(ctx, run); err != nil {
+			return "", err
+		}
+	}
+	return "game " + gameID + ": run " + run.ID + " of module " + run.ModuleID + " re-put", nil
 }

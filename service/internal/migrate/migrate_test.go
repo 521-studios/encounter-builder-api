@@ -147,6 +147,16 @@ func TestForwardCopiesAndIsIdempotent(t *testing.T) {
 	if runs, _ := compat.ListModuleRuns(ctx, mid); len(runs) != 1 || runs[0] != rid {
 		t.Fatalf("module runs = %v", runs)
 	}
+	// A run written before the module pointer existed gets it from Pointers alone.
+	_, _ = db.DeleteItem(ctx, &dynamodb.DeleteItemInput{Key: map[string]types.AttributeValue{
+		"pk": &types.AttributeValueMemberS{Value: "MODULE#" + mid}, "sk": &types.AttributeValueMemberS{Value: "RUN#" + rid}}})
+	before := len(db.items)
+	if _, err := Pointers(ctx, st, "42", true); err != nil {
+		t.Fatal(err)
+	}
+	if runs, _ := compat.ListModuleRuns(ctx, mid); len(runs) != 1 || len(db.items) != before+1 {
+		t.Fatalf("Pointers: runs=%v items %d→%d", runs, before, len(db.items))
+	}
 	if chs, _ := compat.ListChapters(ctx, game); len(chs) != 1 {
 		t.Fatalf("compat chapters = %+v", chs)
 	}
