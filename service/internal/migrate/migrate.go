@@ -32,7 +32,8 @@ type Report struct {
 	ModuleID, RunID      string
 	Encounters, Progress int
 	Chapters, Settings   int
-	Created              bool // module/run created this time
+	Created              bool     // module/run created this time
+	ModuleOnly           []string // module items with no CAMPAIGN# counterpart
 	Notes                []string
 }
 
@@ -41,6 +42,12 @@ func (r Report) String() string {
 		r.Game, r.ModuleID, r.RunID, r.Encounters, r.Progress, r.Chapters, r.Settings)
 	if r.Created {
 		s += " (new module+run)"
+	}
+	if len(r.ModuleOnly) > 0 {
+		s += fmt.Sprintf("\n  module-only (not in CAMPAIGN#, no action taken): %d", len(r.ModuleOnly))
+		for _, m := range r.ModuleOnly {
+			s += "\n    " + m
+		}
 	}
 	for _, n := range r.Notes {
 		s += "\n  note: " + n
@@ -111,7 +118,9 @@ func Forward(ctx context.Context, st *store.Store, g Game, write bool) (Report, 
 	if err != nil {
 		return rep, err
 	}
+	inCampaign := map[string]bool{}
 	for _, e := range encs {
+		inCampaign[e.ID] = true
 		a, p := model.SplitEncounter(e)
 		a.CampaignID = moduleID
 		cur, err := st.GetModuleEncounter(ctx, moduleID, e.ID)
@@ -140,6 +149,19 @@ func Forward(ctx context.Context, st *store.Store, g Game, write bool) (Report, 
 		}
 	}
 
+	// The copy never deletes, so an item deleted from CAMPAIGN# after an earlier pass
+	// survives in the module. List those (no action) so someone can delete them by hand;
+	// after the switch, a GM's new items show here too.
+	modEncs, err := st.ListModuleEncounters(ctx, moduleID)
+	if err != nil {
+		return rep, err
+	}
+	for _, a := range modEncs {
+		if !inCampaign[a.ID] {
+			rep.ModuleOnly = append(rep.ModuleOnly, "encounter "+a.ID+" ("+a.Name+")")
+		}
+	}
+
 	chs, err := st.ListChapters(ctx, g.ID)
 	if err != nil {
 		return rep, err
@@ -151,6 +173,15 @@ func Forward(ctx context.Context, st *store.Store, g Game, write bool) (Report, 
 	at := map[string]time.Time{}
 	for _, c := range have {
 		at[c.ID] = c.UpdatedAt
+	}
+	chIn := map[string]bool{}
+	for _, c := range chs {
+		chIn[c.ID] = true
+	}
+	for _, c := range have {
+		if !chIn[c.ID] {
+			rep.ModuleOnly = append(rep.ModuleOnly, "chapter "+c.ID+" ("+c.Name+")")
+		}
 	}
 	for _, c := range chs {
 		if t, ok := at[c.ID]; ok && !newer(c.UpdatedAt, t) {
