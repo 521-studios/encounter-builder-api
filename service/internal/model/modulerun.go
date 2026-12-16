@@ -1,0 +1,169 @@
+package model
+
+import "time"
+
+// oxgu.1: a campaign splits into a Module (authored content, owned by its author's
+// sub) and a Run (one GM's play-through of a module). Plan:
+// docs/plans/oxgu1-module-run-split.md.
+
+// Module is the META item of a MODULE# partition.
+type Module struct {
+	ID        string    `json:"id"`
+	OwnerSub  string    `json:"owner_sub"`
+	Name      string    `json:"name"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// Run is the META item of a RUN# partition. LetsRollGameID and PartyID are the
+// opt-in links (PartyID is the lets-roll game id until party-treasure re-keys).
+type Run struct {
+	ID             string    `json:"id"`
+	ModuleID       string    `json:"module_id"`
+	GMSub          string    `json:"gm_sub"`
+	Name           string    `json:"name"`
+	LetsRollGameID string    `json:"lets_roll_game_id,omitempty"`
+	PartyID        string    `json:"party_id,omitempty"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
+}
+
+// Outcome is the play-time state of one treasure line, coin drop or pool.
+type Outcome struct {
+	State     TreasureState `json:"state,omitempty"`
+	StateNote string        `json:"state_note,omitempty"`
+	QtyMoving *int          `json:"qty_moving,omitempty"`
+	NotFound  bool          `json:"not_found,omitempty"`
+}
+
+func (o Outcome) empty() bool {
+	return o.State == "" && o.StateNote == "" && o.QtyMoving == nil && !o.NotFound
+}
+
+// Progress is one encounter's play state within a run (RUN#/PROGRESS#<eid>).
+// Outcomes are keyed by content item id, or "line:<line_id>" for a legacy
+// top-level treasure line.
+type Progress struct {
+	EncounterID   string             `json:"encounter_id"`
+	Status        Status             `json:"status"`
+	CloseoutNotes string             `json:"closeout_notes,omitempty"`
+	CompletedAt   *time.Time         `json:"completed_at,omitempty"`
+	ReleasedAt    *time.Time         `json:"released_at,omitempty"`
+	CombatPush    *CombatPush        `json:"combat_push,omitempty"`
+	Kills         map[string]Kill    `json:"kills,omitempty"`
+	ReleasePush   *ReleasePush       `json:"release_push,omitempty"`
+	Outcomes      map[string]Outcome `json:"outcomes,omitempty"`
+	UpdatedAt     time.Time          `json:"updated_at"`
+}
+
+const legacyLinePrefix = "line:"
+
+// SplitEncounter separates an encounter into its authored part (play state
+// cleared) and its Progress. MergeEncounter(SplitEncounter(e)) == e.
+func SplitEncounter(e Encounter) (Encounter, Progress) {
+	p := Progress{
+		EncounterID:   e.ID,
+		Status:        e.Status,
+		CloseoutNotes: e.CloseoutNotes,
+		CompletedAt:   e.CompletedAt,
+		ReleasedAt:    e.ReleasedAt,
+		CombatPush:    e.CombatPush,
+		Kills:         e.Kills,
+		ReleasePush:   e.ReleasePush,
+		UpdatedAt:     e.UpdatedAt,
+	}
+	a := e
+	a.Status = ""
+	a.CloseoutNotes, a.CompletedAt, a.ReleasedAt = "", nil, nil
+	a.CombatPush, a.Kills, a.ReleasePush = nil, nil, nil
+
+	put := func(k string, o Outcome) {
+		if o.empty() {
+			return
+		}
+		if p.Outcomes == nil {
+			p.Outcomes = map[string]Outcome{}
+		}
+		p.Outcomes[k] = o
+	}
+	if e.Content != nil {
+		a.Content = make([]ContentItem, len(e.Content))
+		for i, c := range e.Content {
+			switch {
+			case c.Treasure != nil:
+				t := *c.Treasure
+				put(c.ID, Outcome{State: t.State, StateNote: t.StateNote, QtyMoving: t.QtyMoving})
+				t.State, t.StateNote, t.QtyMoving = "", "", nil
+				c.Treasure = &t
+			case c.Coin != nil:
+				d := *c.Coin
+				put(c.ID, Outcome{State: d.State, StateNote: d.StateNote})
+				d.State, d.StateNote = "", ""
+				c.Coin = &d
+			case c.Pool != nil:
+				h := *c.Pool
+				put(c.ID, Outcome{NotFound: h.NotFound})
+				h.NotFound = false
+				c.Pool = &h
+			}
+			a.Content[i] = c
+		}
+	}
+	if e.Treasure != nil {
+		a.Treasure = make([]TreasureLine, len(e.Treasure))
+		for i, t := range e.Treasure {
+			put(legacyLinePrefix+t.LineID, Outcome{State: t.State, StateNote: t.StateNote, QtyMoving: t.QtyMoving})
+			t.State, t.StateNote, t.QtyMoving = "", "", nil
+			a.Treasure[i] = t
+		}
+	}
+	return a, p
+}
+
+// MergeEncounter overlays a run's progress on a module's authored encounter: the
+// shape the API has always served. Outcomes for items no longer in the module are
+// ignored (and kept on the Progress).
+func MergeEncounter(a Encounter, p Progress) Encounter {
+	e := a
+	e.Status = p.Status
+	e.CloseoutNotes, e.CompletedAt, e.ReleasedAt = p.CloseoutNotes, p.CompletedAt, p.ReleasedAt
+	e.CombatPush, e.Kills, e.ReleasePush = p.CombatPush, p.Kills, p.ReleasePush
+	if p.UpdatedAt.After(e.UpdatedAt) {
+		e.UpdatedAt = p.UpdatedAt
+	}
+	if len(p.Outcomes) == 0 {
+		return e
+	}
+	if a.Content != nil {
+		e.Content = make([]ContentItem, len(a.Content))
+		for i, c := range a.Content {
+			if o, ok := p.Outcomes[c.ID]; ok {
+				switch {
+				case c.Treasure != nil:
+					t := *c.Treasure
+					t.State, t.StateNote, t.QtyMoving = o.State, o.StateNote, o.QtyMoving
+					c.Treasure = &t
+				case c.Coin != nil:
+					d := *c.Coin
+					d.State, d.StateNote = o.State, o.StateNote
+					c.Coin = &d
+				case c.Pool != nil:
+					h := *c.Pool
+					h.NotFound = o.NotFound
+					c.Pool = &h
+				}
+			}
+			e.Content[i] = c
+		}
+	}
+	if a.Treasure != nil {
+		e.Treasure = make([]TreasureLine, len(a.Treasure))
+		for i, t := range a.Treasure {
+			if o, ok := p.Outcomes[legacyLinePrefix+t.LineID]; ok {
+				t.State, t.StateNote, t.QtyMoving = o.State, o.StateNote, o.QtyMoving
+			}
+			e.Treasure[i] = t
+		}
+	}
+	return e
+}
