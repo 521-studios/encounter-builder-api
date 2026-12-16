@@ -46,6 +46,9 @@ jobs:
       SVC_OIDC_ISSUER: https://auth.staging.521studios.com
       # auth-service clients are <app>-<env>; the SPA's access tokens carry aud = this.
       OIDC_AUDIENCE: encounter-builder-web-staging
+      # we5k.2.3: lets-roll-f6e (#237) verifies auth-service tokens; the push sends
+      # EB's lr:eb-push client token because SVC_OIDC_ISSUER differs from LETS_ROLL_URL.
+      LETS_ROLL_COMBAT_PUSH: "true"
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-go@v5
@@ -77,7 +80,7 @@ jobs:
         run: |
           set -o pipefail
           tofu plan -input=false -no-color -out=tfplan \
-            -var="env=staging" -var="oidc_issuer=${OIDC_ISSUER}" -var="lets_roll_url=${LETS_ROLL_URL}" -var="svc_oidc_issuer=${SVC_OIDC_ISSUER}" -var="oidc_audience=${OIDC_AUDIENCE}" \
+            -var="env=staging" -var="oidc_issuer=${OIDC_ISSUER}" -var="lets_roll_url=${LETS_ROLL_URL}" -var="svc_oidc_issuer=${SVC_OIDC_ISSUER}" -var="oidc_audience=${OIDC_AUDIENCE}" -var="lets_roll_combat_push=${LETS_ROLL_COMBAT_PUSH}" \
             -var="tf_state_bucket=${TF_STATE_BUCKET}"
       - name: Guard against unreviewed destroys
         working-directory: terraform
