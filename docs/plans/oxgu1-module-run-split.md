@@ -99,6 +99,27 @@ How it runs:
 - Until step 3, there is nothing to roll back: old code and old items are untouched.
 - After step 3, redeploy the previous Lambda version (guarded CD dispatch). It reads the untouched `CAMPAIGN#` items. Writes made on the new layout since the switch are lost unless I copy them back. `cmd/migrate --reverse` copies module, run and progress back into `CAMPAIGN#` newest-wins, and is built in PR A so it exists before it's needed.
 
+## As run on staging (2026-12-16)
+
+- **PR A** (#61), **module-only report** (#62) and **PR B** (#63) are merged. PR B
+  shipped only the compat switch (`store.Compat` behind the existing routes; `requireGM`
+  calls `Ensure`). The new `/modules` and `/runs` routes moved to oxgu.2.
+- **Order used:** on-demand backup, dry run, then the **write pass immediately before PR
+  B deployed** with the staging E2E idle, then a rerun right after. The migration copies
+  writes but never deletes, so anything deleted between an earlier write and the switch
+  would come back in the module. Keeping that window to minutes avoids it, and the
+  report lists module-only items (new or resurrected) for hand deletion. Production at
+  M4 uses the same order.
+- **Counts:** game 1: 46 encounters, 9 chapters, settings. Game 2: 27 encounters,
+  2 chapters. Game 3: settings only. The rerun after the switch wrote 0.
+- **Verification:** the full staging E2E (43 specs, including a templated combat push)
+  passed against the switched Lambda. All 1,203 requests since the switch returned 2xx.
+- **Co-GMs:** none. lets-roll's `am_gm` is the game owner only, and `game_roles` has no
+  GM role, so `gm_sub` = `games.user_id` is exact.
+- **For oxgu.2** (from architect review): with several runs per module, deleting a module
+  encounter must return 409 while any run holds a released progress item for it. Uploads
+  on `/modules` paths use `maps/<module_id>/`, and `Resolve` must accept the stored key.
+
 ## Out of scope here
 
 - PT's own `PARTY#<ulid>` migration (the party-treasure session). When PT migrates (32oq.1), it must hand EB a game_id→party_id map so runs get re-pointed. That dependency is on oxgu.3.
