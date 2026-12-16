@@ -141,6 +141,17 @@ func TestForwardCopiesAndIsIdempotent(t *testing.T) {
 	if again.Encounters+again.Progress+again.Chapters+again.Settings != 0 || again.Created {
 		t.Fatalf("rerun should write nothing: %+v", again)
 	}
+	if len(again.ModuleOnly) != 0 {
+		t.Fatalf("module-only after a clean copy: %v", again.ModuleOnly)
+	}
+
+	// Deleted from the campaign after the copy: the module keeps it, and the report lists it.
+	_ = st.Delete(ctx, "42", "a2")
+	gone, _ := Forward(ctx, st, g, false)
+	if len(gone.ModuleOnly) != 1 || !strings.HasPrefix(gone.ModuleOnly[0], "encounter a2") {
+		t.Fatalf("module-only = %v", gone.ModuleOnly)
+	}
+	_ = st.Put(ctx, orig[1]) // restore for the late-write check below
 
 	// A write on the old code after the first pass is picked up by a rerun.
 	upd := orig[0]
