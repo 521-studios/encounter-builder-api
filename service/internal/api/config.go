@@ -63,7 +63,7 @@ func BuildConfig(ctx context.Context, envDefault string) (Config, error) {
 	cfg := Config{
 		Auth:            verifier,
 		Env:             env,
-		Store:           store.New(dynamodb.NewFromConfig(awsCfg), table),
+		Store:           store.NewCompat(dynamodb.NewFromConfig(awsCfg), table),
 		LetsRoll:        letsroll.New(lrURL),
 		Service:         verifier,
 		ServiceAudience: "encounter-builder-" + env + "-svc",

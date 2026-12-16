@@ -16,8 +16,8 @@ import (
 // testDeps builds the non-Auth Config fields the router requires. The campaign
 // routes are never reached without a token in these tests, so a store over a
 // nil client is fine.
-func testDeps() (*store.Store, *letsroll.Client) {
-	return store.New(nil, "test-table"), letsroll.New("http://127.0.0.1:1")
+func testDeps() (*store.Compat, *letsroll.Client) {
+	return store.NewCompat(nil, "test-table"), letsroll.New("http://127.0.0.1:1")
 }
 
 // TestRouter_ProtectedRoutesRequireToken guards the auth wiring structurally:

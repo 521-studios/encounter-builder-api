@@ -22,7 +22,7 @@ import (
 type Config struct {
 	Auth     *auth.Verifier
 	Env      string
-	Store    *store.Store
+	Store    *store.Compat
 	LetsRoll *letsroll.Client
 	// PartyTreasure, when non-nil, receives a released encounter's loot (best-effort,
 	// §5b). Nil disables the push (no PARTY_TREASURE_URL — local/unconfigured).

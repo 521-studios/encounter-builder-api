@@ -86,7 +86,7 @@ func TestSettings_PutValidationRejects(t *testing.T) {
 func TestSettingsHandlers_StoreErrorsAre500(t *testing.T) {
 	srv := gmServer(t, true, 0)
 	t.Cleanup(srv.Close)
-	h := &handler{cfg: Config{Env: "test", Store: store.New(errDynamo{}, "t"), LetsRoll: letsroll.New(srv.URL)}}
+	h := &handler{cfg: Config{Env: "test", Store: store.NewCompat(errDynamo{}, "t"), LetsRoll: letsroll.New(srv.URL)}}
 	router := settingsRoutes(h)
 
 	cases := map[string]struct{ method, body string }{

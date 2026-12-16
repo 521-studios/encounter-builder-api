@@ -149,7 +149,7 @@ func TestChapter_UpdateMissingIs404(t *testing.T) {
 func TestChapterHandlers_StoreErrorsAre500(t *testing.T) {
 	srv := gmServer(t, true, 0)
 	t.Cleanup(srv.Close)
-	h := &handler{cfg: Config{Env: "test", Store: store.New(errDynamo{}, "t"), LetsRoll: letsroll.New(srv.URL)}}
+	h := &handler{cfg: Config{Env: "test", Store: store.NewCompat(errDynamo{}, "t"), LetsRoll: letsroll.New(srv.URL)}}
 	router := chapterRoutes(h)
 
 	cases := map[string]struct{ method, path, body string }{
