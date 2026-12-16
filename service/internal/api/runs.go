@@ -25,6 +25,15 @@ func (h *handler) requireRunGM(next http.Handler) http.Handler {
 		if !ok {
 			return
 		}
+		main := false
+		if run.LetsRollGameID != "" {
+			def, err := h.cfg.Store.DefaultRun(r.Context(), run.LetsRollGameID)
+			if err != nil && !errors.Is(err, store.ErrNotFound) {
+				writeJSON(w, http.StatusInternalServerError, errBody("could not load run"))
+				return
+			}
+			main = def == run.ID
+		}
 		next.ServeHTTP(w, withScope(r, scope{
 			Scope:        store.Scope{Module: run.ModuleID, Run: run.ID, Mode: store.Progress},
 			moduleID:     run.ModuleID,
@@ -32,6 +41,7 @@ func (h *handler) requireRunGM(next http.Handler) http.Handler {
 			letsRollGame: run.LetsRollGameID,
 			party:        run.PartyID,
 			mapPrefix:    run.ModuleID,
+			mainRun:      main,
 		}))
 	})
 }
@@ -150,6 +160,9 @@ func (h *handler) updateRun(w http.ResponseWriter, r *http.Request) {
 		run.LetsRollGameID = *in.LetsRollGameID
 	}
 	if in.PartyID != nil && *in.PartyID != run.PartyID {
+		// ponytail: parties are keyed by lets-roll game until oxgu.3 / 32oq.1 re-key
+		// them, so a party is checked as a game the caller GMs. Swap for a
+		// party-treasure membership check then.
 		if !h.checkGM(w, r, *in.PartyID) {
 			return
 		}

@@ -303,7 +303,7 @@ func (h *handler) releaseEncounter(w http.ResponseWriter, r *http.Request) {
 }
 
 // retryReleasePush re-pushes a released encounter's loot after a failed (or
-// unknown) push. Same client_ulid (the encounter id), so party-treasure replays
+// unknown) push. Same client_ulid (scope.releaseKey), so party-treasure replays
 // rather than duplicates a push that actually landed.
 func (h *handler) retryReleasePush(w http.ResponseWriter, r *http.Request) {
 	if h.cfg.PartyTreasure == nil {
@@ -341,7 +341,7 @@ func (h *handler) pushRelease(r *http.Request, enc *model.Encounter) {
 		// empty ledger entry into party-treasure (tdqh).
 		push.Empty = true
 	} else if rcpt, err := h.cfg.PartyTreasure.PushRelease(ctx, sc.party, partytreasure.ReleaseInput{
-		ClientULID: enc.ID,
+		ClientULID: sc.releaseKey(enc.ID),
 		Items:      items,
 		Coins:      coins,
 	}); err != nil {

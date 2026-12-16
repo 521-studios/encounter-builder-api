@@ -134,3 +134,31 @@ func TestRuns_LinkNeedsGMAndDefaultStaysPut(t *testing.T) {
 		t.Fatalf("relink a campaign's run = %d %s", rec.Code, rec.Body)
 	}
 }
+
+func TestRuns_OnlyTheMainRunPushes(t *testing.T) {
+	h, _ := newHandler(t, true, 0)
+	pusher := &stubPusher{}
+	h.cfg.CombatPush = pusher
+	me, _, id, run := newRun(t, h)
+	_ = do(t, me, http.MethodPut, "/api/app/runs/"+run.ID, `{"lets_roll_game_id":"g1"}`)
+	if rec := do(t, me, http.MethodPost, "/api/app/runs/"+run.ID+"/encounters/"+id+"/push-combat", ""); rec.Code != http.StatusConflict {
+		t.Fatalf("push from a second run of g1 = %d %s", rec.Code, rec.Body)
+	}
+
+	// g1's own campaign run pushes from /runs just as from /campaigns.
+	enc := decodeJSON[model.Encounter](t, do(t, me, http.MethodPost, encPath, goblins))
+	sc := g1(t, h)
+	rec := do(t, me, http.MethodPost, "/api/app/runs/"+sc.Run+"/encounters/"+enc.ID+"/push-combat", "")
+	if rec.Code != http.StatusOK || pusher.game != "g1" {
+		t.Fatalf("push from the main run = %d %s (game %q)", rec.Code, rec.Body, pusher.game)
+	}
+}
+
+func TestReleaseKeyIncludesTheRun(t *testing.T) {
+	if k := (scope{mainRun: true, runID: "r1"}).releaseKey("e1"); k != "e1" {
+		t.Errorf("main run key = %q, want the bare encounter id (past releases replay)", k)
+	}
+	if k := (scope{runID: "r2"}).releaseKey("e1"); k != "r2:e1" {
+		t.Errorf("other run key = %q, want r2:e1", k)
+	}
+}
