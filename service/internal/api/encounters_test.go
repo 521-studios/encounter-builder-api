@@ -49,7 +49,7 @@ func (m *memDynamo) PutItem(_ context.Context, in *dynamodb.PutItemInput, _ ...f
 	return &dynamodb.PutItemOutput{}, nil
 }
 func (m *memDynamo) TransactWriteItems(_ context.Context, in *dynamodb.TransactWriteItemsInput, _ ...func(*dynamodb.Options)) (*dynamodb.TransactWriteItemsOutput, error) {
-	// All-or-nothing: check every condition (only the released guard is sent) first.
+	// All-or-nothing: check every condition (the released guard, or attribute_exists(pk)) first.
 	reasons := make([]types.CancellationReason, len(in.TransactItems))
 	failed := false
 	for i, it := range in.TransactItems {
@@ -62,7 +62,11 @@ func (m *memDynamo) TransactWriteItems(_ context.Context, in *dynamodb.TransactW
 			k, cond = it.ConditionCheck.Key, it.ConditionCheck.ConditionExpression
 		}
 		code := "None"
-		if cond != nil && m.items[ck(k)]["released"] != nil {
+		var cur map[string]types.AttributeValue
+		if cond != nil {
+			cur = m.items[ck(k)]
+		}
+		if cond != nil && ((strings.Contains(*cond, "attribute_exists(pk)") && cur == nil) || (strings.Contains(*cond, "released") && cur["released"] != nil)) {
 			code, failed = "ConditionalCheckFailed", true
 		}
 		reasons[i] = types.CancellationReason{Code: aws.String(code)}

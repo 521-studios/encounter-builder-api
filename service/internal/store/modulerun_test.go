@@ -87,3 +87,35 @@ func TestModuleItemsScoped(t *testing.T) {
 		t.Fatalf("settings: %v", err)
 	}
 }
+
+func TestCreateRunNeedsItsModule(t *testing.T) {
+	ctx := context.Background()
+	f := newFake()
+	st := New(f, "t")
+	if err := st.CreateRun(ctx, model.Run{ID: "r1", ModuleID: "gone", GMSub: "u7"}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("run of a missing module: err = %v", err)
+	}
+	if f.items["RUN#r1\x00META"] != nil {
+		t.Fatal("a refused create wrote the run")
+	}
+	_ = st.PutModule(ctx, model.Module{ID: "m1", OwnerSub: "u7"})
+	if err := st.CreateRun(ctx, model.Run{ID: "r1", ModuleID: "m1", GMSub: "u7"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestUpdateRunMovesTheGamePointer(t *testing.T) {
+	ctx := context.Background()
+	f := newFake()
+	st := New(f, "t")
+	old := model.Run{ID: "r1", ModuleID: "m1", GMSub: "u7", LetsRollGameID: "42"}
+	_ = st.PutRun(ctx, old)
+	moved := old
+	moved.LetsRollGameID = "43"
+	if err := st.UpdateRun(ctx, old, moved); err != nil {
+		t.Fatal(err)
+	}
+	if f.items["LRGAME#42\x00RUN#r1"] != nil || f.items["LRGAME#43\x00RUN#r1"] == nil {
+		t.Fatal("the game pointer didn't move with the link")
+	}
+}

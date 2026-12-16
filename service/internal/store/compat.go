@@ -310,6 +310,26 @@ func (c *Compat) DeleteModule(ctx context.Context, m model.Module) error {
 	return c.del(ctx, ownerPK(m.OwnerSub), "MODULE#"+m.ID)
 }
 
+// ListRuns returns the runs gmSub runs, by name.
+func (c *Compat) ListRuns(ctx context.Context, gmSub string) ([]model.Run, error) {
+	ids, err := c.listSKs(ctx, gmPK(gmSub), runSKPrefix)
+	if err != nil {
+		return nil, err
+	}
+	runs := make([]model.Run, 0, len(ids))
+	for _, id := range ids {
+		r, err := c.GetRun(ctx, id)
+		if errors.Is(err, ErrNotFound) {
+			continue
+		} else if err != nil {
+			return nil, err
+		}
+		runs = append(runs, r)
+	}
+	sort.SliceStable(runs, func(i, j int) bool { return runs[i].Name < runs[j].Name })
+	return runs, nil
+}
+
 // ListModuleRuns returns the ids of a module's runs.
 func (c *Compat) ListModuleRuns(ctx context.Context, moduleID string) ([]string, error) {
 	return c.listSKs(ctx, modulePK(moduleID), runSKPrefix)

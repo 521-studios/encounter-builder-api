@@ -22,6 +22,10 @@ func (h *handler) pushCombat(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusServiceUnavailable, errBody("lets-roll combat push is not configured"))
 		return
 	}
+	if scopeOf(r).letsRollGame == "" {
+		writeJSON(w, http.StatusConflict, errBody("link this run to a Let's Roll game first"))
+		return
+	}
 	enc, ok := h.loadEncounter(w, r)
 	if !ok {
 		return

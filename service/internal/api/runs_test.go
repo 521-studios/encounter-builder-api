@@ -1,0 +1,136 @@
+package api
+
+import (
+	"encoding/json"
+	"net/http"
+	"testing"
+
+	"github.com/521studios/encounter-builder-api/internal/model"
+)
+
+// newRun makes a module with one encounter (A1) as u7 and starts a run of it.
+func newRun(t *testing.T, h *handler) (me http.Handler, m model.Module, encID string, run model.Run) {
+	t.Helper()
+	me = moduleRoutes(h, "u7")
+	m = decodeJSON[model.Module](t, do(t, me, http.MethodPost, "/api/app/modules", `{"name":"AV"}`))
+	encID = decodeJSON[model.Encounter](t, do(t, me, http.MethodPost, "/api/app/modules/"+m.ID+"/encounters", `{"name":"A1"}`)).ID
+	rec := do(t, me, http.MethodPost, "/api/app/runs", `{"module_id":"`+m.ID+`"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create run = %d %s", rec.Code, rec.Body)
+	}
+	run = decodeJSON[model.Run](t, rec)
+	return me, m, encID, run
+}
+
+func TestRuns_CreateListAndAccess(t *testing.T) {
+	h, _ := newHandler(t, true, 0)
+	me, m, _, run := newRun(t, h)
+	if run.ModuleID != m.ID || run.GMSub != "u7" || run.Name != "AV" || run.LetsRollGameID != "" || run.PartyID != "" {
+		t.Fatalf("run = %+v (a new run starts unlinked, named after its module)", run)
+	}
+	if runs := decodeJSON[[]model.Run](t, do(t, me, http.MethodGet, "/api/app/runs", "")); len(runs) != 1 {
+		t.Fatalf("my runs = %+v", runs)
+	}
+	other := moduleRoutes(h, "u8")
+	if rec := do(t, other, http.MethodPost, "/api/app/runs", `{"module_id":"`+m.ID+`"}`); rec.Code != http.StatusNotFound {
+		t.Fatalf("run of someone else's module = %d", rec.Code)
+	}
+	for _, p := range []string{"/api/app/runs/" + run.ID, "/api/app/runs/" + run.ID + "/encounters"} {
+		if rec := do(t, other, http.MethodGet, p, ""); rec.Code != http.StatusNotFound {
+			t.Errorf("GET %s by another user = %d, want 404", p, rec.Code)
+		}
+	}
+	// A module with a run can't be deleted (runs hold play history).
+	if rec := do(t, me, http.MethodDelete, "/api/app/modules/"+m.ID, ""); rec.Code != http.StatusConflict {
+		t.Fatalf("delete a module with a run = %d", rec.Code)
+	}
+}
+
+func TestRuns_EncountersMergeAndWritePlayStateOnly(t *testing.T) {
+	h, _ := newHandler(t, true, 0)
+	me, m, id, run := newRun(t, h)
+	base := "/api/app/runs/" + run.ID + "/encounters/" + id
+
+	rec := do(t, me, http.MethodGet, base, "")
+	var raw map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &raw)
+	if raw["run_id"] != run.ID || raw["module_id"] != m.ID || raw["campaign_id"] != nil || raw["status"] != "prepared" {
+		t.Fatalf("run answer = %v", raw)
+	}
+	rec = do(t, me, http.MethodPut, base, `{"name":"A1","status":"complete","closeout_notes":"they fled"}`)
+	if got := decodeJSON[model.Encounter](t, rec); rec.Code != http.StatusOK || got.Status != model.StatusComplete || got.CloseoutNotes != "they fled" {
+		t.Fatalf("play-state edit = %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(t, me, http.MethodPut, base, `{"name":"A1 renamed","status":"complete"}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("authored edit through a run = %d, want 400", rec.Code)
+	}
+	// The module keeps its content and never sees the run's play state.
+	mod := decodeJSON[model.Encounter](t, do(t, me, http.MethodGet, "/api/app/modules/"+m.ID+"/encounters/"+id, ""))
+	if mod.Name != "A1" || mod.Status != "" || mod.CloseoutNotes != "" {
+		t.Fatalf("module after a run edit = %+v", mod)
+	}
+	// A second run of the same module starts fresh.
+	run2 := decodeJSON[model.Run](t, do(t, me, http.MethodPost, "/api/app/runs", `{"module_id":"`+m.ID+`","name":"Second table"}`))
+	if got := decodeJSON[model.Encounter](t, do(t, me, http.MethodGet, "/api/app/runs/"+run2.ID+"/encounters/"+id, "")); got.Status != model.StatusPrepared {
+		t.Fatalf("second run = %+v", got)
+	}
+}
+
+func TestRuns_UnlinkedRunCantPushOrRelease(t *testing.T) {
+	h, _ := newHandler(t, true, 0)
+	h.cfg.CombatPush = &stubPusher{}
+	h.cfg.PartyTreasure = &stubReleaser{}
+	me, _, id, run := newRun(t, h)
+	base := "/api/app/runs/" + run.ID + "/encounters/" + id
+	rec := do(t, me, http.MethodPost, base+"/push-combat", "")
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("push on an unlinked run = %d %s", rec.Code, rec.Body)
+	}
+	_ = do(t, me, http.MethodPut, base, `{"name":"A1","status":"complete"}`)
+	if rec := do(t, me, http.MethodPost, base+"/release", ""); rec.Code != http.StatusConflict {
+		t.Fatalf("release on a run with no party = %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestRuns_LinkReleaseAndReceiptGuard(t *testing.T) {
+	h, _ := newHandler(t, true, 0) // the lets-roll stub says the caller GMs any game
+	rel := &stubReleaser{}
+	h.cfg.PartyTreasure = rel
+	me, m, id, run := newRun(t, h)
+
+	rec := do(t, me, http.MethodPut, "/api/app/runs/"+run.ID, `{"lets_roll_game_id":"g9","party_id":"g9"}`)
+	if linked := decodeJSON[model.Run](t, rec); rec.Code != http.StatusOK || linked.LetsRollGameID != "g9" || linked.PartyID != "g9" {
+		t.Fatalf("link = %d %s", rec.Code, rec.Body)
+	}
+	base := "/api/app/runs/" + run.ID + "/encounters/" + id
+	_ = do(t, me, http.MethodPut, base, `{"name":"A1","status":"complete"}`)
+	if rec := do(t, me, http.MethodPost, base+"/release?force=true", ""); rec.Code != http.StatusOK {
+		t.Fatalf("release = %d %s", rec.Code, rec.Body)
+	}
+	// The receipt keeps the encounter: the module can't delete it while this run
+	// has released it.
+	rec = do(t, me, http.MethodDelete, "/api/app/modules/"+m.ID+"/encounters/"+id, "")
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("delete a released encounter from the module = %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestRuns_LinkNeedsGMAndDefaultStaysPut(t *testing.T) {
+	h, _ := newHandler(t, false, 0) // the lets-roll stub says the caller GMs nothing
+	me, _, _, run := newRun(t, h)
+	if rec := do(t, me, http.MethodPut, "/api/app/runs/"+run.ID, `{"lets_roll_game_id":"g9"}`); rec.Code != http.StatusForbidden {
+		t.Fatalf("link a game you don't GM = %d", rec.Code)
+	}
+	if rec := do(t, me, http.MethodPut, "/api/app/runs/"+run.ID, `{"name":"Renamed"}`); rec.Code != http.StatusOK {
+		t.Fatalf("rename = %d", rec.Code)
+	}
+
+	// A game's own campaign run can't be moved to another game.
+	h2, _ := newHandler(t, true, 0)
+	me2 := moduleRoutes(h2, "u7")
+	_ = do(t, me2, http.MethodGet, encPath, "") // first visit makes g1's module and run
+	sc := g1(t, h2)
+	if rec := do(t, me2, http.MethodPut, "/api/app/runs/"+sc.Run, `{"lets_roll_game_id":"g9"}`); rec.Code != http.StatusConflict {
+		t.Fatalf("relink a campaign's run = %d %s", rec.Code, rec.Body)
+	}
+}

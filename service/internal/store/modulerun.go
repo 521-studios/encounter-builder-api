@@ -133,14 +133,57 @@ func (s *Store) GetModule(ctx context.Context, id string) (model.Module, error) 
 // lets-roll game pointer, in one transaction. Idempotent: a rewrite of the same run
 // re-puts the same pointers.
 func (s *Store) PutRun(ctx context.Context, r model.Run) error {
-	meta, err := item(runPK(r.ID), metaSK, r)
+	items, err := s.runItems(r)
 	if err != nil {
 		return err
+	}
+	return s.transact(ctx, items...)
+}
+
+func (s *Store) runItems(r model.Run) ([]types.TransactWriteItem, error) {
+	meta, err := item(runPK(r.ID), metaSK, r)
+	if err != nil {
+		return nil, err
 	}
 	items := []types.TransactWriteItem{put(s.table, meta), put(s.table, key(gmPK(r.GMSub), runSKPrefix+r.ID)),
 		put(s.table, key(modulePK(r.ModuleID), runSKPrefix+r.ID))} // the module's runs (ListModuleRuns)
 	if r.LetsRollGameID != "" {
 		items = append(items, put(s.table, key(lrGamePK(r.LetsRollGameID), runSKPrefix+r.ID)))
+	}
+	return items, nil
+}
+
+// CreateRun writes a new run only if its module still exists, in the same
+// transaction, so a racing module delete refuses the create rather than leaving
+// an orphan run (ErrNotFound).
+func (s *Store) CreateRun(ctx context.Context, r model.Run) error {
+	items, err := s.runItems(r)
+	if err != nil {
+		return err
+	}
+	items = append(items, types.TransactWriteItem{ConditionCheck: &types.ConditionCheck{
+		TableName:           aws.String(s.table),
+		Key:                 key(modulePK(r.ModuleID), metaSK),
+		ConditionExpression: aws.String("attribute_exists(pk)"),
+	}})
+	err = s.transact(ctx, items...)
+	var tce *types.TransactionCanceledException
+	if errors.As(err, &tce) {
+		return ErrNotFound
+	}
+	return err
+}
+
+// UpdateRun rewrites a run; when its lets-roll link changed, the old game's
+// pointer goes in the same transaction.
+func (s *Store) UpdateRun(ctx context.Context, old, r model.Run) error {
+	items, err := s.runItems(r)
+	if err != nil {
+		return err
+	}
+	if old.LetsRollGameID != "" && old.LetsRollGameID != r.LetsRollGameID {
+		items = append(items, types.TransactWriteItem{Delete: &types.Delete{
+			TableName: aws.String(s.table), Key: key(lrGamePK(old.LetsRollGameID), runSKPrefix+r.ID)}})
 	}
 	return s.transact(ctx, items...)
 }

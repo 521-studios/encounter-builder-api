@@ -157,6 +157,7 @@ func (h *handler) updateEncounter(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, errBody("encounter is released and can no longer be edited"))
 		return
 	}
+	orig := existing
 	var in model.EncounterInput
 	if !decodeBody(w, r, &in) {
 		return
@@ -225,6 +226,12 @@ func (h *handler) updateEncounter(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	existing.UpdatedAt = now
+	if sc.Mode == store.Progress && authoredChanged(orig, existing) {
+		// A run writes play state only; dropping the GM's content edit silently
+		// would lose it.
+		writeJSON(w, http.StatusBadRequest, errBody("a run changes play state only; edit the encounter's content on /api/app/modules/"+sc.moduleID+"/encounters/"+existing.ID))
+		return
+	}
 
 	if err := h.cfg.Store.Put(r.Context(), sc.Scope, existing); err != nil {
 		writeSaveError(w, err)
@@ -248,6 +255,9 @@ func (h *handler) deleteEncounter(w http.ResponseWriter, r *http.Request) {
 // releaseEncounter marks loot as handed to the party and, when party-treasure is
 // configured, pushes it into the party pool.
 func (h *handler) releaseEncounter(w http.ResponseWriter, r *http.Request) {
+	if !requireParty(w, r) {
+		return
+	}
 	enc, ok := h.loadEncounter(w, r)
 	if !ok {
 		return
@@ -298,6 +308,9 @@ func (h *handler) releaseEncounter(w http.ResponseWriter, r *http.Request) {
 func (h *handler) retryReleasePush(w http.ResponseWriter, r *http.Request) {
 	if h.cfg.PartyTreasure == nil {
 		writeJSON(w, http.StatusServiceUnavailable, errBody("party-treasure is not configured"))
+		return
+	}
+	if !requireParty(w, r) {
 		return
 	}
 	enc, ok := h.loadEncounter(w, r)
@@ -386,4 +399,24 @@ func newID() string {
 	var b [16]byte
 	_, _ = rand.Read(b[:]) // crypto/rand never fails on Linux; ignore per stdlib norm
 	return hex.EncodeToString(b[:])
+}
+
+// authoredChanged reports whether an edit touched an encounter's authored part
+// (anything but play state), ignoring the timestamp.
+func authoredChanged(before, after model.Encounter) bool {
+	a, _ := model.SplitEncounter(before)
+	b, _ := model.SplitEncounter(after)
+	a.UpdatedAt, b.UpdatedAt = time.Time{}, time.Time{}
+	ja, _ := json.Marshal(a)
+	jb, _ := json.Marshal(b)
+	return string(ja) != string(jb)
+}
+
+// requireParty answers 409 (returning false) on a run with no party to release to.
+func requireParty(w http.ResponseWriter, r *http.Request) bool {
+	if scopeOf(r).party == "" {
+		writeJSON(w, http.StatusConflict, errBody("choose a party for this run's treasure first"))
+		return false
+	}
+	return true
 }
