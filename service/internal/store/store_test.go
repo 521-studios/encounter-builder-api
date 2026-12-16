@@ -29,12 +29,24 @@ func compositeKey(k map[string]types.AttributeValue) string {
 }
 
 func (f *fakeDynamo) PutItem(_ context.Context, in *dynamodb.PutItemInput, _ ...func(*dynamodb.Options)) (*dynamodb.PutItemOutput, error) {
-	// The store's only condition is attribute_not_exists(released).
-	if in.ConditionExpression != nil && f.items[compositeKey(in.Item)]["released"] != nil {
-		return nil, &types.ConditionalCheckFailedException{}
+	// Conditions: attribute_not_exists(#released) (the released guard) or
+	// attribute_not_exists(pk) (create-only).
+	if c := in.ConditionExpression; c != nil {
+		cur := f.items[compositeKey(in.Item)]
+		if (strings.Contains(*c, "(pk)") && cur != nil) || cur["released"] != nil {
+			return nil, &types.ConditionalCheckFailedException{}
+		}
 	}
 	f.items[compositeKey(in.Item)] = in.Item
 	return &dynamodb.PutItemOutput{}, nil
+}
+
+// TransactWriteItems applies unconditional puts (all the store sends).
+func (f *fakeDynamo) TransactWriteItems(_ context.Context, in *dynamodb.TransactWriteItemsInput, _ ...func(*dynamodb.Options)) (*dynamodb.TransactWriteItemsOutput, error) {
+	for _, it := range in.TransactItems {
+		f.items[compositeKey(it.Put.Item)] = it.Put.Item
+	}
+	return &dynamodb.TransactWriteItemsOutput{}, nil
 }
 
 func (f *fakeDynamo) GetItem(_ context.Context, in *dynamodb.GetItemInput, _ ...func(*dynamodb.Options)) (*dynamodb.GetItemOutput, error) {

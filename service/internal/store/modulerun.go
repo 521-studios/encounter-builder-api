@@ -1,0 +1,240 @@
+package store
+
+// oxgu.1: module/run persistence (docs/plans/oxgu1-module-run-split.md). Same table:
+//
+//	MODULE#<id>  META | ENCOUNTER#<eid> | CHAPTER#<cid> | SETTINGS
+//	RUN#<id>     META | PROGRESS#<eid>
+//	OWNER#<sub>  MODULE#<id>       (pointer)
+//	GM#<sub>     RUN#<id>          (pointer)
+//	LRGAME#<gid> RUN#<id> | DEFAULT (pointers; DEFAULT holds the compat run)
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"github.com/521studios/encounter-builder-api/internal/model"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
+)
+
+const (
+	metaSK      = "META"
+	progressSK  = "PROGRESS#"
+	defaultSK   = "DEFAULT"
+	runSKPrefix = "RUN#"
+)
+
+func modulePK(id string) string   { return "MODULE#" + id }
+func runPK(id string) string      { return "RUN#" + id }
+func ownerPK(sub string) string   { return "OWNER#" + sub }
+func gmPK(sub string) string      { return "GM#" + sub }
+func lrGamePK(game string) string { return "LRGAME#" + game }
+
+// txWriter is the transactional write the module/run methods need. The real
+// *dynamodb.Client has it; it isn't on DynamoAPI so older fakes needn't grow it.
+type txWriter interface {
+	TransactWriteItems(context.Context, *dynamodb.TransactWriteItemsInput, ...func(*dynamodb.Options)) (*dynamodb.TransactWriteItemsOutput, error)
+}
+
+func key(pk, sk string) map[string]types.AttributeValue {
+	return map[string]types.AttributeValue{
+		"pk": &types.AttributeValueMemberS{Value: pk},
+		"sk": &types.AttributeValueMemberS{Value: sk},
+	}
+}
+
+// item is key(pk, sk) plus v's JSON as the payload attribute.
+func item(pk, sk string, v any) (map[string]types.AttributeValue, error) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return nil, fmt.Errorf("store: marshal payload: %w", err)
+	}
+	it := key(pk, sk)
+	it["payload"] = &types.AttributeValueMemberS{Value: string(b)}
+	return it, nil
+}
+
+func getItem[T any](ctx context.Context, s *Store, pk, sk string) (T, error) {
+	var zero T
+	out, err := s.db.GetItem(ctx, &dynamodb.GetItemInput{TableName: aws.String(s.table), Key: key(pk, sk)})
+	if err != nil {
+		return zero, err
+	}
+	if out.Item == nil {
+		return zero, ErrNotFound
+	}
+	return decodePayload[T](out.Item)
+}
+
+func listItems[T any](ctx context.Context, s *Store, pk, skPrefix string) ([]T, error) {
+	res := make([]T, 0)
+	var start map[string]types.AttributeValue
+	for {
+		out, err := s.db.Query(ctx, &dynamodb.QueryInput{
+			TableName:              aws.String(s.table),
+			KeyConditionExpression: aws.String("pk = :pk AND begins_with(sk, :sk)"),
+			ExpressionAttributeValues: map[string]types.AttributeValue{
+				":pk": &types.AttributeValueMemberS{Value: pk},
+				":sk": &types.AttributeValueMemberS{Value: skPrefix},
+			},
+			ExclusiveStartKey: start,
+		})
+		if err != nil {
+			return nil, err
+		}
+		for _, it := range out.Items {
+			v, err := decodePayload[T](it)
+			if err != nil {
+				return nil, err
+			}
+			res = append(res, v)
+		}
+		if len(out.LastEvaluatedKey) == 0 {
+			return res, nil
+		}
+		start = out.LastEvaluatedKey
+	}
+}
+
+func (s *Store) transact(ctx context.Context, items ...types.TransactWriteItem) error {
+	tx, ok := s.db.(txWriter)
+	if !ok {
+		return errors.New("store: DynamoDB client has no TransactWriteItems")
+	}
+	_, err := tx.TransactWriteItems(ctx, &dynamodb.TransactWriteItemsInput{TransactItems: items})
+	return err
+}
+
+func put(table string, it map[string]types.AttributeValue) types.TransactWriteItem {
+	return types.TransactWriteItem{Put: &types.Put{TableName: aws.String(table), Item: it}}
+}
+
+// PutModule writes a module's META and its owner pointer together.
+func (s *Store) PutModule(ctx context.Context, m model.Module) error {
+	meta, err := item(modulePK(m.ID), metaSK, m)
+	if err != nil {
+		return err
+	}
+	ptr := key(ownerPK(m.OwnerSub), "MODULE#"+m.ID)
+	return s.transact(ctx, put(s.table, meta), put(s.table, ptr))
+}
+
+// GetModule returns a module's META, or ErrNotFound.
+func (s *Store) GetModule(ctx context.Context, id string) (model.Module, error) {
+	return getItem[model.Module](ctx, s, modulePK(id), metaSK)
+}
+
+// PutRun writes a run's META with its GM pointer and, when linked, its lets-roll
+// game pointer, in one transaction.
+func (s *Store) PutRun(ctx context.Context, r model.Run) error {
+	meta, err := item(runPK(r.ID), metaSK, r)
+	if err != nil {
+		return err
+	}
+	items := []types.TransactWriteItem{put(s.table, meta), put(s.table, key(gmPK(r.GMSub), runSKPrefix+r.ID))}
+	if r.LetsRollGameID != "" {
+		items = append(items, put(s.table, key(lrGamePK(r.LetsRollGameID), runSKPrefix+r.ID)))
+	}
+	return s.transact(ctx, items...)
+}
+
+// GetRun returns a run's META, or ErrNotFound.
+func (s *Store) GetRun(ctx context.Context, id string) (model.Run, error) {
+	return getItem[model.Run](ctx, s, runPK(id), metaSK)
+}
+
+type defaultRun struct {
+	RunID string `json:"run_id"`
+}
+
+// SetDefaultRun points a lets-roll game's compat routes at runID, only if the game
+// has no default yet. It returns the default in force afterwards.
+func (s *Store) SetDefaultRun(ctx context.Context, gameID, runID string) (string, error) {
+	it, err := item(lrGamePK(gameID), defaultSK, defaultRun{RunID: runID})
+	if err != nil {
+		return "", err
+	}
+	_, err = s.db.PutItem(ctx, &dynamodb.PutItemInput{
+		TableName:           aws.String(s.table),
+		Item:                it,
+		ConditionExpression: aws.String("attribute_not_exists(pk)"),
+	})
+	var ccf *types.ConditionalCheckFailedException
+	if errors.As(err, &ccf) {
+		return s.DefaultRun(ctx, gameID)
+	}
+	if err != nil {
+		return "", err
+	}
+	return runID, nil
+}
+
+// DefaultRun returns the run a lets-roll game's compat routes resolve to, or ErrNotFound.
+func (s *Store) DefaultRun(ctx context.Context, gameID string) (string, error) {
+	d, err := getItem[defaultRun](ctx, s, lrGamePK(gameID), defaultSK)
+	return d.RunID, err
+}
+
+// PutModuleEncounter writes a module's authored encounter (play state belongs on
+// the run's Progress).
+func (s *Store) PutModuleEncounter(ctx context.Context, moduleID string, e model.Encounter) error {
+	return s.putPayload(ctx, key(modulePK(moduleID), skPrefix+e.ID), e)
+}
+
+func (s *Store) GetModuleEncounter(ctx context.Context, moduleID, id string) (model.Encounter, error) {
+	return getItem[model.Encounter](ctx, s, modulePK(moduleID), skPrefix+id)
+}
+
+func (s *Store) ListModuleEncounters(ctx context.Context, moduleID string) ([]model.Encounter, error) {
+	return listItems[model.Encounter](ctx, s, modulePK(moduleID), skPrefix)
+}
+
+func (s *Store) PutModuleChapter(ctx context.Context, moduleID string, ch model.Chapter) error {
+	return s.putPayload(ctx, key(modulePK(moduleID), chapterSKPrefix+ch.ID), ch)
+}
+
+func (s *Store) ListModuleChapters(ctx context.Context, moduleID string) ([]model.Chapter, error) {
+	return listItems[model.Chapter](ctx, s, modulePK(moduleID), chapterSKPrefix)
+}
+
+func (s *Store) PutModuleSettings(ctx context.Context, moduleID string, cs model.CampaignSettings) error {
+	return s.putPayload(ctx, key(modulePK(moduleID), settingsSK), cs)
+}
+
+func (s *Store) GetModuleSettings(ctx context.Context, moduleID string) (model.CampaignSettings, error) {
+	return getItem[model.CampaignSettings](ctx, s, modulePK(moduleID), settingsSK)
+}
+
+// PutProgress writes one encounter's play state in a run. Released is one-way, as
+// for Put: a released progress item carries `released`, and any other write is
+// conditional on its absence (ErrReleased).
+func (s *Store) PutProgress(ctx context.Context, runID string, p model.Progress) error {
+	it, err := item(runPK(runID), progressSK+p.EncounterID, p)
+	if err != nil {
+		return err
+	}
+	in := &dynamodb.PutItemInput{TableName: aws.String(s.table), Item: it}
+	if p.Status == model.StatusReleased {
+		in.Item["released"] = &types.AttributeValueMemberBOOL{Value: true}
+	} else {
+		in.ConditionExpression = aws.String("attribute_not_exists(#released)")
+		in.ExpressionAttributeNames = map[string]string{"#released": "released"}
+	}
+	_, err = s.db.PutItem(ctx, in)
+	var ccf *types.ConditionalCheckFailedException
+	if errors.As(err, &ccf) {
+		return ErrReleased
+	}
+	return err
+}
+
+func (s *Store) GetProgress(ctx context.Context, runID, encounterID string) (model.Progress, error) {
+	return getItem[model.Progress](ctx, s, runPK(runID), progressSK+encounterID)
+}
+
+func (s *Store) ListProgress(ctx context.Context, runID string) ([]model.Progress, error) {
+	return listItems[model.Progress](ctx, s, runPK(runID), progressSK)
+}
