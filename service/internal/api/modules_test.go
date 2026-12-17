@@ -24,6 +24,7 @@ func moduleRoutes(h *handler, sub string) http.Handler {
 		})
 	})
 	h.mountModules(r)
+	h.mountRuns(r)
 	r.Mount("/", campaignRoutes(h))
 	return r
 }

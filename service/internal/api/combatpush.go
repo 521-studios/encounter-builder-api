@@ -22,6 +22,14 @@ func (h *handler) pushCombat(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusServiceUnavailable, errBody("lets-roll combat push is not configured"))
 		return
 	}
+	if scopeOf(r).letsRollGame == "" {
+		writeJSON(w, http.StatusConflict, errBody("link this run to a Let's Roll game first"))
+		return
+	}
+	if !scopeOf(r).mainRun {
+		writeJSON(w, http.StatusConflict, errBody("only this game's main run can push combat to Let's Roll until multi-run support lands (oxgu.3)"))
+		return
+	}
 	enc, ok := h.loadEncounter(w, r)
 	if !ok {
 		return

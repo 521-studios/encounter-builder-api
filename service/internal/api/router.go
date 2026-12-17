@@ -114,6 +114,7 @@ func NewRouter(cfg Config) *chi.Mux {
 		})
 
 		h.mountModules(r)
+		h.mountRuns(r)
 	})
 
 	return r
@@ -211,5 +212,24 @@ func (h *handler) mountModules(r chi.Router) {
 		r.Use(h.requireModuleOwner)
 		r.Get("/", h.getSettings)
 		r.Put("/", h.putSettings)
+	})
+}
+
+// mountRuns adds the /runs routes (oxgu.1): a GM's play-throughs of their modules.
+// Encounters read merged with the run's play state and write play state only.
+func (h *handler) mountRuns(r chi.Router) {
+	r.Get("/api/app/runs", h.listRuns)
+	r.Post("/api/app/runs", h.createRun)
+	r.Get("/api/app/runs/{runID}", h.getRun)
+	r.Put("/api/app/runs/{runID}", h.updateRun)
+	r.Route("/api/app/runs/{runID}/encounters", func(r chi.Router) {
+		r.Use(h.requireRunGM)
+		r.Get("/", h.listEncounters)
+		r.Get("/{encounterID}", h.getEncounter)
+		r.Put("/{encounterID}", h.updateEncounter)
+		r.Post("/{encounterID}/release", h.releaseEncounter)
+		r.Post("/{encounterID}/release/retry", h.retryReleasePush)
+		r.Post("/{encounterID}/push-combat", h.pushCombat)
+		r.Post("/{encounterID}/kills", h.markKill)
 	})
 }

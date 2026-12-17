@@ -22,6 +22,22 @@ type scope struct {
 	// letsRollGame and party are where a push and a release go; "" = not linked.
 	letsRollGame, party string
 	mapPrefix           string // the id new map-image keys sit under
+	// mainRun: the scope's run is its lets-roll game's DEFAULT (always so on
+	// /campaigns). Until oxgu.3 only it may push combat (lets-roll upserts on
+	// game+encounter, and kill reports resolve through DEFAULT), and its releases
+	// keep the bare encounter id as party-treasure's idempotency key.
+	mainRun bool
+}
+
+// releaseKey is the client_ulid a release of encounter id goes out under: the
+// main run keeps the encounter id (so its past releases still replay); any other
+// run's key includes the run, so two runs releasing the same encounter to one
+// party are two releases, not a replay.
+func (sc scope) releaseKey(id string) string {
+	if sc.mainRun {
+		return id
+	}
+	return sc.runID + ":" + id
 }
 
 type scopeKey struct{}
@@ -34,7 +50,7 @@ func scopeOf(r *http.Request) scope { return r.Context().Value(scopeKey{}).(scop
 
 // gameScope is the scope of a lets-roll game's /campaigns routes.
 func gameScope(gameID string, sc store.Scope) scope {
-	return scope{Scope: sc, gameID: gameID, letsRollGame: gameID, party: gameID, mapPrefix: gameID}
+	return scope{Scope: sc, gameID: gameID, letsRollGame: gameID, party: gameID, mapPrefix: gameID, mainRun: true}
 }
 
 // The answers name the scope the client addressed, never the storage ids.
