@@ -53,4 +53,13 @@ func TestEncounterVariants(t *testing.T) {
 	if rec := do(t, me, http.MethodPut, base, `{"name":"A1","variants":[],"content":`+content+`}`); rec.Code != http.StatusBadRequest {
 		t.Fatalf("run edits variants = %d, want 400", rec.Code)
 	}
+	// Released: the package went out under this variant, so switching is a 409.
+	do(t, me, http.MethodPut, "/api/app/runs/"+run.ID, `{"party_id":"p1"}`)
+	do(t, me, http.MethodPut, base, `{"name":"A1","status":"complete","content":`+content+`}`)
+	if rec := do(t, me, http.MethodPost, base+"/release?force=true", ""); rec.Code != http.StatusOK {
+		t.Fatalf("release = %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(t, me, http.MethodPut, base, `{"name":"A1","variant":"lo","content":`+content+`}`); rec.Code != http.StatusConflict {
+		t.Fatalf("switch after release = %d, want 409", rec.Code)
+	}
 }
