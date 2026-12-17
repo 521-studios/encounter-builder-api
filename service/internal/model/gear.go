@@ -69,6 +69,9 @@ func AddGearLines(prev, next *Encounter, newID func() string) bool {
 				id := newID()
 				add = append(add, ContentItem{ID: id, Type: ContentTreasure, Treasure: &TreasureLine{
 					LineID: id, Ref: li.Ref, Qty: li.Qty, Variant: li.Variant, FromCreature: k.creature,
+					// The default a client's save gets (validateTreasurePayload); without it
+					// the line a client sends back reads as an authored change in a run.
+					SaleClass: SaleNormal,
 				}})
 			}
 		}

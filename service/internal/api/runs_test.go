@@ -228,3 +228,20 @@ func TestRuns_CombatPullMatchesThePush(t *testing.T) {
 		t.Fatalf("push = %d, sent %+v, pull %+v", rec.Code, pusher.in, main)
 	}
 }
+
+// gql1.8: in a run the SPA saves the module, then the run with the module's content
+// as saved. A gear line the module's save added must read the same when the client
+// sends it back (sale_class defaulted), or the run sees an authored change and 400s.
+func TestRuns_SaveAfterModuleAddsGear(t *testing.T) {
+	h, _ := newHandler(t, true, 0)
+	me, m, id, run := newRun(t, h)
+	body := `{"name":"A1","content":[{"id":"mon","type":"monster","monster":{"ref":{"game_id":"Monsters:1"},"count":1,"adjustment":"none","loadout":[{"ref":{"game_id":"Weapons:1"},"qty":1}]}}]}`
+	mod := decodeJSON[model.Encounter](t, do(t, me, http.MethodPut, "/api/app/modules/"+m.ID+"/encounters/"+id, body))
+	if len(mod.Content) != 2 || mod.Content[1].Treasure == nil || mod.Content[1].Treasure.SaleClass != model.SaleNormal {
+		t.Fatalf("module content = %+v", mod.Content)
+	}
+	c, _ := json.Marshal(mod.Content)
+	if rec := do(t, me, http.MethodPut, "/api/app/runs/"+run.ID+"/encounters/"+id, `{"name":"A1","content":`+string(c)+`}`); rec.Code != http.StatusOK {
+		t.Fatalf("run save = %d %s", rec.Code, rec.Body)
+	}
+}
