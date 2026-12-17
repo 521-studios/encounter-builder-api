@@ -230,6 +230,9 @@ func (h *handler) mountRuns(r chi.Router) {
 		r.Get("/", h.listEncounters)
 		r.Get("/{encounterID}", h.getEncounter)
 		r.Put("/{encounterID}", h.updateEncounter)
+		// Deletes the module's encounter with this run's play state; only another
+		// run's release (its receipt) refuses it.
+		r.Delete("/{encounterID}", h.deleteEncounter)
 		r.Post("/{encounterID}/release", h.releaseEncounter)
 		r.Post("/{encounterID}/release/retry", h.retryReleasePush)
 		r.Post("/{encounterID}/push-combat", h.pushCombat)

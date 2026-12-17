@@ -241,8 +241,13 @@ func (h *handler) updateEncounter(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) deleteEncounter(w http.ResponseWriter, r *http.Request) {
-	err := h.cfg.Store.Delete(r.Context(), scopeOf(r).Scope, chi.URLParam(r, "encounterID"))
-	if writeInUse(w, err, "another run has released this encounter; its receipt keeps it") {
+	sc := scopeOf(r)
+	err := h.cfg.Store.Delete(r.Context(), sc.Scope, chi.URLParam(r, "encounterID"))
+	msg := "a run has released this encounter; its receipt keeps it (delete it from that run to drop both)"
+	if sc.Run != "" {
+		msg = "another run has released this encounter; its receipt keeps it"
+	}
+	if writeInUse(w, err, msg) {
 		return
 	}
 	if err != nil {

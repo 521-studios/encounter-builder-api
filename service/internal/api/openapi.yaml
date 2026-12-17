@@ -329,6 +329,17 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+    delete:
+      tags: [runs]
+      summary: Delete an encounter from the module, with this run's play state
+      description: |
+        Deletes the module's encounter and this run's progress on it, including this run's
+        release receipt. Refused while another run has released it.
+      x-scopes: [eb.write]
+      responses:
+        "204": { description: Deleted }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/InUse" }
   /api/app/runs/{runID}/encounters/{encounterID}/release:
     parameters: [{ $ref: "#/components/parameters/runID" }, { $ref: "#/components/parameters/encounterID" }, { $ref: "#/components/parameters/force" }]
     post: &release
