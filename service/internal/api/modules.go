@@ -13,13 +13,19 @@ import (
 // game needed. /api/app/modules lists and creates the caller's own.
 
 type moduleInput struct {
-	Name string `json:"name"`
+	Name   string                    `json:"name"`
+	Source model.Patch[model.Source] `json:"source"` // the book (gql1.1); omit keeps, null clears
 }
 
+// name also validates the source, so every caller checks both.
 func (in moduleInput) name(w http.ResponseWriter) (string, bool) {
 	name := strings.TrimSpace(in.Name)
 	if name == "" || len(name) > 200 {
 		writeJSON(w, http.StatusBadRequest, errBody("name is required (at most 200 characters)"))
+		return "", false
+	}
+	if err := in.Source.Value.Validate(""); err != nil {
+		writeJSON(w, http.StatusBadRequest, errBody(err.Error()))
 		return "", false
 	}
 	return name, true
@@ -44,7 +50,7 @@ func (h *handler) createModule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now().UTC()
-	m := model.Module{ID: newID(), OwnerSub: auth.Subject(r.Context()), Name: name, CreatedAt: now, UpdatedAt: now}
+	m := model.Module{ID: newID(), OwnerSub: auth.Subject(r.Context()), Name: name, Source: in.Source.Value, CreatedAt: now, UpdatedAt: now}
 	if err := h.cfg.Store.PutModule(r.Context(), m); err != nil {
 		writeJSON(w, http.StatusInternalServerError, errBody("could not save module"))
 		return
@@ -69,6 +75,9 @@ func (h *handler) updateModule(w http.ResponseWriter, r *http.Request) {
 	}
 	if m.Name, ok = in.name(w); !ok {
 		return
+	}
+	if in.Source.Set {
+		m.Source = in.Source.Value
 	}
 	m.UpdatedAt = time.Now().UTC()
 	if err := h.cfg.Store.PutModule(r.Context(), m); err != nil {

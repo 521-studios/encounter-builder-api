@@ -51,6 +51,7 @@ func (h *handler) createEncounter(w http.ResponseWriter, r *http.Request) {
 		PartyLevel:      in.PartyLevel,
 		PartySize:       in.PartySize,
 		MapRegion:       in.MapRegion.Value,
+		Source:          in.Source.Value,
 		CreatedAt:       now,
 		UpdatedAt:       now,
 	}
@@ -172,6 +173,9 @@ func (h *handler) updateEncounter(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.MapRegion.Set {
 		existing.MapRegion = in.MapRegion.Value
+	}
+	if in.Source.Set {
+		existing.Source = in.Source.Value
 	}
 	sc := scopeOf(r)
 	if !h.applyMapImage(w, r, &existing.MapImage, encounterMapKeyPrefix(sc.mapPrefix, existing.ID), in.MapImage) {

@@ -11,6 +11,7 @@ type Module struct {
 	ID        string    `json:"id"`
 	OwnerSub  string    `json:"owner_sub"`
 	Name      string    `json:"name"`
+	Source    *Source   `json:"source,omitempty"` // gql1.1: the book
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
