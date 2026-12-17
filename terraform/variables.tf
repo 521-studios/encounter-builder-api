@@ -45,7 +45,7 @@ variable "lets_roll_combat_push" {
 }
 
 variable "oidc_audience" {
-  description = "Required JWT audience (SPA client_id); empty accepts any"
+  description = "Required JWT audience (SPA client_id); the Lambda refuses to start without it"
   type        = string
   default     = "encounter-builder-web"
 }
