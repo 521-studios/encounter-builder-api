@@ -761,10 +761,10 @@ components:
         if_resolved:
           type: array
           items: { type: string }
-          description: "treasure, coin, xp_award and reward rows: ids of the resolution rows it is earned under; empty: always. Not earned until one is ticked, so never released before"
+          description: "treasure, coin, xp_award and reward rows: ids of the resolution rows it is earned under, or the built-in \"fought\"; empty: always. Not earned until one is ticked (none ticked counts as fought), so never released before"
         resolution:
           type: object
-          description: "an alternative outcome (fight, talk, flee, surrender); its XP is an xp_award row tagged if_resolved"
+          description: "an alternative outcome (talk, flee, surrender; the fight is the built-in id \"fought\", which no row may use); its XP is an xp_award row tagged if_resolved"
           required: [name]
           properties:
             name: { type: string }
@@ -866,7 +866,7 @@ components:
         resolutions:
           type: array
           items: { type: string }
-          description: "on a run: the resolution rows the GM ticked (play state); none: it was fought; omit: unchanged. 409 once released"
+          description: "on a run: the resolution ids the GM ticked (play state), rows or \"fought\"; none: [fought]; omit: unchanged. 409 once released"
         found:
           type: array
           items: { type: string }
