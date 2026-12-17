@@ -185,3 +185,44 @@ func TestModules_KeepMigratedMapKeys(t *testing.T) {
 		t.Fatalf("a new key under the module = %d %s", rec.Code, rec.Body)
 	}
 }
+
+// gql1.1: module, chapter and encounter carry a printed source; omitting it keeps
+// it (an older client's rename must not wipe it), null clears it. A content row's
+// source rides the full-replace content list.
+func TestModules_SourceCitations(t *testing.T) {
+	h, _ := newHandler(t, true, 0)
+	me := moduleRoutes(h, "u7")
+	m := decodeJSON[model.Module](t, do(t, me, http.MethodPost, "/api/app/modules", `{"name":"AV","source":{"name":"Abomination Vaults","page":4}}`))
+	if m.Source == nil || m.Source.Name != "Abomination Vaults" || m.Source.Page != 4 {
+		t.Fatalf("module source = %+v", m.Source)
+	}
+	mod := "/api/app/modules/" + m.ID
+	if got := decodeJSON[model.Module](t, do(t, me, http.MethodPut, mod, `{"name":"AV1"}`)); got.Source == nil || got.Source.Page != 4 {
+		t.Fatalf("rename dropped the source: %+v", got.Source)
+	}
+	if got := decodeJSON[model.Module](t, do(t, me, http.MethodPut, mod, `{"name":"AV1","source":null}`)); got.Source != nil {
+		t.Fatalf("null left the source: %+v", got.Source)
+	}
+	if rec := do(t, me, http.MethodPut, mod, `{"name":"AV1","source":{"page":-1}}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("negative page = %d", rec.Code)
+	}
+
+	ch := decodeJSON[model.Chapter](t, do(t, me, http.MethodPost, mod+"/chapters", `{"name":"One","source":{"page":10}}`))
+	if got := decodeJSON[model.Chapter](t, do(t, me, http.MethodPut, mod+"/chapters/"+ch.ID, `{"name":"Uno"}`)); got.Source == nil || got.Source.Page != 10 {
+		t.Fatalf("chapter rename dropped the source: %+v", got.Source)
+	}
+
+	encs := mod + "/encounters"
+	e := decodeJSON[model.Encounter](t, do(t, me, http.MethodPost, encs, `{"name":"A1","source":{"page":12},
+		"content":[{"id":"t1","type":"xp_award","xp_award":{"amount":30},"source":{"page":13}}]}`))
+	if e.Source == nil || e.Source.Page != 12 || e.Content[0].Source == nil || e.Content[0].Source.Page != 13 {
+		t.Fatalf("encounter sources = %+v / %+v", e.Source, e.Content)
+	}
+	got := decodeJSON[model.Encounter](t, do(t, me, http.MethodPut, encs+"/"+e.ID, `{"name":"A1","content":[{"id":"t1","type":"xp_award","xp_award":{"amount":30}}]}`))
+	if got.Source == nil || got.Source.Page != 12 || got.Content[0].Source != nil {
+		t.Fatalf("after PUT without sources: encounter %+v (kept), row %+v (replaced)", got.Source, got.Content[0].Source)
+	}
+	if rec := do(t, me, http.MethodPut, encs+"/"+e.ID, `{"name":"A1","content":[{"id":"t1","type":"xp_award","xp_award":{"amount":30},"source":{"page":-2}}]}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("negative row page = %d", rec.Code)
+	}
+}

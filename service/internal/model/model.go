@@ -46,6 +46,28 @@ func (r ContentRef) isEmpty() bool {
 // treasure lines).
 func (r ContentRef) IsEmpty() bool { return r.isEmpty() }
 
+// Source cites where a module element is printed (gql1.1), shaped like an entry of
+// pfsrd2's sources[] so one display renders both: Name is the book's title, Page its
+// page. On a chapter, encounter or content item Name is usually empty and inherits
+// the module's, so most carry only a page.
+type Source struct {
+	Name string `json:"name,omitempty"`
+	Page int    `json:"page,omitempty"`
+}
+
+func (s *Source) Validate(at string) error {
+	if s == nil {
+		return nil
+	}
+	if s.Page < 0 {
+		return fmt.Errorf("%ssource.page must be >= 0", at)
+	}
+	if len(s.Name) > 200 {
+		return fmt.Errorf("%ssource.name is at most 200 characters", at)
+	}
+	return nil
+}
+
 // Adjustment is the PF2e elite/weak template applied to a monster (±1 level).
 type Adjustment string
 
@@ -447,6 +469,7 @@ type ContentItem struct {
 	XPAward    *XPAward      `json:"xp_award,omitempty"`
 	Reward     *Reward       `json:"reward,omitempty"`
 	Image      *ImageBlock   `json:"image,omitempty"`
+	Source     *Source       `json:"source,omitempty"` // gql1.1: the page it's printed on
 }
 
 type Encounter struct {
@@ -487,6 +510,7 @@ type Encounter struct {
 	// MapRegion is the encounter's box on the chapter map; MapImage optionally
 	// overrides that crop with its own uploaded image (muz0.7).
 	MapRegion *MapRegion `json:"map_region,omitempty"`
+	Source    *Source    `json:"source,omitempty"` // gql1.1
 	MapImage  *MapImage  `json:"map_image,omitempty"`
 	// CloseoutNotes are the GM's optional notes from closing the encounter out
 	// (we5k.2.1); CompletedAt is when it was last closed out (complete or skipped), nil
@@ -617,6 +641,7 @@ type Chapter struct {
 	// rooms (auto-place added, prune removed).
 	MapPositions json.RawMessage `json:"map_positions,omitempty"`
 	MapImage     *MapImage       `json:"map_image,omitempty"`
+	Source       *Source         `json:"source,omitempty"` // gql1.1
 	CreatedAt    time.Time       `json:"created_at"`
 	UpdatedAt    time.Time       `json:"updated_at"`
 }
@@ -733,11 +758,15 @@ type ChapterInput struct {
 	PartySize    *int             `json:"party_size,omitempty"`
 	MapPositions *json.RawMessage `json:"map_positions,omitempty"`
 	MapImage     MapImagePatch    `json:"map_image"`
+	Source       Patch[Source]    `json:"source"` // omit keeps, null clears (gql1.1)
 }
 
 func (in ChapterInput) Validate() error {
 	if in.Name == "" {
 		return fmt.Errorf("name is required")
+	}
+	if err := in.Source.Value.Validate(""); err != nil {
+		return err
 	}
 	return validateParty(in.PartyLevel, in.PartySize)
 }
@@ -1016,7 +1045,9 @@ type EncounterInput struct {
 	// Unlike the fields above, these are omit-keeps (null clears), so a save that
 	// doesn't know about the map can't wipe it.
 	MapRegion Patch[MapRegion] `json:"map_region"`
-	MapImage  MapImagePatch    `json:"map_image"`
+	// Source is omit-keeps, null clears (gql1.1), so a client that predates it keeps it.
+	Source   Patch[Source] `json:"source"`
+	MapImage MapImagePatch `json:"map_image"`
 }
 
 // Validate checks and normalizes the input in place: it fills default enum
@@ -1250,6 +1281,9 @@ func (in *EncounterInput) Validate() error {
 		if !validContentTypes[c.Type] {
 			return fmt.Errorf("%s: invalid type %q", at, c.Type)
 		}
+		if err := c.Source.Validate(at + ": "); err != nil {
+			return err
+		}
 		switch c.Type {
 		case ContentMarkdown, ContentBoxText:
 			if c.Markdown == nil {
@@ -1324,6 +1358,9 @@ func (in *EncounterInput) Validate() error {
 		if c < 0 {
 			return fmt.Errorf("currency amounts must be >= 0")
 		}
+	}
+	if err := in.Source.Value.Validate(""); err != nil {
+		return err
 	}
 	if in.MapRegion.Value != nil {
 		if err := in.MapRegion.Value.Validate(); err != nil {

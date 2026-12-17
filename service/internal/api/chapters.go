@@ -33,6 +33,7 @@ func (h *handler) createChapter(w http.ResponseWriter, r *http.Request) {
 	}
 	ch.PartyLevel = in.PartyLevel
 	ch.PartySize = in.PartySize
+	ch.Source = in.Source.Value
 	if in.MapPositions != nil {
 		ch.MapPositions = *in.MapPositions
 	}
@@ -97,6 +98,9 @@ func (h *handler) updateChapter(w http.ResponseWriter, r *http.Request) {
 	// must not wipe the GM's saved layout; only the map-drag save sends it.
 	if in.MapPositions != nil {
 		ch.MapPositions = *in.MapPositions
+	}
+	if in.Source.Set {
+		ch.Source = in.Source.Value
 	}
 	// map_image: omit keeps, null removes, an object sets (see applyMapImage).
 	sc := scopeOf(r)

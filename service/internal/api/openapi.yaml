@@ -449,6 +449,7 @@ components:
             required: [name]
             properties:
               name: { type: string, minLength: 1, maxLength: 200 }
+              source: { description: "omit: unchanged; null: remove", oneOf: [{ type: "null" }, { $ref: "#/components/schemas/Source" }] }
     EncounterInput:
       required: true
       content: { application/json: { schema: { $ref: "#/components/schemas/EncounterInput" } } }
@@ -536,8 +537,18 @@ components:
         id: { type: string }
         owner_sub: { type: string }
         name: { type: string }
+        source: { $ref: "#/components/schemas/Source" }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    Source:
+      type: object
+      description: |
+        Where an element is printed (gql1.1), shaped like an entry of pfsrd2's
+        `sources[]`. `name` is the book's title; on a chapter, encounter or content
+        item it's usually omitted and inherits the module's, so those carry `page` only.
+      properties:
+        name: { type: string, maxLength: 200 }
+        page: { type: integer, minimum: 0 }
     Run:
       type: object
       properties:
@@ -578,6 +589,7 @@ components:
             order: { type: integer }
             map_positions: { description: "opaque layout the app owns" }
             map_image: { $ref: "#/components/schemas/MapImage" }
+            source: { $ref: "#/components/schemas/Source" }
             created_at: { type: string, format: date-time }
             updated_at: { type: string, format: date-time }
     ChapterInput:
@@ -590,6 +602,7 @@ components:
             order: { type: integer }
             map_positions: { description: "opaque layout the app owns" }
             map_image: { $ref: "#/components/schemas/MapImagePatch" }
+            source: { description: "omit: unchanged; null: remove", oneOf: [{ type: "null" }, { $ref: "#/components/schemas/Source" }] }
     MapImage:
       type: object
       properties:
@@ -728,6 +741,7 @@ components:
       properties:
         id: { type: string, description: "stable; play state and kills key on it" }
         type: { type: string, enum: [markdown, box_text, monster, hazard, affliction, skill_check, pool, treasure, coin, xp_award, reward, image] }
+        source: { $ref: "#/components/schemas/Source", description: "the page this row is printed on; a full-replace PUT drops it unless sent back" }
         markdown: { $ref: "#/components/schemas/TextBlock", description: "markdown and box_text" }
         monster: { $ref: "#/components/schemas/MonsterEntry", description: "monster, hazard and affliction" }
         skill_check: { $ref: "#/components/schemas/SkillCheck" }
@@ -801,6 +815,7 @@ components:
           description: "omit: unchanged; null: remove"
           oneOf: [{ type: "null" }, { $ref: "#/components/schemas/MapRegion" }]
         map_image: { $ref: "#/components/schemas/MapImagePatch" }
+        source: { description: "omit: unchanged; null: remove", oneOf: [{ type: "null" }, { $ref: "#/components/schemas/Source" }] }
         status: { $ref: "#/components/schemas/Status" }
         closeout_notes: { type: string, description: play state }
         currency: { $ref: "#/components/schemas/Currency" }
@@ -825,6 +840,7 @@ components:
             id: { type: string }
             map_region: { $ref: "#/components/schemas/MapRegion" }
             map_image: { $ref: "#/components/schemas/MapImage" }
+            source: { $ref: "#/components/schemas/Source" }
             completed_at: { type: string, format: date-time }
             released_at: { type: string, format: date-time }
             release_push:
