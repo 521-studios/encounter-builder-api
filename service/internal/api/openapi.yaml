@@ -374,8 +374,8 @@ paths:
       tags: [runs]
       summary: Send the encounter's monsters to the Let's Roll game as a combat
       description: |
-        Prepared or executing encounters only. On a run, it needs a linked game, and
-        until multi-run support only the game's main run may push (409 otherwise).
+        Prepared or executing encounters only. On a run, it needs a linked game (409
+        otherwise). Any run of that game may push; lets-roll keeps one combat per run.
       x-scopes: [eb.write]
       responses:
         "200": { $ref: "#/components/responses/Encounter" }

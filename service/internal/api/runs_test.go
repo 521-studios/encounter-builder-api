@@ -148,14 +148,18 @@ func TestRuns_LinkNeedsGMAndDefaultStaysPut(t *testing.T) {
 	}
 }
 
-func TestRuns_OnlyTheMainRunPushes(t *testing.T) {
+func TestRuns_AnyLinkedRunPushes(t *testing.T) {
 	h, _ := newHandler(t, true, 0)
 	pusher := &stubPusher{}
 	h.cfg.CombatPush = pusher
-	me, _, id, run := newRun(t, h)
-	_ = do(t, me, http.MethodPut, "/api/app/runs/"+run.ID, `{"lets_roll_game_id":"g1"}`)
+	me, m, id, run := newRun(t, h)
+	do(t, me, http.MethodPut, "/api/app/modules/"+m.ID+"/encounters/"+id, `{"name":"A1","content":`+goblinsContent+`}`)
 	if rec := do(t, me, http.MethodPost, "/api/app/runs/"+run.ID+"/encounters/"+id+"/push-combat", ""); rec.Code != http.StatusConflict {
-		t.Fatalf("push from a second run of g1 = %d %s", rec.Code, rec.Body)
+		t.Fatalf("push from an unlinked run = %d %s", rec.Code, rec.Body)
+	}
+	_ = do(t, me, http.MethodPut, "/api/app/runs/"+run.ID, `{"lets_roll_game_id":"g1"}`)
+	if rec := do(t, me, http.MethodPost, "/api/app/runs/"+run.ID+"/encounters/"+id+"/push-combat", ""); rec.Code != http.StatusOK || pusher.game != "g1" || pusher.in.RunID != run.ID || pusher.in.MainRun {
+		t.Fatalf("push from a second run of g1 = %d %s (game %q, sent %+v)", rec.Code, rec.Body, pusher.game, pusher.in)
 	}
 
 	// g1's own campaign run pushes from /runs just as from /campaigns.
