@@ -68,6 +68,8 @@ func (s *Source) Validate(at string) error {
 	return nil
 }
 
+var validThreats = map[string]bool{"": true, "trivial": true, "low": true, "moderate": true, "severe": true, "extreme": true}
+
 // Adjustment is the PF2e elite/weak template applied to a monster (±1 level).
 type Adjustment string
 
@@ -511,7 +513,11 @@ type Encounter struct {
 	// overrides that crop with its own uploaded image (muz0.7).
 	MapRegion *MapRegion `json:"map_region,omitempty"`
 	Source    *Source    `json:"source,omitempty"` // gql1.1
-	MapImage  *MapImage  `json:"map_image,omitempty"`
+	// PrintedThreat is the threat the book prints for this encounter (gql1.3):
+	// shown beside EB's computed band, never fed into XP. Social and chase
+	// encounters have no computed band, so it's their only one.
+	PrintedThreat string    `json:"printed_threat,omitempty"`
+	MapImage      *MapImage `json:"map_image,omitempty"`
 	// CloseoutNotes are the GM's optional notes from closing the encounter out
 	// (we5k.2.1); CompletedAt is when it was last closed out (complete or skipped), nil
 	// while it isn't.
@@ -1038,6 +1044,8 @@ type EncounterInput struct {
 	// Preconditions/Repeats are omit-keeps (nil leaves them) for the same reason.
 	Preconditions *[]Precondition `json:"preconditions,omitempty"`
 	Repeats       *string         `json:"repeats,omitempty"`
+	// PrintedThreat is omit-keeps; "" clears (gql1.3).
+	PrintedThreat *string `json:"printed_threat,omitempty"`
 	// Status is honored only by update, and only among prepared/executing/complete/skipped
 	// (legacy draft/run accepted; release has its own endpoint). Empty means
 	// "leave unchanged".
@@ -1361,6 +1369,9 @@ func (in *EncounterInput) Validate() error {
 	}
 	if err := in.Source.Value.Validate(""); err != nil {
 		return err
+	}
+	if t := in.PrintedThreat; t != nil && !validThreats[*t] {
+		return fmt.Errorf("printed_threat must be trivial, low, moderate, severe or extreme")
 	}
 	if in.MapRegion.Value != nil {
 		if err := in.MapRegion.Value.Validate(); err != nil {

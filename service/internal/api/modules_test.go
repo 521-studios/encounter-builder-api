@@ -245,3 +245,25 @@ func TestModules_GearLinesOnSave(t *testing.T) {
 		t.Fatalf("unchanged loadout re-added gear: %+v", got.Content)
 	}
 }
+
+// gql1.3: an encounter carries the book's printed threat; omit keeps, "" clears,
+// anything else is a 400.
+func TestModules_PrintedThreat(t *testing.T) {
+	h, _ := newHandler(t, true, 0)
+	me := moduleRoutes(h, "u7")
+	m := decodeJSON[model.Module](t, do(t, me, http.MethodPost, "/api/app/modules", `{"name":"AV"}`))
+	encs := "/api/app/modules/" + m.ID + "/encounters"
+	e := decodeJSON[model.Encounter](t, do(t, me, http.MethodPost, encs, `{"name":"Chasing Phinick","room_type":"social","printed_threat":"severe"}`))
+	if e.PrintedThreat != "severe" {
+		t.Fatalf("printed_threat = %q", e.PrintedThreat)
+	}
+	if got := decodeJSON[model.Encounter](t, do(t, me, http.MethodPut, encs+"/"+e.ID, `{"name":"Chase"}`)); got.PrintedThreat != "severe" {
+		t.Fatalf("omit dropped it: %q", got.PrintedThreat)
+	}
+	if got := decodeJSON[model.Encounter](t, do(t, me, http.MethodPut, encs+"/"+e.ID, `{"name":"Chase","printed_threat":""}`)); got.PrintedThreat != "" {
+		t.Fatalf("empty kept it: %q", got.PrintedThreat)
+	}
+	if rec := do(t, me, http.MethodPut, encs+"/"+e.ID, `{"name":"Chase","printed_threat":"deadly"}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad threat = %d", rec.Code)
+	}
+}

@@ -61,6 +61,9 @@ func (h *handler) createEncounter(w http.ResponseWriter, r *http.Request) {
 	if in.Repeats != nil {
 		enc.Repeats = *in.Repeats
 	}
+	if in.PrintedThreat != nil {
+		enc.PrintedThreat = *in.PrintedThreat
+	}
 	// An upload needs the encounter's ID, so a new encounter can't carry an image yet.
 	if in.MapImage.Value != nil {
 		writeJSON(w, http.StatusBadRequest, errBody("map_image can only be set on an existing encounter"))
@@ -147,6 +150,9 @@ func (h *handler) updateEncounter(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.Repeats != nil {
 		existing.Repeats = *in.Repeats
+	}
+	if in.PrintedThreat != nil {
+		existing.PrintedThreat = *in.PrintedThreat
 	}
 	existing.Monsters = in.Monsters
 	existing.Hazards = in.Hazards
