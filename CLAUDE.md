@@ -53,6 +53,9 @@ issuer; defaults to `OIDC_ISSUER`),
 `LETS_ROLL_TASK_ROLE_ARN` (optional; lets-roll's ECS task role, whose STS
 identity in `X-LR-Identity` admits its kill reports; unset makes them 503).
 
+Kill reports: lets-roll posts them to `/runs/{rid}/encounters/{eid}/kill-reports` (oxgu.3;
+only a run linked to a lets-roll game resolves). The `/campaigns` one goes with ujm4.
+
 Service tokens (we5k.2.6, `../521-architect/docs/architecture/auth-service.md`):
 a kill report carrying `X-Service-Token` is judged only as a client-credentials
 JWT with `aud` = `encounter-builder-<env>-svc` and scope `eb:kill-report`, at most

@@ -565,6 +565,21 @@ func TestMiddleware_APIAudienceIsScopeChecked(t *testing.T) {
 		if c.want == http.StatusForbidden && !strings.Contains(rec.Header().Get("WWW-Authenticate"), "insufficient_scope") {
 			t.Errorf("%s: WWW-Authenticate = %q", c.name, rec.Header().Get("WWW-Authenticate"))
 		}
+		// The body is the contract (zf78): the RFC 6750 code, and the scope on a 403.
+		if c.want == http.StatusForbidden || c.want == http.StatusUnauthorized {
+			var body map[string]string
+			_ = json.Unmarshal(rec.Body.Bytes(), &body)
+			code, scope := "invalid_token", ""
+			if c.want == http.StatusForbidden {
+				code, scope = "insufficient_scope", "eb.read"
+				if c.method != http.MethodGet {
+					scope = "eb.write"
+				}
+			}
+			if body["error"] != code || body["error_description"] == "" || body["scope"] != scope {
+				t.Errorf("%s: body = %v", c.name, body)
+			}
+		}
 	}
 	// No SPA audience configured (local dev): another app's API or service token
 	// still doesn't pass as an unscoped user token.

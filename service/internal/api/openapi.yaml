@@ -11,7 +11,10 @@ info:
     - the app's own sign-in token (aud = the SPA client id): the user's full rights;
     - a token minted from a personal API token (aud = `encounter-builder-<env>-api`):
       `eb.read` for GET, `eb.write` for anything else (it implies read). A missing
-      scope is a 403 with `WWW-Authenticate: Bearer error="insufficient_scope"`.
+      scope is a 403. Read auth failures from the body (`AuthError`): `error` is
+      `invalid_token` on a 401 and `insufficient_scope` on a 403, which also names
+      the `scope` needed. A `WWW-Authenticate` header is sent too, but it may
+      arrive renamed as `x-amzn-remapped-www-authenticate`.
 
     A scope never grants more than the user has: the role checks (GM of the
     Let's Roll game, owner of the module, GM of the run) apply to both kinds.
@@ -470,8 +473,8 @@ components:
               url: { type: string }
               fields: { type: object, additionalProperties: { type: string } }
     BadRequest: { description: Invalid input, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
-    Unauthorized: { description: Missing or invalid token, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
-    InsufficientScope: { description: "An API token without the scope this needs (see WWW-Authenticate)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    Unauthorized: { description: "Missing or invalid token (error = invalid_token)", content: { application/json: { schema: { $ref: "#/components/schemas/AuthError" } } } }
+    InsufficientScope: { description: "An API token without the scope this needs (error = insufficient_scope)", content: { application/json: { schema: { $ref: "#/components/schemas/AuthError" } } } }
     Forbidden: { description: Not your game, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
     NotFound: { description: "Not found, or not yours", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
     Conflict: { description: Not in a state that allows this (the error says why), content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
@@ -504,6 +507,13 @@ components:
       required: [error]
       properties:
         error: { type: string }
+    AuthError:
+      type: object
+      required: [error, error_description]
+      properties:
+        error: { type: string, enum: [invalid_token, insufficient_scope], description: the RFC 6750 error code }
+        error_description: { type: string, description: human-readable reason }
+        scope: { type: string, description: "the scope needed; only on insufficient_scope" }
     Module:
       type: object
       properties:

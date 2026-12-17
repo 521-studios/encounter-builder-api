@@ -18,7 +18,7 @@ import (
 // v1 spec it would be frozen by the additive-only rule). The app still uses it.
 func internal(op string) bool {
 	_, path, _ := strings.Cut(op, " ")
-	return strings.HasPrefix(path, "/api/app/campaigns/")
+	return strings.HasPrefix(path, "/api/app/campaigns/") || strings.HasSuffix(path, "/kill-reports")
 }
 
 // specOperations reads "METHOD /path" from openapi.yaml's paths section. A line

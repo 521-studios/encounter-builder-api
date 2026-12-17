@@ -50,7 +50,7 @@ func TestPushCombat(t *testing.T) {
 	if got.Status != model.StatusExecuting || got.CombatPush == nil || got.CombatPush.LetsRollEncounterID != 9 || len(got.CombatPush.Kept) != 1 {
 		t.Fatalf("after push: %+v", got)
 	}
-	if pusher.bearer != "user-bearer" || pusher.game != "g1" || pusher.in.EncounterID != got.ID || len(pusher.in.Monsters) != 2 {
+	if pusher.bearer != "user-bearer" || pusher.game != "g1" || pusher.in.EncounterID != got.ID || pusher.in.RunID == "" || len(pusher.in.Monsters) != 2 {
 		t.Fatalf("pushed %q %q %+v", pusher.bearer, pusher.game, pusher.in)
 	}
 	// A re-push from executing is allowed (lets-roll syncs).

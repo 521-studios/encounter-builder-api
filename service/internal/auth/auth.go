@@ -302,9 +302,7 @@ func (v *Verifier) Middleware(next http.Handler) http.Handler {
 		if need := v.missingScope(tok, r.Method); need != "" {
 			// RFC 6750 §3.1: authenticated, but the token can't do this.
 			w.Header().Set("WWW-Authenticate", `Bearer error="insufficient_scope", scope="`+need+`"`)
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusForbidden)
-			_ = json.NewEncoder(w).Encode(map[string]string{"error": "this API token needs the " + need + " scope"})
+			writeAuthError(w, http.StatusForbidden, "insufficient_scope", "this API token needs the "+need+" scope", need)
 			return
 		}
 		ctx := context.WithValue(r.Context(), subjectKey, tok.Subject())
@@ -370,9 +368,21 @@ func bearerToken(r *http.Request) string {
 }
 
 func writeUnauthorized(w http.ResponseWriter, msg string) {
+	writeAuthError(w, http.StatusUnauthorized, "invalid_token", msg, "")
+}
+
+// writeAuthError is the auth error contract (public-api.md §2, zf78): `error`
+// is the RFC 6750 code, `error_description` the human text, `scope` only on
+// insufficient_scope. Clients read the body, since the Function URL renames
+// WWW-Authenticate to x-amzn-remapped-www-authenticate.
+func writeAuthError(w http.ResponseWriter, status int, code, desc, scope string) {
+	body := map[string]string{"error": code, "error_description": desc}
+	if scope != "" {
+		body["scope"] = scope
+	}
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusUnauthorized)
-	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(body)
 }
 
 // Subject returns the verified user id (`sub`) from a request context, or "".

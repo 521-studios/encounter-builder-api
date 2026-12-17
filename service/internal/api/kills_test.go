@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -139,5 +140,46 @@ func TestKillReports(t *testing.T) {
 	do(t, gm, http.MethodPut, base, `{"name":"Goblins","status":"complete","content":`+goblinsContent+`}`)
 	if code, _ := report(`{"kills":[{"eb_monster_key":"m1:1","killed":false,"at":"` + time.Now().UTC().Format(time.RFC3339Nano) + `"}]}`); code != http.StatusConflict {
 		t.Fatalf("complete = %d, want 409", code)
+	}
+}
+
+// oxgu.3: lets-roll reports kills against the run it was pushed from. Only a
+// run linked to a lets-roll game is reachable, and the report lands in that
+// run's play state, not the module's other runs.
+func TestKillReports_RunKeyed(t *testing.T) {
+	h, _ := newHandler(t, true, 0)
+	me, m, id, run := newRun(t, h)
+	do(t, me, http.MethodPut, "/api/app/modules/"+m.ID+"/encounters/"+id, `{"name":"A1","content":`+goblinsContent+`}`)
+	other := decodeJSON[model.Run](t, do(t, me, http.MethodPost, "/api/app/runs", `{"module_id":"`+m.ID+`"}`))
+	lr := chi.NewRouter()
+	lr.With(h.letsRollRunScope).Post("/api/app/runs/{runID}/encounters/{encounterID}/kill-reports", h.killReports)
+	at := time.Now().UTC().Add(-time.Minute).Format(time.RFC3339Nano)
+	report := func(runID string) *httptest.ResponseRecorder {
+		return do(t, lr, http.MethodPost, "/api/app/runs/"+runID+"/encounters/"+id+"/kill-reports",
+			`{"kills":[{"eb_monster_key":"m1:1","killed":true,"at":"`+at+`"}]}`)
+	}
+
+	if rec := report(run.ID); rec.Code != http.StatusNotFound {
+		t.Fatalf("unlinked run = %d, want 404", rec.Code)
+	}
+	if rec := report("nope"); rec.Code != http.StatusNotFound {
+		t.Fatalf("missing run = %d, want 404", rec.Code)
+	}
+	do(t, me, http.MethodPut, "/api/app/runs/"+run.ID, `{"lets_roll_game_id":"g9"}`)
+	base := "/api/app/runs/" + run.ID + "/encounters/" + id
+	if rec := do(t, me, http.MethodPut, base, `{"name":"A1","status":"executing","content":`+goblinsContent+`}`); rec.Code != http.StatusOK {
+		t.Fatalf("to executing = %d %s", rec.Code, rec.Body)
+	}
+	rec := report(run.ID)
+	var out struct{ Results map[string]string }
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	if rec.Code != http.StatusOK || out.Results["m1:1"] != "applied" {
+		t.Fatalf("report = %d %s", rec.Code, rec.Body)
+	}
+	if k := decodeJSON[model.Encounter](t, do(t, me, http.MethodGet, base, "")).Kills["m1:1"]; !k.Killed || k.Source != model.KillSourceLetsRoll {
+		t.Fatalf("this run's kill = %+v", k)
+	}
+	if k, ok := decodeJSON[model.Encounter](t, do(t, me, http.MethodGet, "/api/app/runs/"+other.ID+"/encounters/"+id, "")).Kills["m1:1"]; ok {
+		t.Fatalf("other run got the kill: %+v", k)
 	}
 }

@@ -49,9 +49,12 @@ type Monster struct {
 
 // Input is the push body (lets-roll-dur's ImportFromEb payload).
 type Input struct {
-	EncounterID string    `json:"eb_encounter_id"`
-	Name        string    `json:"name"`
-	Monsters    []Monster `json:"monsters"`
+	EncounterID string `json:"eb_encounter_id"`
+	// RunID is the EB run pushing (oxgu.3): lets-roll keys its copy on
+	// (game, encounter, run), so two runs of one module don't collide.
+	RunID    string    `json:"eb_run_id"`
+	Name     string    `json:"name"`
+	Monsters []Monster `json:"monsters"`
 }
 
 // Receipt is lets-roll's answer. Kept lists monsters a re-push would have

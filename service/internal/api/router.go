@@ -76,6 +76,9 @@ func NewRouter(cfg Config) *chi.Mux {
 	r.Group(func(r chi.Router) {
 		r.Use(cfg.letsRollCaller("eb:kill-report"))
 		r.With(h.letsRollGameScope).Post("/api/app/campaigns/{campaignID}/encounters/{encounterID}/kill-reports", h.killReports)
+		// oxgu.3: the run-keyed route lets-roll's kill sender uses; the
+		// /campaigns one goes with the compat surface (ujm4).
+		r.With(h.letsRollRunScope).Post("/api/app/runs/{runID}/encounters/{encounterID}/kill-reports", h.killReports)
 	})
 
 	// Everything below requires a valid lets-roll OIDC bearer token.

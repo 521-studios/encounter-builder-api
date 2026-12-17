@@ -25,25 +25,50 @@ func (h *handler) requireRunGM(next http.Handler) http.Handler {
 		if !ok {
 			return
 		}
-		main := false
-		if run.LetsRollGameID != "" {
-			def, err := h.cfg.Store.DefaultRun(r.Context(), run.LetsRollGameID)
-			if err != nil && !errors.Is(err, store.ErrNotFound) {
-				writeJSON(w, http.StatusInternalServerError, errBody("could not load run"))
-				return
-			}
-			main = def == run.ID
-		}
-		next.ServeHTTP(w, withScope(r, scope{
-			Scope:        store.Scope{Module: run.ModuleID, Run: run.ID, Mode: store.Progress},
-			moduleID:     run.ModuleID,
-			runID:        run.ID,
-			letsRollGame: run.LetsRollGameID,
-			party:        run.PartyID,
-			mapPrefix:    run.ModuleID,
-			mainRun:      main,
-		}))
+		h.serveRun(w, r, next, run)
 	})
+}
+
+// letsRollRunScope resolves /runs/{runID}/… for lets-roll's server-to-server
+// calls (oxgu.3: kill reports carry the run). There's no user, so it admits
+// only a run linked to a lets-roll game: lets-roll knows a run only by
+// having had it pushed. Unlinked or missing is a 404.
+func (h *handler) letsRollRunScope(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		run, err := h.cfg.Store.GetRun(r.Context(), chi.URLParam(r, "runID"))
+		if errors.Is(err, store.ErrNotFound) || (err == nil && run.LetsRollGameID == "") {
+			writeJSON(w, http.StatusNotFound, errBody("run not found"))
+			return
+		}
+		if err != nil {
+			slog.ErrorContext(r.Context(), "load run", "run", chi.URLParam(r, "runID"), "error", err)
+			writeJSON(w, http.StatusInternalServerError, errBody("could not load run"))
+			return
+		}
+		h.serveRun(w, r, next, run)
+	})
+}
+
+// serveRun serves next in run's scope.
+func (h *handler) serveRun(w http.ResponseWriter, r *http.Request, next http.Handler, run model.Run) {
+	main := false
+	if run.LetsRollGameID != "" {
+		def, err := h.cfg.Store.DefaultRun(r.Context(), run.LetsRollGameID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			writeJSON(w, http.StatusInternalServerError, errBody("could not load run"))
+			return
+		}
+		main = def == run.ID
+	}
+	next.ServeHTTP(w, withScope(r, scope{
+		Scope:        store.Scope{Module: run.ModuleID, Run: run.ID, Mode: store.Progress},
+		moduleID:     run.ModuleID,
+		runID:        run.ID,
+		letsRollGame: run.LetsRollGameID,
+		party:        run.PartyID,
+		mapPrefix:    run.ModuleID,
+		mainRun:      main,
+	}))
 }
 
 // loadRun fetches the path's run; one the caller doesn't run is a 404, as for a

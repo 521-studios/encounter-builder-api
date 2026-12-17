@@ -61,6 +61,7 @@ func (h *handler) pushCombat(w http.ResponseWriter, r *http.Request) {
 	sc := scopeOf(r)
 	rcpt, err := h.cfg.CombatPush.Push(ctx, auth.RawToken(r.Context()), sc.letsRollGame, combatpush.Input{
 		EncounterID: enc.ID,
+		RunID:       sc.Run,
 		Name:        enc.Name,
 		Monsters:    monsters,
 	})
