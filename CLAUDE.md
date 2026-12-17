@@ -54,6 +54,10 @@ identity in `X-LR-Identity` admits its kill reports; unset makes them 503).
 
 Kill reports: lets-roll posts them to `/runs/{rid}/encounters/{eid}/kill-reports` (oxgu.3;
 only a run linked to a lets-roll game resolves). The `/campaigns` routes are gone (ujm4).
+lets-roll's pull (we5k.2.2.1, scope `eb:pull`, same caller check): `GET /lets-roll/games/{gid}/encounters`
+lists the prepared/executing encounters of every run linked to the game (`LRGAME#<gid>/RUN#<rid>`
+pointers); `POST …/runs/{rid}/encounters/{eid}/pull` returns the push body and moves prepared to
+executing; `POST …/receipt` stores the lets-roll encounter id. Internal, so not in openapi.yaml.
 
 Service tokens (we5k.2.6, `../521-architect/docs/architecture/auth-service.md`):
 a kill report carrying `X-Service-Token` is judged only as a client-credentials

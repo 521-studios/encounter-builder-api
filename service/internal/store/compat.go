@@ -284,6 +284,12 @@ func (c *Compat) ListModuleRuns(ctx context.Context, moduleID string) ([]string,
 	return c.listSKs(ctx, modulePK(moduleID), runSKPrefix)
 }
 
+// GameRuns returns the ids of the runs linked to a lets-roll game (the
+// LRGAME#<gid>/RUN#<rid> pointers PutRun and UpdateRun keep).
+func (c *Compat) GameRuns(ctx context.Context, gameID string) ([]string, error) {
+	return c.listSKs(ctx, lrGamePK(gameID), runSKPrefix)
+}
+
 // listSKs returns, for each item in pk whose sk starts with prefix, the rest of its sk.
 func (s *Store) listSKs(ctx context.Context, pk, prefix string) ([]string, error) {
 	var out []string

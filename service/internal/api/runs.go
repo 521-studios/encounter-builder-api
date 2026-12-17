@@ -32,11 +32,13 @@ func (h *handler) requireRunGM(next http.Handler) http.Handler {
 // letsRollRunScope resolves /runs/{runID}/… for lets-roll's server-to-server
 // calls (oxgu.3: kill reports carry the run). There's no user, so it admits
 // only a run linked to a lets-roll game: lets-roll knows a run only by
-// having had it pushed. Unlinked or missing is a 404.
+// having had it pushed. Unlinked or missing is a 404, as is one linked to
+// another game than the path's {gameID} (the pull routes, we5k.2.2.1).
 func (h *handler) letsRollRunScope(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		run, err := h.cfg.Store.GetRun(r.Context(), chi.URLParam(r, "runID"))
-		if errors.Is(err, store.ErrNotFound) || (err == nil && run.LetsRollGameID == "") {
+		game := chi.URLParam(r, "gameID")
+		if errors.Is(err, store.ErrNotFound) || (err == nil && (run.LetsRollGameID == "" || (game != "" && run.LetsRollGameID != game))) {
 			writeJSON(w, http.StatusNotFound, errBody("run not found"))
 			return
 		}

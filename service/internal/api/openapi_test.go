@@ -13,10 +13,11 @@ import (
 )
 
 // internal reports routes that are served but never public API, so never in the
-// spec: server-to-server routes (public-api.md §1), i.e. the kill reports.
+// spec: server-to-server routes (public-api.md §1), i.e. the kill reports and
+// lets-roll's pull.
 func internal(op string) bool {
 	_, path, _ := strings.Cut(op, " ")
-	return strings.HasSuffix(path, "/kill-reports")
+	return strings.HasSuffix(path, "/kill-reports") || strings.HasPrefix(path, "/api/app/lets-roll/")
 }
 
 // specOperations reads "METHOD /path" from openapi.yaml's paths section. A line

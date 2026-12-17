@@ -78,6 +78,16 @@ func NewRouter(cfg Config) *chi.Mux {
 		// oxgu.3: kill reports are run-keyed; only a run linked to a lets-roll game resolves.
 		r.With(h.letsRollRunScope).Post("/api/app/runs/{runID}/encounters/{encounterID}/kill-reports", h.killReports)
 	})
+	// lets-roll's pull (we5k.2.2.1): its picker lists a game's encounters and pulls one.
+	r.Group(func(r chi.Router) {
+		r.Use(cfg.letsRollCaller("eb:pull"))
+		r.Get("/api/app/lets-roll/games/{gameID}/encounters", h.listGameEncounters)
+		r.Route("/api/app/lets-roll/games/{gameID}/runs/{runID}/encounters/{encounterID}", func(r chi.Router) {
+			r.Use(h.letsRollRunScope)
+			r.Post("/pull", h.pullEncounter)
+			r.Post("/receipt", h.pullReceipt)
+		})
+	})
 
 	// Everything below requires a valid lets-roll OIDC bearer token.
 	r.Group(func(r chi.Router) {
@@ -138,7 +148,7 @@ func (cfg Config) letsRollCaller(scope string) func(http.Handler) http.Handler {
 			svc = cfg.Service.ServiceMiddleware(cfg.ServiceAudience, scope)(next)
 		}
 		lr := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			writeJSON(w, http.StatusServiceUnavailable, errBody("lets-roll kill reports are not configured"))
+			writeJSON(w, http.StatusServiceUnavailable, errBody("lets-roll server-to-server calls are not configured"))
 		}))
 		if cfg.LetsRollIdentity != nil {
 			lr = cfg.LetsRollIdentity.Middleware(next)
