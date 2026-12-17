@@ -10,56 +10,11 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/521studios/encounter-builder-api/internal/auth"
-	"github.com/521studios/encounter-builder-api/internal/letsroll"
 	"github.com/521studios/encounter-builder-api/internal/model"
 	"github.com/521studios/encounter-builder-api/internal/partytreasure"
 	"github.com/521studios/encounter-builder-api/internal/store"
 	"github.com/go-chi/chi/v5"
 )
-
-// requireGM gates the campaign routes: it asks lets-roll — as the caller,
-// forwarding their bearer — whether they run this game. Non-GMs and non-members
-// get 403; a lets-roll outage is a 502, never a silent allow.
-func (h *handler) requireGM(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		campaignID := chi.URLParam(r, "campaignID")
-		if campaignID == "" {
-			writeJSON(w, http.StatusBadRequest, errBody("campaign id is required"))
-			return
-		}
-		bearer := auth.RawToken(r.Context())
-		if bearer == "" { // shouldn't happen behind the auth middleware
-			writeJSON(w, http.StatusUnauthorized, errBody("missing token"))
-			return
-		}
-		game, err := h.cfg.LetsRoll.FetchGame(r.Context(), bearer, campaignID)
-		if errors.Is(err, letsroll.ErrForbidden) {
-			writeJSON(w, http.StatusForbidden, errBody("not a member of this campaign"))
-			return
-		}
-		if err != nil {
-			// Log the real cause — a 502 here is otherwise a black box (e.g. a
-			// decode mismatch or a lets-roll outage looks identical to the client).
-			slog.ErrorContext(r.Context(), "requireGM: lets-roll membership check failed",
-				"campaign", campaignID, "error", err)
-			writeJSON(w, http.StatusBadGateway, errBody("could not verify campaign membership"))
-			return
-		}
-		if !game.AmGM {
-			writeJSON(w, http.StatusForbidden, errBody("only the GM can manage encounters"))
-			return
-		}
-		// oxgu.1: the campaign's data lives in a module + run; a GM's first visit makes them.
-		sc, err := h.cfg.Store.Ensure(r.Context(), campaignID, auth.Subject(r.Context()), game.Name)
-		if err != nil {
-			slog.ErrorContext(r.Context(), "requireGM: ensure module/run failed", "campaign", campaignID, "error", err)
-			writeJSON(w, http.StatusInternalServerError, errBody("could not open campaign"))
-			return
-		}
-		next.ServeHTTP(w, withScope(r, gameScope(campaignID, sc)))
-	})
-}
 
 func (h *handler) createEncounter(w http.ResponseWriter, r *http.Request) {
 	var in model.EncounterInput

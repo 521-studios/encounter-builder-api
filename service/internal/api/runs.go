@@ -172,8 +172,8 @@ func (h *handler) updateRun(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.LetsRollGameID != nil && *in.LetsRollGameID != run.LetsRollGameID {
 		if run.LetsRollGameID != "" {
-			// The run a game's /campaigns routes (and lets-roll's deep link and kill
-			// reports) resolve to can't be moved off that game.
+			// A game's main run (its DEFAULT, from the CAMPAIGN# migration) can't be
+			// moved off that game: its pushes and releases are keyed as the game's.
 			if def, err := h.cfg.Store.DefaultRun(r.Context(), run.LetsRollGameID); err == nil && def == run.ID {
 				writeJSON(w, http.StatusConflict, errBody("this run is its Let's Roll game's campaign; it stays linked to that game"))
 				return

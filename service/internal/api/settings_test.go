@@ -5,64 +5,35 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/521studios/encounter-builder-api/internal/auth"
-	"github.com/521studios/encounter-builder-api/internal/letsroll"
 	"github.com/521studios/encounter-builder-api/internal/model"
-	"github.com/521studios/encounter-builder-api/internal/store"
-	"github.com/go-chi/chi/v5"
 )
-
-// settingsRoutes mounts the campaign-settings subtree with requireGM, seeding a
-// verified-token context (mirrors chapterRoutes).
-func settingsRoutes(h *handler) http.Handler {
-	r := chi.NewRouter()
-	r.Use(func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			next.ServeHTTP(w, req.WithContext(auth.WithRawToken(req.Context(), "user-bearer")))
-		})
-	})
-	r.Route("/api/app/campaigns/{campaignID}/settings", func(r chi.Router) {
-		r.Use(h.requireGM)
-		r.Get("/", h.getSettings)
-		r.Put("/", h.putSettings)
-	})
-	return r
-}
-
-const setPath = "/api/app/campaigns/g1/settings"
-
-func TestSettings_RequireGMRejectsNonGM(t *testing.T) {
-	h, _ := newHandler(t, false, 0)
-	rec := do(t, settingsRoutes(h), http.MethodPut, setPath, `{"party_level":3}`)
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("non-GM put = %d, want 403", rec.Code)
-	}
-}
 
 // Unset settings read back as an empty object (200) so the client always has a
 // shape to resolve inheritance against — no 404 special-casing.
 func TestSettings_GetDefaultsWhenUnset(t *testing.T) {
 	h, _ := newHandler(t, true, 0)
-	rec := do(t, settingsRoutes(h), http.MethodGet, setPath, "")
+	g := newGame(t, h)
+	rec := do(t, g.me, http.MethodGet, g.settings, "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("get unset = %d, want 200; body=%s", rec.Code, rec.Body)
 	}
 	var cs model.CampaignSettings
 	_ = json.Unmarshal(rec.Body.Bytes(), &cs)
-	if cs.CampaignID != "g1" || cs.PartyLevel != nil || cs.PartySize != nil {
-		t.Fatalf("unset settings = %+v, want {g1, nil, nil}", cs)
+	if cs.ModuleID != g.modID || cs.CampaignID != "" || cs.PartyLevel != nil || cs.PartySize != nil {
+		t.Fatalf("unset settings = %+v, want {module, nil, nil}", cs)
 	}
 }
 
 func TestSettings_PutThenGet(t *testing.T) {
 	h, _ := newHandler(t, true, 0)
-	router := settingsRoutes(h)
+	g := newGame(t, h)
+	router := g.me
 
-	rec := do(t, router, http.MethodPut, setPath, `{"party_level":5,"party_size":4}`)
+	rec := do(t, router, http.MethodPut, g.settings, `{"party_level":5,"party_size":4}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("put = %d, want 200; body=%s", rec.Code, rec.Body)
 	}
-	rec = do(t, router, http.MethodGet, setPath, "")
+	rec = do(t, router, http.MethodGet, g.settings, "")
 	var cs model.CampaignSettings
 	_ = json.Unmarshal(rec.Body.Bytes(), &cs)
 	if cs.PartyLevel == nil || *cs.PartyLevel != 5 || cs.PartySize == nil || *cs.PartySize != 4 {
@@ -75,26 +46,23 @@ func TestSettings_PutThenGet(t *testing.T) {
 
 func TestSettings_PutValidationRejects(t *testing.T) {
 	h, _ := newHandler(t, true, 0)
-	router := settingsRoutes(h)
+	g := newGame(t, h)
+	router := g.me
 	for _, body := range []string{`{"party_level":0}`, `{"party_level":21}`, `{"party_size":0}`} {
-		if rec := do(t, router, http.MethodPut, setPath, body); rec.Code != http.StatusBadRequest {
+		if rec := do(t, router, http.MethodPut, g.settings, body); rec.Code != http.StatusBadRequest {
 			t.Fatalf("put %s = %d, want 400", body, rec.Code)
 		}
 	}
 }
 
 func TestSettingsHandlers_StoreErrorsAre500(t *testing.T) {
-	srv := gmServer(t, true, 0)
-	t.Cleanup(srv.Close)
-	h := &handler{cfg: Config{Env: "test", Store: store.NewCompat(errDynamo{}, "t"), LetsRoll: letsroll.New(srv.URL)}}
-	router := settingsRoutes(h)
-
+	g := brokenGame(t)
 	cases := map[string]struct{ method, body string }{
 		"get": {http.MethodGet, ""},
 		"put": {http.MethodPut, `{"party_level":3}`},
 	}
 	for name, tc := range cases {
-		if rec := do(t, router, tc.method, setPath, tc.body); rec.Code != http.StatusInternalServerError {
+		if rec := do(t, g.me, tc.method, g.settings, tc.body); rec.Code != http.StatusInternalServerError {
 			t.Fatalf("%s under store error = %d, want 500", name, rec.Code)
 		}
 	}
@@ -104,9 +72,10 @@ func TestSettingsHandlers_StoreErrorsAre500(t *testing.T) {
 // as nil (inherit) rather than 0 — the whole point of the pointer field.
 func TestEncounter_PartyOverridePersistsAndOmittedIsNil(t *testing.T) {
 	h, _ := newHandler(t, true, 0)
-	router := campaignRoutes(h)
+	g := newGame(t, h)
+	router := g.me
 
-	rec := do(t, router, http.MethodPost, encPath, `{"name":"With override","party_level":3,"party_size":5}`)
+	rec := do(t, router, http.MethodPost, g.enc, `{"name":"With override","party_level":3,"party_size":5}`)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create = %d, want 201; body=%s", rec.Code, rec.Body)
 	}
@@ -116,7 +85,7 @@ func TestEncounter_PartyOverridePersistsAndOmittedIsNil(t *testing.T) {
 		t.Fatalf("override not persisted: %+v", withOverride)
 	}
 
-	rec = do(t, router, http.MethodPost, encPath, `{"name":"Inherits"}`)
+	rec = do(t, router, http.MethodPost, g.enc, `{"name":"Inherits"}`)
 	var inherits model.Encounter
 	_ = json.Unmarshal(rec.Body.Bytes(), &inherits)
 	if inherits.PartyLevel != nil || inherits.PartySize != nil {
@@ -125,7 +94,7 @@ func TestEncounter_PartyOverridePersistsAndOmittedIsNil(t *testing.T) {
 
 	// Clearing an override: the encounter PUT sends full state, so a nil field
 	// clears it back to inherit.
-	rec = do(t, router, http.MethodPut, encPath+"/"+withOverride.ID, `{"name":"With override"}`)
+	rec = do(t, router, http.MethodPut, g.enc+"/"+withOverride.ID, `{"name":"With override"}`)
 	var cleared model.Encounter
 	_ = json.Unmarshal(rec.Body.Bytes(), &cleared)
 	if cleared.PartyLevel != nil {
@@ -135,7 +104,8 @@ func TestEncounter_PartyOverridePersistsAndOmittedIsNil(t *testing.T) {
 
 func TestEncounter_PartyValidationRejects(t *testing.T) {
 	h, _ := newHandler(t, true, 0)
-	rec := do(t, campaignRoutes(h), http.MethodPost, encPath, `{"name":"bad","party_level":99}`)
+	g := newGame(t, h)
+	rec := do(t, g.me, http.MethodPost, g.enc, `{"name":"bad","party_level":99}`)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("out-of-range party_level = %d, want 400", rec.Code)
 	}
@@ -145,9 +115,10 @@ func TestEncounter_PartyValidationRejects(t *testing.T) {
 // round-tripping update preserves them, and omitting them clears back to inherit.
 func TestChapter_PartyDefaultsFullReplace(t *testing.T) {
 	h, _ := newHandler(t, true, 0)
-	router := chapterRoutes(h)
+	g := newGame(t, h)
+	router := g.me
 
-	rec := do(t, router, http.MethodPost, chPath, `{"name":"Ch","party_level":4,"party_size":4}`)
+	rec := do(t, router, http.MethodPost, g.chs, `{"name":"Ch","party_level":4,"party_size":4}`)
 	var ch model.Chapter
 	_ = json.Unmarshal(rec.Body.Bytes(), &ch)
 	if ch.PartyLevel == nil || *ch.PartyLevel != 4 {
@@ -155,7 +126,7 @@ func TestChapter_PartyDefaultsFullReplace(t *testing.T) {
 	}
 
 	// Round-trip (the frontend rename sends the current party fields) preserves.
-	rec = do(t, router, http.MethodPut, chPath+"/"+ch.ID, `{"name":"Ch renamed","party_level":4,"party_size":4}`)
+	rec = do(t, router, http.MethodPut, g.chs+"/"+ch.ID, `{"name":"Ch renamed","party_level":4,"party_size":4}`)
 	var renamed model.Chapter
 	_ = json.Unmarshal(rec.Body.Bytes(), &renamed)
 	if renamed.Name != "Ch renamed" || renamed.PartyLevel == nil || *renamed.PartyLevel != 4 {
@@ -163,7 +134,7 @@ func TestChapter_PartyDefaultsFullReplace(t *testing.T) {
 	}
 
 	// Omitting the party fields clears the override back to inherit (full-replace).
-	rec = do(t, router, http.MethodPut, chPath+"/"+ch.ID, `{"name":"Ch"}`)
+	rec = do(t, router, http.MethodPut, g.chs+"/"+ch.ID, `{"name":"Ch"}`)
 	var cleared model.Chapter
 	_ = json.Unmarshal(rec.Body.Bytes(), &cleared)
 	if cleared.PartyLevel != nil || cleared.PartySize != nil {
@@ -175,7 +146,8 @@ func TestChapter_PartyDefaultsFullReplace(t *testing.T) {
 // routes through validateParty), not just in the unit test.
 func TestChapter_PartyValidationRejects(t *testing.T) {
 	h, _ := newHandler(t, true, 0)
-	rec := do(t, chapterRoutes(h), http.MethodPost, chPath, `{"name":"bad","party_level":99}`)
+	g := newGame(t, h)
+	rec := do(t, g.me, http.MethodPost, g.chs, `{"name":"bad","party_level":99}`)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("out-of-range chapter party_level = %d, want 400", rec.Code)
 	}
@@ -186,14 +158,15 @@ func TestChapter_PartyValidationRejects(t *testing.T) {
 // round-trip-preserve and omit-clear paths).
 func TestChapter_UpdateSetsPartyDefaults(t *testing.T) {
 	h, _ := newHandler(t, true, 0)
-	router := chapterRoutes(h)
-	rec := do(t, router, http.MethodPost, chPath, `{"name":"Ch"}`)
+	g := newGame(t, h)
+	router := g.me
+	rec := do(t, router, http.MethodPost, g.chs, `{"name":"Ch"}`)
 	var ch model.Chapter
 	_ = json.Unmarshal(rec.Body.Bytes(), &ch)
 	if ch.PartyLevel != nil {
 		t.Fatalf("fresh chapter should have nil party_level, got %+v", ch)
 	}
-	rec = do(t, router, http.MethodPut, chPath+"/"+ch.ID, `{"name":"Ch","party_level":6,"party_size":3}`)
+	rec = do(t, router, http.MethodPut, g.chs+"/"+ch.ID, `{"name":"Ch","party_level":6,"party_size":3}`)
 	var up model.Chapter
 	_ = json.Unmarshal(rec.Body.Bytes(), &up)
 	if up.PartyLevel == nil || *up.PartyLevel != 6 || up.PartySize == nil || *up.PartySize != 3 {
@@ -205,9 +178,10 @@ func TestChapter_UpdateSetsPartyDefaults(t *testing.T) {
 // chapter update). Confirms the documented clear-on-omit semantics.
 func TestSettings_PutClearsOmittedField(t *testing.T) {
 	h, _ := newHandler(t, true, 0)
-	router := settingsRoutes(h)
-	do(t, router, http.MethodPut, setPath, `{"party_level":5,"party_size":4}`)
-	rec := do(t, router, http.MethodPut, setPath, `{"party_level":5}`)
+	g := newGame(t, h)
+	router := g.me
+	do(t, router, http.MethodPut, g.settings, `{"party_level":5,"party_size":4}`)
+	rec := do(t, router, http.MethodPut, g.settings, `{"party_level":5}`)
 	var cs model.CampaignSettings
 	_ = json.Unmarshal(rec.Body.Bytes(), &cs)
 	if cs.PartyLevel == nil || *cs.PartyLevel != 5 || cs.PartySize != nil {

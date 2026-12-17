@@ -140,11 +140,32 @@ func TestRuns_LinkNeedsGMAndDefaultStaysPut(t *testing.T) {
 
 	// A game's own campaign run can't be moved to another game.
 	h2, _ := newHandler(t, true, 0)
-	me2 := moduleRoutes(h2, "u7")
-	_ = do(t, me2, http.MethodGet, encPath, "") // first visit makes g1's module and run
-	sc := g1(t, h2)
-	if rec := do(t, me2, http.MethodPut, "/api/app/runs/"+sc.Run, `{"lets_roll_game_id":"g9"}`); rec.Code != http.StatusConflict {
+	g := newGame(t, h2)
+	if rec := do(t, g.me, http.MethodPut, "/api/app/runs/"+g.runID, `{"lets_roll_game_id":"g9"}`); rec.Code != http.StatusConflict {
 		t.Fatalf("relink a campaign's run = %d %s", rec.Code, rec.Body)
+	}
+}
+
+// Linking a run asks lets-roll as the caller: a game they don't GM or aren't in is
+// 403, and an outage is a 502, never a silent allow. The run stays unlinked.
+func TestRuns_LinkChecksLetsRoll(t *testing.T) {
+	for name, tc := range map[string]struct {
+		amGM   bool
+		status int
+		want   int
+	}{
+		"not a GM":     {false, 0, http.StatusForbidden},
+		"not a member": {false, http.StatusNotFound, http.StatusForbidden},
+		"outage":       {true, http.StatusInternalServerError, http.StatusBadGateway},
+	} {
+		h, _ := newHandler(t, tc.amGM, tc.status)
+		me, _, _, run := newRun(t, h)
+		if rec := do(t, me, http.MethodPut, "/api/app/runs/"+run.ID, `{"lets_roll_game_id":"g9"}`); rec.Code != tc.want {
+			t.Errorf("%s: link = %d %s, want %d", name, rec.Code, rec.Body, tc.want)
+		}
+		if got := decodeJSON[model.Run](t, do(t, me, http.MethodGet, "/api/app/runs/"+run.ID, "")); got.LetsRollGameID != "" {
+			t.Errorf("%s: run linked to %q anyway", name, got.LetsRollGameID)
+		}
 	}
 }
 
@@ -162,10 +183,10 @@ func TestRuns_AnyLinkedRunPushes(t *testing.T) {
 		t.Fatalf("push from a second run of g1 = %d %s (game %q, sent %+v)", rec.Code, rec.Body, pusher.game, pusher.in)
 	}
 
-	// g1's own campaign run pushes from /runs just as from /campaigns.
-	enc := decodeJSON[model.Encounter](t, do(t, me, http.MethodPost, encPath, goblins))
-	sc := g1(t, h)
-	rec := do(t, me, http.MethodPost, "/api/app/runs/"+sc.Run+"/encounters/"+enc.ID+"/push-combat", "")
+	// g1's own (default) run pushes too.
+	g := newGame(t, h)
+	enc := decodeJSON[model.Encounter](t, do(t, g.me, http.MethodPost, g.enc, goblins))
+	rec := do(t, g.me, http.MethodPost, g.runEnc+"/"+enc.ID+"/push-combat", "")
 	if rec.Code != http.StatusOK || pusher.game != "g1" {
 		t.Fatalf("push from the main run = %d %s (game %q)", rec.Code, rec.Body, pusher.game)
 	}
@@ -197,13 +218,13 @@ func TestRuns_CombatPullMatchesThePush(t *testing.T) {
 		t.Fatalf("second run's pull = %+v", got)
 	}
 
-	enc := decodeJSON[model.Encounter](t, do(t, me, http.MethodPost, encPath, goblins))
-	sc := g1(t, h)
-	main := decodeJSON[combatpush.Input](t, do(t, me, http.MethodGet, "/api/app/runs/"+sc.Run+"/encounters/"+enc.ID+"/combat", ""))
-	if main.RunID != sc.Run || !main.MainRun {
+	g := newGame(t, h)
+	enc := decodeJSON[model.Encounter](t, do(t, g.me, http.MethodPost, g.enc, goblins))
+	main := decodeJSON[combatpush.Input](t, do(t, g.me, http.MethodGet, g.runEnc+"/"+enc.ID+"/combat", ""))
+	if main.RunID != g.runID || !main.MainRun {
 		t.Fatalf("main run's pull = %+v", main)
 	}
-	if rec := do(t, me, http.MethodPost, "/api/app/runs/"+sc.Run+"/encounters/"+enc.ID+"/push-combat", ""); rec.Code != http.StatusOK || pusher.in.RunID != main.RunID || !pusher.in.MainRun || len(pusher.in.Monsters) != len(main.Monsters) {
+	if rec := do(t, g.me, http.MethodPost, g.runEnc+"/"+enc.ID+"/push-combat", ""); rec.Code != http.StatusOK || pusher.in.RunID != main.RunID || !pusher.in.MainRun || len(pusher.in.Monsters) != len(main.Monsters) {
 		t.Fatalf("push = %d, sent %+v, pull %+v", rec.Code, pusher.in, main)
 	}
 }

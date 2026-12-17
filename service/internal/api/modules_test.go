@@ -13,8 +13,7 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-// moduleRoutes mounts the /modules routes (and the campaign routes, to cross-check)
-// as caller sub, with the verified-token context the auth middleware would set.
+// moduleRoutes mounts the /modules and /runs routes as caller sub, with the verified-token context the auth middleware would set.
 func moduleRoutes(h *handler, sub string) http.Handler {
 	r := chi.NewRouter()
 	r.Use(func(next http.Handler) http.Handler {
@@ -25,7 +24,6 @@ func moduleRoutes(h *handler, sub string) http.Handler {
 	})
 	h.mountModules(r)
 	h.mountRuns(r)
-	r.Mount("/", campaignRoutes(h))
 	return r
 }
 
@@ -131,29 +129,29 @@ func TestModules_EncountersAreAuthoredOnly(t *testing.T) {
 	}
 }
 
-// A lets-roll game's campaign is a module too: its owner sees it under /modules,
-// edits made there show on the campaign, and the module can't be deleted while
-// the game's run holds its play history.
+// A lets-roll game's campaign is a module with a run: its owner sees it under
+// /modules, edits made there show on the run, and the module can't be deleted
+// while the run holds its play history.
 func TestModules_CampaignIsAModule(t *testing.T) {
 	h, _ := newHandler(t, true, 0)
-	me := moduleRoutes(h, "u7")
-	_ = do(t, me, http.MethodPost, encPath, `{"name":"Hall"}`) // the GM's first visit makes the module
+	g := newGame(t, h)
+	me := g.me
+	enc := decodeJSON[model.Encounter](t, do(t, me, http.MethodPost, g.enc, `{"name":"Hall"}`))
 	mods := decodeJSON[[]model.Module](t, do(t, me, http.MethodGet, "/api/app/modules", ""))
-	if len(mods) != 1 {
+	if len(mods) != 1 || mods[0].ID != g.modID {
 		t.Fatalf("modules = %+v", mods)
 	}
-	enc := decodeJSON[[]model.Encounter](t, do(t, me, http.MethodGet, encPath, ""))[0]
-	if enc.CampaignID != "g1" || enc.ModuleID != "" {
-		t.Fatalf("campaign answer = %+v", enc)
+	got := decodeJSON[[]model.Encounter](t, do(t, me, http.MethodGet, g.runEnc, ""))
+	if len(got) != 1 || got[0].ModuleID != g.modID || got[0].RunID != g.runID || got[0].CampaignID != "" {
+		t.Fatalf("run answer = %+v", got)
 	}
-	mpath := "/api/app/modules/" + mods[0].ID
-	if rec := do(t, me, http.MethodPut, mpath+"/encounters/"+enc.ID, `{"name":"Hall of Bones"}`); rec.Code != http.StatusOK {
+	if rec := do(t, me, http.MethodPut, g.enc+"/"+enc.ID, `{"name":"Hall of Bones"}`); rec.Code != http.StatusOK {
 		t.Fatalf("module edit = %d %s", rec.Code, rec.Body)
 	}
-	if got := decodeJSON[model.Encounter](t, do(t, me, http.MethodGet, encPath+"/"+enc.ID, "")); got.Name != "Hall of Bones" || got.Status != model.StatusPrepared {
-		t.Fatalf("campaign after module edit = %+v", got)
+	if got := decodeJSON[model.Encounter](t, do(t, me, http.MethodGet, g.runEnc+"/"+enc.ID, "")); got.Name != "Hall of Bones" || got.Status != model.StatusPrepared {
+		t.Fatalf("run after module edit = %+v", got)
 	}
-	rec := do(t, me, http.MethodDelete, mpath, "")
+	rec := do(t, me, http.MethodDelete, "/api/app/modules/"+g.modID, "")
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("delete a module with a run = %d %s", rec.Code, rec.Body)
 	}
