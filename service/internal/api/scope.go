@@ -23,9 +23,9 @@ type scope struct {
 	letsRollGame, party string
 	mapPrefix           string // the id new map-image keys sit under
 	// mainRun: the scope's run is its lets-roll game's DEFAULT (always so on
-	// /campaigns). Until oxgu.3 only it may push combat (lets-roll upserts on
-	// game+encounter, and kill reports resolve through DEFAULT), and its releases
-	// keep the bare encounter id as party-treasure's idempotency key.
+	// /campaigns). Its pushes say eb_main_run, so lets-roll may adopt the game's
+	// pre-run copy of an encounter (oxgu.3), and its releases keep the bare
+	// encounter id as party-treasure's idempotency key.
 	mainRun bool
 }
 
