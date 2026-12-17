@@ -70,7 +70,7 @@ func (h *handler) createEncounter(w http.ResponseWriter, r *http.Request) {
 	if in.TreasureBundles != nil {
 		enc.TreasureBundles = *in.TreasureBundles
 	}
-	if err := enc.ValidateVariants(); err != nil {
+	if err := enc.ValidateTags(); err != nil {
 		writeJSON(w, http.StatusBadRequest, errBody(err.Error()))
 		return
 	}
@@ -173,6 +173,9 @@ func (h *handler) updateEncounter(w http.ResponseWriter, r *http.Request) {
 	if in.Variant != nil {
 		existing.Variant = *in.Variant
 	}
+	if in.Resolutions != nil {
+		existing.Resolutions = *in.Resolutions
+	}
 	existing.Monsters = in.Monsters
 	existing.Hazards = in.Hazards
 	existing.Afflictions = in.Afflictions
@@ -212,12 +215,14 @@ func (h *handler) updateEncounter(w http.ResponseWriter, r *http.Request) {
 	if !h.keepContentImages(w, r, before, existing.Content, encounterMapKeyPrefix(sc.mapPrefix, existing.ID)) {
 		return
 	}
-	if err := existing.ValidateVariants(); err != nil {
-		writeJSON(w, http.StatusBadRequest, errBody(err.Error()))
-		return
+	if sc.Mode == store.Authored {
+		// A module stores no picks (play state); a run's save passes through here
+		// first, so don't judge picks the module would drop anyway.
+		existing.Variant, existing.Resolutions = "", nil
 	}
-	if in.Variant != nil && *in.Variant != "" && existing.ActiveVariant() != *in.Variant {
-		writeJSON(w, http.StatusBadRequest, errBody("variant: no such variant on this encounter"))
+	existing.PruneStalePicks(orig)
+	if err := existing.ValidateTags(); err != nil {
+		writeJSON(w, http.StatusBadRequest, errBody(err.Error()))
 		return
 	}
 	existing.UpdatedAt = now

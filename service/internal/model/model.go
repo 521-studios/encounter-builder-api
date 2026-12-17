@@ -420,6 +420,7 @@ const (
 	ContentXPAward    ContentType = "xp_award"    // a non-combat XP award
 	ContentReward     ContentType = "reward"      // a non-treasure reward
 	ContentImage      ContentType = "image"       // an inline uploaded image (ugom.2)
+	ContentResolution ContentType = "resolution"  // an alternative outcome (n4ol, resolutions.go)
 )
 
 // ImageBlock is the payload of an `image` content item: an image the GM uploaded
@@ -472,8 +473,12 @@ type ContentItem struct {
 	Reward     *Reward       `json:"reward,omitempty"`
 	Image      *ImageBlock   `json:"image,omitempty"`
 	Source     *Source       `json:"source,omitempty"` // gql1.1: the page it's printed on
+	Resolution *Resolution   `json:"resolution,omitempty"`
 	// OnlyIn names the encounter variants the item appears in; empty = all (gql1.4).
 	OnlyIn []string `json:"only_in,omitempty"`
+	// IfResolved names the resolution rows a reward row is earned under; empty =
+	// always (n4ol).
+	IfResolved []string `json:"if_resolved,omitempty"`
 }
 
 type Encounter struct {
@@ -526,6 +531,9 @@ type Encounter struct {
 	TreasureBundles int                `json:"treasure_bundles,omitempty"`
 	// Variant is the run's pick among Variants (play state); "" = the default.
 	Variant string `json:"variant,omitempty"`
+	// Resolutions are the resolution rows the GM ticked at close-out (play state,
+	// n4ol); none = it was fought.
+	Resolutions []string `json:"resolutions,omitempty"`
 	// CloseoutNotes are the GM's optional notes from closing the encounter out
 	// (we5k.2.1); CompletedAt is when it was last closed out (complete or skipped), nil
 	// while it isn't.
@@ -826,6 +834,7 @@ var validContentTypes = map[ContentType]bool{
 	ContentMarkdown: true, ContentBoxText: true, ContentMonster: true, ContentHazard: true,
 	ContentAffliction: true, ContentSkillCheck: true, ContentPool: true, ContentTreasure: true,
 	ContentCoin: true, ContentXPAward: true, ContentReward: true, ContentImage: true,
+	ContentResolution: true,
 }
 
 // Per-payload validators, shared by the `content` list. Messages use a content[i]
@@ -993,6 +1002,10 @@ func IncompleteContent(items []ContentItem) []ContentGap {
 			if c.XPAward == nil || c.XPAward.Amount < 1 {
 				m = append(m, "XP amount")
 			}
+		case ContentResolution:
+			if c.Resolution == nil || blank(c.Resolution.Name) {
+				m = append(m, "name")
+			}
 		case ContentReward:
 			if c.Reward == nil || !validRewardKinds[c.Reward.Kind] {
 				m = append(m, "kind")
@@ -1058,6 +1071,7 @@ type EncounterInput struct {
 	Variants        *[]EncounterVariant `json:"variants,omitempty"`
 	TreasureBundles *int                `json:"treasure_bundles,omitempty"`
 	Variant         *string             `json:"variant,omitempty"`
+	Resolutions     *[]string           `json:"resolutions,omitempty"` // omit-keeps (n4ol)
 	// Status is honored only by update, and only among prepared/executing/complete/skipped
 	// (legacy draft/run accepted; release has its own endpoint). Empty means
 	// "leave unchanged".
@@ -1360,6 +1374,10 @@ func (in *EncounterInput) Validate() error {
 			}
 			if c.XPAward.Amount < 0 {
 				return fmt.Errorf("%s: xp_award amount must be >= 0", at)
+			}
+		case ContentResolution:
+			if c.Resolution == nil {
+				return fmt.Errorf("%s: resolution requires a resolution payload", at)
 			}
 		case ContentReward:
 			if c.Reward == nil {

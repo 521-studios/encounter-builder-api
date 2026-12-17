@@ -87,7 +87,10 @@ for `cmd/migrate` and its `-reverse` rollback. Plan: docs/plans/oxgu1-module-run
 ## Dev
 ```bash
 docker compose up                        # Air hot-reload on :8090
-cd service && go test ./...              # unit tests
+# on ares (Devon, 2026-12-17): every go build/vet/test, reviewers' too, throttled + capped;
+# check `uptime` and /proc/pressure/memory between rounds
+cd service && GOFLAGS=-p=4 GOMAXPROCS=4 nice -n 19 ionice -c3 \
+  systemd-run --user --scope -q -p MemoryMax=2G go test ./...   # unit tests
 # live-provider auth check (needs network):
 cd service && OIDC_ISSUER=https://lets-roll.staging.521studios.com go test ./internal/auth -run Live
 tofu fmt -check -recursive terraform  # on ares the IaC CLI is tofu; terraform isn't installed

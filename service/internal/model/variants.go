@@ -81,10 +81,13 @@ func (e Encounter) ActiveVariant() string {
 	return def
 }
 
-// Active is the encounter as its active variant plays it: only that variant's
-// content, and kills only for its creatures (so an old variant's kill never
-// releases gear). For reading (push, pull, release); never store it.
-func (e Encounter) Active() Encounter {
+// Active is the encounter as its active variant plays and its resolutions end
+// it: that variant's content minus rewards not earned (n4ol), and kills only for
+// its creatures (so an old variant's kill never releases gear). For reading
+// (push, pull, release); never store it.
+func (e Encounter) Active() Encounter { return e.inVariant().resolved() }
+
+func (e Encounter) inVariant() Encounter {
 	v := e.ActiveVariant()
 	if v == "" {
 		return e
@@ -108,8 +111,13 @@ func (e Encounter) Active() Encounter {
 		}
 		out.Content = append(out.Content, c)
 	}
+	return out.withKills(e.Kills)
+}
+
+// withKills keeps only the kills of e's own creatures.
+func (out Encounter) withKills(kills map[string]Kill) Encounter {
 	out.Kills = nil
-	for k, kill := range e.Kills {
+	for k, kill := range kills {
 		if out.HasCreature(k) {
 			if out.Kills == nil {
 				out.Kills = map[string]Kill{}

@@ -752,12 +752,24 @@ components:
       required: [id, type]
       properties:
         id: { type: string, description: "stable; play state and kills key on it" }
-        type: { type: string, enum: [markdown, box_text, monster, hazard, affliction, skill_check, pool, treasure, coin, xp_award, reward, image] }
+        type: { type: string, enum: [markdown, box_text, monster, hazard, affliction, skill_check, pool, treasure, coin, xp_award, reward, image, resolution] }
         source: { $ref: "#/components/schemas/Source", description: "the page this row is printed on; a full-replace PUT drops it unless sent back" }
         only_in:
           type: array
           items: { type: string }
           description: "ids of the encounter variants this row appears in; empty: all. Gear (from_creature) takes none: it follows its creature"
+        if_resolved:
+          type: array
+          items: { type: string }
+          description: "treasure, coin, xp_award and reward rows: ids of the resolution rows it is earned under; empty: always. Not earned until one is ticked, so never released before"
+        resolution:
+          type: object
+          description: "an alternative outcome (fight, talk, flee, surrender); its XP is an xp_award row tagged if_resolved"
+          required: [name]
+          properties:
+            name: { type: string }
+            note: { type: string }
+            replaces_combat_xp: { type: boolean, description: "ticked: the combat XP isn't awarded" }
         markdown: { $ref: "#/components/schemas/TextBlock", description: "markdown and box_text" }
         monster: { $ref: "#/components/schemas/MonsterEntry", description: "monster, hazard and affliction" }
         skill_check: { $ref: "#/components/schemas/SkillCheck" }
@@ -841,7 +853,11 @@ components:
               kind: { type: string, enum: [subtier, party, condition] }
               default: { type: boolean }
         treasure_bundles: { type: integer, minimum: 0, description: "PFS treasure bundles; omit: unchanged" }
-        variant: { type: string, description: "on a run: the variant it plays (play state); empty: the default; omit: unchanged" }
+        variant: { type: string, description: "on a run: the variant it plays (play state); empty: the default; omit: unchanged. A pick of a since-deleted variant is dropped" }
+        resolutions:
+          type: array
+          items: { type: string }
+          description: "on a run: the resolution rows the GM ticked (play state); none: it was fought; omit: unchanged. 409 once released"
         party_level: { type: [integer, "null"] }
         party_size: { type: [integer, "null"] }
         map_region:
