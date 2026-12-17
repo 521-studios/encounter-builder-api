@@ -730,6 +730,10 @@ func TestRelease_LifecycleAndImmutability(t *testing.T) {
 	if rec = do(t, router, http.MethodPut, base, `{"name":"changed"}`); rec.Code != http.StatusConflict {
 		t.Fatalf("edit-after-release = %d, want 409", rec.Code)
 	}
+	// The module's copy stays editable: other runs share it, and release is per run.
+	if rec = do(t, router, http.MethodPut, g.enc+"/"+enc.ID, `{"name":"changed"}`); rec.Code != http.StatusOK {
+		t.Fatalf("module edit after a run's release = %d %s, want 200", rec.Code, rec.Body)
+	}
 }
 
 // we5k.2.5: release is the end of close-out, so only complete or skipped
@@ -1441,15 +1445,17 @@ type errorString string
 
 func (e errorString) Error() string { return string(e) }
 
-// brokenContent serves only the module and run records (META) and fails every
-// other read and write, so the route gates pass and the handlers' own 500 paths run.
+// brokenContent serves only the module and run records (META) and the game's
+// DEFAULT pointer, and fails every other read and write, so the route gates pass
+// and the handlers' own 500 paths run. failDefault fails the pointer too.
 type brokenContent struct {
 	errDynamo
-	mem *memDynamo
+	mem         *memDynamo
+	failDefault bool
 }
 
 func (b brokenContent) GetItem(ctx context.Context, in *dynamodb.GetItemInput, o ...func(*dynamodb.Options)) (*dynamodb.GetItemOutput, error) {
-	if av(in.Key["sk"]) != "META" {
+	if sk := av(in.Key["sk"]); sk != "META" && (sk != "DEFAULT" || b.failDefault) {
 		return nil, errBoom
 	}
 	return b.mem.GetItem(ctx, in, o...)
@@ -1481,6 +1487,16 @@ func TestHandlers_StoreErrorsAre500(t *testing.T) {
 		if rec := do(t, g.me, tc.method, tc.path, tc.body); rec.Code != http.StatusInternalServerError {
 			t.Fatalf("%s under store error = %d, want 500", name, rec.Code)
 		}
+	}
+}
+
+// The run gate reads the game's DEFAULT to know the main run; failing that is a 500.
+func TestRunGate_DefaultReadErrorIs500(t *testing.T) {
+	h, mem := newHandler(t, true, 0)
+	g := newGame(t, h)
+	h.cfg.Store = store.NewCompat(brokenContent{mem: mem, failDefault: true}, "t")
+	if rec := do(t, g.me, http.MethodGet, g.runEnc, ""); rec.Code != http.StatusInternalServerError {
+		t.Fatalf("run list with DEFAULT unreadable = %d, want 500", rec.Code)
 	}
 }
 

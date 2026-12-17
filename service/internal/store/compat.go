@@ -4,7 +4,6 @@ package store
 // layout. Every read and write names a Scope: the module (authored content) and,
 // for play state, the run. The route decides the scope:
 //
-//	/campaigns/{game_id}  both halves; the game resolves through LRGAME#/DEFAULT
 //	/modules/{mid}        authored only
 //	/runs/{rid}           the module's authored content merged with the run;
 //	                      writes are progress only
