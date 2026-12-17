@@ -10,8 +10,7 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-// Chapters are campaign subdivisions that group encounters in the GM sidebar.
-// Same requireGM gate as encounters — they live under the same campaign scope.
+// Chapters are a module's subdivisions that group encounters in the GM sidebar.
 
 func (h *handler) createChapter(w http.ResponseWriter, r *http.Request) {
 	var in model.ChapterInput

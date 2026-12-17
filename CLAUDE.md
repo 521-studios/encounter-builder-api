@@ -39,9 +39,8 @@ a miss is 403 `insufficient_scope`); SPA tokens aren't. Role checks apply to bot
 API contract: `openapi.yaml` (root symlink to `service/internal/api/openapi.yaml`,
 embedded and served at `/api/app/openapi.yaml`). `TestOpenAPICoversEveryRoute` fails
 when a router route is missing from it, or it documents one that doesn't exist; new
-routes ship in the spec. Kept out of it (`internal` in the test): server-to-server
-routes (kill-reports) and the whole `/campaigns` compat surface, which is removed after
-oxgu.2 and must not be frozen into v1. API clients build on `/me`, `/modules`, `/runs`.
+routes ship in the spec. Kept out of it (`internal` in the test): the server-to-server
+kill-reports route. API clients build on `/me`, `/modules`, `/runs`.
 
 Env: `OIDC_ISSUER` (required), `OIDC_AUDIENCE` (the SPA client_id), `ENV`,
 `LETS_ROLL_URL` (lets-roll's API host; defaults to `OIDC_ISSUER`, which stops
@@ -54,7 +53,7 @@ issuer; defaults to `OIDC_ISSUER`),
 identity in `X-LR-Identity` admits its kill reports; unset makes them 503).
 
 Kill reports: lets-roll posts them to `/runs/{rid}/encounters/{eid}/kill-reports` (oxgu.3;
-only a run linked to a lets-roll game resolves). The `/campaigns` one goes with ujm4.
+only a run linked to a lets-roll game resolves). The `/campaigns` routes are gone (ujm4).
 
 Service tokens (we5k.2.6, `../521-architect/docs/architecture/auth-service.md`):
 a kill report carrying `X-Service-Token` is judged only as a client-credentials
@@ -70,16 +69,15 @@ identity. If that secret can't be read, the push stays off.
 
 ## Storage (oxgu.1)
 One DynamoDB table. Authored content lives in `MODULE#<id>` (META, ENCOUNTER#,
-CHAPTER#, SETTINGS) and play state in `RUN#<id>` (META, PROGRESS#<eid>). The
-`/campaigns/{game_id}` routes go through `store.Compat`, which resolves the game
-via `LRGAME#<game_id>/DEFAULT` and splits or merges each encounter
-(`model.SplitEncounter`/`MergeEncounter`). `/api/app/modules[/{mid}/encounters|chapters|settings]`
+CHAPTER#, SETTINGS) and play state in `RUN#<id>` (META, PROGRESS#<eid>). `store.Compat`
+splits or merges each encounter (`model.SplitEncounter`/`MergeEncounter`) by the
+route's scope. `LRGAME#<game_id>/DEFAULT` marks a migrated game's main run (its
+pushes say `eb_main_run`; it can't be unlinked). `/api/app/modules[/{mid}/encounters|chapters|settings]`
 serves a caller's own modules (authored fields only; answers carry `module_id`, never
 `campaign_id`). `/api/app/runs[/{rid}/encounters…]` serves a GM's runs of their
 modules: encounters merged with the run's play state, writes play state only (an
 authored edit is a 400), push and release only once the run is linked to a lets-roll
-game or party. Handlers read the route's scope (`api/scope.go`), not URL ids. The GM gate's `Ensure` creates the module
-and run on a GM's first visit. The old `CAMPAIGN#<game_id>` items are kept read-only
+game or party. Handlers read the route's scope (`api/scope.go`), not URL ids. The old `CAMPAIGN#<game_id>` items are kept read-only
 for `cmd/migrate` and its `-reverse` rollback. Plan: docs/plans/oxgu1-module-run-split.md.
 
 ## Dev

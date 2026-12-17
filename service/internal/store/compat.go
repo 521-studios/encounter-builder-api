@@ -16,7 +16,6 @@ import (
 	"errors"
 	"sort"
 	"strings"
-	"sync"
 
 	"github.com/521studios/encounter-builder-api/internal/model"
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -40,13 +39,7 @@ type Scope struct {
 }
 
 // Compat serves the API's scoped reads and writes.
-type Compat struct {
-	*Store
-	// resolved caches game id → Scope; DEFAULT is write-once, so it's never stale.
-	// Concurrent map: cmd/local serves the same router under net/http, whose
-	// requests run concurrently (Lambda serves one invocation at a time).
-	resolved sync.Map
-}
+type Compat struct{ *Store }
 
 func NewCompat(db DynamoAPI, table string) *Compat { return &Compat{Store: New(db, table)} }
 
@@ -55,25 +48,6 @@ func NewCompat(db DynamoAPI, table string) *Compat { return &Compat{Store: New(d
 type ErrInUse struct{ Runs []string }
 
 func (e *ErrInUse) Error() string { return "in use by runs " + strings.Join(e.Runs, ", ") }
-
-// GameScope resolves a lets-roll game to its default run (and that run's module),
-// or ErrNotFound when the game has none yet.
-func (c *Compat) GameScope(ctx context.Context, gameID string) (Scope, error) {
-	if sc, ok := c.resolved.Load(gameID); ok {
-		return sc.(Scope), nil
-	}
-	runID, err := c.DefaultRun(ctx, gameID)
-	if err != nil {
-		return Scope{}, err
-	}
-	run, err := c.GetRun(ctx, runID)
-	if err != nil {
-		return Scope{}, err
-	}
-	sc := Scope{Module: run.ModuleID, Run: run.ID, Mode: Both}
-	c.resolved.Store(gameID, sc)
-	return sc, nil
-}
 
 // Put writes an encounter as the scope allows. Both: the authored part and the
 // progress in one transaction. Authored: the module copy only. Progress: the run's

@@ -133,10 +133,7 @@ func TestForwardCopiesAndIsIdempotent(t *testing.T) {
 	// After the switch the API reads through store.Compat: every migrated encounter
 	// must come back exactly as the old store served it.
 	compat := store.NewCompat(db, "t")
-	game, err := compat.GameScope(ctx, "42")
-	if err != nil {
-		t.Fatal(err)
-	}
+	game := store.Scope{Module: mid, Run: rid, Mode: store.Both}
 	for _, want := range orig {
 		got, err := compat.Get(ctx, game, want.ID)
 		got.CampaignID = "42" // the /campaigns presenter names the game

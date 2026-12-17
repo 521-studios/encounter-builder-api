@@ -16,14 +16,12 @@ import (
 // everything the handlers used to take from a campaign id.
 type scope struct {
 	store.Scope
-	gameID   string // set on /campaigns routes: answers carry campaign_id
 	moduleID string // set on /modules and /runs routes: answers carry module_id
 	runID    string // set on /runs routes: answers carry run_id
 	// letsRollGame and party are where a push and a release go; "" = not linked.
 	letsRollGame, party string
 	mapPrefix           string // the id new map-image keys sit under
-	// mainRun: the scope's run is its lets-roll game's DEFAULT (always so on
-	// /campaigns). Its pushes say eb_main_run, so lets-roll may adopt the game's
+	// mainRun: the scope's run is its lets-roll game's DEFAULT. Its pushes say eb_main_run, so lets-roll may adopt the game's
 	// pre-run copy of an encounter (oxgu.3), and its releases keep the bare
 	// encounter id as party-treasure's idempotency key.
 	mainRun bool
@@ -48,29 +46,24 @@ func withScope(r *http.Request, sc scope) *http.Request {
 
 func scopeOf(r *http.Request) scope { return r.Context().Value(scopeKey{}).(scope) }
 
-// gameScope is the scope of a lets-roll game's /campaigns routes.
-func gameScope(gameID string, sc store.Scope) scope {
-	return scope{Scope: sc, gameID: gameID, letsRollGame: gameID, party: gameID, mapPrefix: gameID, mainRun: true}
-}
-
 // The answers name the scope the client addressed, never the storage ids.
 func (sc scope) encounter(e model.Encounter) model.Encounter {
 	if sc.Mode == store.Authored {
 		e, _ = model.SplitEncounter(e) // a module has no play state
 	}
 	e = presentEncounter(e)
-	e.CampaignID, e.ModuleID, e.RunID = sc.gameID, sc.moduleID, sc.runID
+	e.CampaignID, e.ModuleID, e.RunID = "", sc.moduleID, sc.runID // stored items carry the module id there
 	return e
 }
 
 func (sc scope) chapter(ch model.Chapter) model.Chapter {
 	ch = presentChapter(ch)
-	ch.CampaignID, ch.ModuleID = sc.gameID, sc.moduleID
+	ch.CampaignID, ch.ModuleID = "", sc.moduleID
 	return ch
 }
 
 func (sc scope) settings(cs model.CampaignSettings) model.CampaignSettings {
-	cs.CampaignID, cs.ModuleID = sc.gameID, sc.moduleID
+	cs.CampaignID, cs.ModuleID = "", sc.moduleID
 	return cs
 }
 
@@ -103,25 +96,6 @@ func (h *handler) loadModule(w http.ResponseWriter, r *http.Request) (model.Modu
 		return m, false
 	}
 	return m, true
-}
-
-// letsRollGameScope resolves /campaigns/{campaignID}/… for lets-roll's own calls
-// (kill reports), which don't pass the GM gate: a game with no run yet is a 404.
-func (h *handler) letsRollGameScope(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gameID := chi.URLParam(r, "campaignID")
-		sc, err := h.cfg.Store.GameScope(r.Context(), gameID)
-		if errors.Is(err, store.ErrNotFound) {
-			writeJSON(w, http.StatusNotFound, errBody("encounter not found"))
-			return
-		}
-		if err != nil {
-			slog.ErrorContext(r.Context(), "resolve game", "campaign", gameID, "error", err)
-			writeJSON(w, http.StatusInternalServerError, errBody("could not open campaign"))
-			return
-		}
-		next.ServeHTTP(w, withScope(r, gameScope(gameID, sc)))
-	})
 }
 
 // writeInUse answers a delete that ErrInUse refused (409, listing the runs).

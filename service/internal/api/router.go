@@ -75,10 +75,7 @@ func NewRouter(cfg Config) *chi.Mux {
 	// LETS_ROLL_TASK_ROLE_ARN is set.
 	r.Group(func(r chi.Router) {
 		r.Use(cfg.letsRollCaller("eb:kill-report"))
-		r.With(h.letsRollGameScope).Post("/api/app/campaigns/{campaignID}/encounters/{encounterID}/kill-reports", h.killReports)
-		// oxgu.3: the run-keyed route lets-roll's kill sender uses. The /campaigns
-		// one above is the last of the compat surface (ujm4); it goes once lets-roll
-		// posts only to /runs.
+		// oxgu.3: kill reports are run-keyed; only a run linked to a lets-roll game resolves.
 		r.With(h.letsRollRunScope).Post("/api/app/runs/{runID}/encounters/{encounterID}/kill-reports", h.killReports)
 	})
 
@@ -157,7 +154,7 @@ func (cfg Config) letsRollCaller(scope string) func(http.Handler) http.Handler {
 }
 
 // mountModules adds the /modules routes (oxgu.1): the caller's own authored
-// content, no lets-roll game needed. Same handlers as the campaign routes,
+// content, no lets-roll game needed. Same handlers as the run routes,
 // authored fields only; play state (release, push, kills) belongs to a run.
 func (h *handler) mountModules(r chi.Router) {
 	r.Get("/api/app/modules", h.listModules)
