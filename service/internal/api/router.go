@@ -239,6 +239,7 @@ func (h *handler) mountRuns(r chi.Router) {
 		r.Post("/{encounterID}/release", h.releaseEncounter)
 		r.Post("/{encounterID}/release/retry", h.retryReleasePush)
 		r.Post("/{encounterID}/push-combat", h.pushCombat)
+		r.Get("/{encounterID}/combat", h.getCombat) // lets-roll's pull (oxgu.3)
 		r.Post("/{encounterID}/kills", h.markKill)
 	})
 }
