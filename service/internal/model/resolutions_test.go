@@ -56,3 +56,46 @@ func TestResolutions(t *testing.T) {
 		t.Fatalf("stale variant kept: %q", v.Variant)
 	}
 }
+
+// Architect #48: the fight is the built-in outcome; none ticked earns its rewards.
+func TestFought(t *testing.T) {
+	coin := func(id string, on ...string) ContentItem {
+		return ContentItem{ID: id, Type: ContentCoin, Coin: &CoinDrop{}, IfResolved: on}
+	}
+	talk := ContentItem{ID: "talk", Type: ContentResolution, Resolution: &Resolution{Name: "Talked down"}}
+	e := Encounter{Content: []ContentItem{talk, coin("loot", Fought), coin("bribe", "talk")}}
+	if err := e.ValidateTags(); err != nil {
+		t.Fatal(err)
+	}
+	ids := func(ticks ...string) (s string) {
+		e.Resolutions = ticks
+		for _, c := range e.Active().Content {
+			if c.Type == ContentCoin {
+				s += c.ID + " "
+			}
+		}
+		return s
+	}
+	for _, tc := range []struct {
+		ticks []string
+		want  string
+	}{
+		{nil, "loot "}, {[]string{"talk"}, "bribe "}, {[]string{Fought, "talk"}, "loot bribe "}, {[]string{Fought}, "loot "},
+	} {
+		if got := ids(tc.ticks...); got != tc.want {
+			t.Errorf("ticks %v = %q, want %q", tc.ticks, got, tc.want)
+		}
+	}
+	e.Resolutions = []string{Fought}
+	if err := e.ValidateTags(); err != nil {
+		t.Fatalf("fought tick: %v", err)
+	}
+	e.PruneStalePicks(e)
+	if len(e.Resolutions) != 1 {
+		t.Fatalf("fought pruned: %v", e.Resolutions)
+	}
+	e.Content = append(e.Content, ContentItem{ID: Fought, Type: ContentResolution, Resolution: &Resolution{Name: "x"}})
+	if err := e.ValidateTags(); err == nil {
+		t.Fatal("a row with the reserved id passed")
+	}
+}

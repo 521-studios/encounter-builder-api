@@ -9,7 +9,8 @@ import (
 // "Alternative resolutions"): an outcome is a `resolution` content row; a reward
 // row's IfResolved names the outcomes it's earned under (XP is an ordinary
 // xp_award row so tagged). The GM ticks any number at close-out (Progress
-// Resolutions); none ticked = it was fought. "Defeated" is a row like any other.
+// Resolutions). The fight is the built-in outcome Fought (no row; architect #48):
+// none ticked means [fought], so a reward tagged fought is earned by default.
 
 // Resolution is the payload of a `resolution` content row.
 type Resolution struct {
@@ -18,6 +19,9 @@ type Resolution struct {
 	// ReplacesCombatXP: when ticked, the encounter's combat XP isn't awarded.
 	ReplacesCombatXP bool `json:"replaces_combat_xp,omitempty"`
 }
+
+// Fought is the built-in resolution id for the fight; no content row may take it.
+const Fought = "fought"
 
 // rewardTypes are the rows IfResolved may sit on.
 var rewardTypes = map[ContentType]bool{ContentTreasure: true, ContentCoin: true, ContentXPAward: true, ContentReward: true}
@@ -28,6 +32,12 @@ func (e Encounter) ValidateTags() error {
 		return err
 	}
 	res, clues := e.rowIDs(ContentResolution), e.rowIDs(ContentClue)
+	res[Fought] = true
+	for i, c := range e.Content {
+		if c.ID == Fought {
+			return fmt.Errorf("content[%d]: id %q is reserved for the fight", i, Fought)
+		}
+	}
 	for _, id := range e.Found {
 		if !clues[id] {
 			return fmt.Errorf("found: no clue row %q", id)
@@ -61,7 +71,9 @@ func (e *Encounter) PruneStalePicks(prev Encounter) {
 	if e.Variant != "" && e.Variant == prev.Variant && e.ActiveVariant() != e.Variant {
 		e.Variant = ""
 	}
-	e.Resolutions = prune(e.Resolutions, prev.Resolutions, e.rowIDs(ContentResolution))
+	res := e.rowIDs(ContentResolution)
+	res[Fought] = true // never pruned
+	e.Resolutions = prune(e.Resolutions, prev.Resolutions, res)
 	e.Found = prune(e.Found, prev.Found, e.rowIDs(ContentClue))
 }
 
@@ -86,10 +98,14 @@ func (e Encounter) rowIDs(t ContentType) map[string]bool {
 
 // resolved drops the reward rows not earned under the ticked resolutions.
 func (e Encounter) resolved() Encounter {
+	ticks := e.Resolutions
+	if len(ticks) == 0 {
+		ticks = []string{Fought}
+	}
 	out := e
 	out.Content = nil
 	for _, c := range e.Content {
-		if len(c.IfResolved) == 0 || slices.ContainsFunc(c.IfResolved, func(id string) bool { return slices.Contains(e.Resolutions, id) }) {
+		if len(c.IfResolved) == 0 || slices.ContainsFunc(c.IfResolved, func(id string) bool { return slices.Contains(ticks, id) }) {
 			out.Content = append(out.Content, c)
 		}
 	}
