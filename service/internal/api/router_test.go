@@ -46,13 +46,14 @@ func TestRouter_ProtectedRoutesRequireToken(t *testing.T) {
 		"health is public":    {http.MethodGet, "/api/app/healthz", http.StatusOK},
 		"me requires a token": {http.MethodGet, "/api/app/me", http.StatusUnauthorized},
 		// The map-image upload-url routes (uo69) must sit inside the auth group.
-		"chapter map upload requires a token":   {http.MethodPost, "/api/app/campaigns/c1/chapters/ch1/map-image/upload-url", http.StatusUnauthorized},
-		"encounter map upload requires a token": {http.MethodPost, "/api/app/campaigns/c1/encounters/e1/map-image/upload-url", http.StatusUnauthorized},
+		"chapter map upload requires a token":   {http.MethodPost, "/api/app/modules/m1/chapters/ch1/map-image/upload-url", http.StatusUnauthorized},
+		"encounter map upload requires a token": {http.MethodPost, "/api/app/modules/m1/encounters/e1/map-image/upload-url", http.StatusUnauthorized},
 		// we5k.2.4: lets-roll's inbound route takes no user token; it's dark until
 		// LETS_ROLL_TASK_ROLE_ARN is set, and the GM kill route still needs one.
-		"kill reports are dark":     {http.MethodPost, "/api/app/campaigns/c1/encounters/e1/kill-reports", http.StatusServiceUnavailable},
-		"GM kills require a token":  {http.MethodPost, "/api/app/campaigns/c1/encounters/e1/kills", http.StatusUnauthorized},
-		"encounter still protected": {http.MethodGet, "/api/app/campaigns/c1/encounters/e1", http.StatusUnauthorized},
+		"kill reports are dark":      {http.MethodPost, "/api/app/runs/r1/encounters/e1/kill-reports", http.StatusServiceUnavailable},
+		"GM kills require a token":   {http.MethodPost, "/api/app/runs/r1/encounters/e1/kills", http.StatusUnauthorized},
+		"run encounter protected":    {http.MethodGet, "/api/app/runs/r1/encounters/e1", http.StatusUnauthorized},
+		"module encounter protected": {http.MethodGet, "/api/app/modules/m1/encounters/e1", http.StatusUnauthorized},
 	}
 	for name, tc := range cases {
 		rec := httptest.NewRecorder()
@@ -75,7 +76,7 @@ func TestNewRouter_PanicsWithoutVerifier(t *testing.T) {
 }
 
 // TestNewRouter_PanicsWithoutStoreOrLetsRoll: with Auth present, a nil Store or
-// LetsRoll is still a construction-time panic (the campaign handlers deref them).
+// LetsRoll is still a construction-time panic (the handlers deref them).
 func TestNewRouter_PanicsWithoutStoreOrLetsRoll(t *testing.T) {
 	v, err := auth.NewVerifier(context.Background(), auth.Config{
 		Issuer:  "https://issuer.test",
@@ -122,8 +123,8 @@ func TestNewRouter_MountsMapImageUploadRoutes(t *testing.T) {
 		t.Fatalf("chi.Walk: %v", err)
 	}
 	for _, want := range []string{
-		"POST /api/app/campaigns/{campaignID}/chapters/{chapterID}/map-image/upload-url",     // muz0.1
-		"POST /api/app/campaigns/{campaignID}/encounters/{encounterID}/map-image/upload-url", // muz0.7
+		"POST /api/app/modules/{moduleID}/chapters/{chapterID}/map-image/upload-url",     // muz0.1
+		"POST /api/app/modules/{moduleID}/encounters/{encounterID}/map-image/upload-url", // muz0.7
 	} {
 		if !got[want] {
 			t.Errorf("route not registered: %s", want)
@@ -143,7 +144,7 @@ func TestRouter_KillReportsDispatchOnServiceToken(t *testing.T) {
 	}
 	st, lr := testDeps()
 	r := NewRouter(Config{Auth: v, Env: "test", Store: st, LetsRoll: lr, Service: v, ServiceAudience: "encounter-builder-test-svc"})
-	const path = "/api/app/campaigns/c1/encounters/e1/kill-reports"
+	const path = "/api/app/runs/r1/encounters/e1/kill-reports"
 
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, path, nil))

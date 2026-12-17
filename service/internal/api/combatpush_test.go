@@ -32,12 +32,14 @@ func TestPushCombat(t *testing.T) {
 	h, _ := newHandler(t, true, 0)
 	pusher := &stubPusher{}
 	h.cfg.CombatPush = pusher
-	router := campaignRoutes(h)
+	g := newGame(t, h)
+	router := g.me
+	// Content is authored on the module; the run pushes and plays it.
 	create := func(body string) string {
-		rec := do(t, router, http.MethodPost, encPath, body)
+		rec := do(t, router, http.MethodPost, g.enc, body)
 		var e model.Encounter
 		_ = json.Unmarshal(rec.Body.Bytes(), &e)
-		return encPath + "/" + e.ID
+		return g.runEnc + "/" + e.ID
 	}
 
 	base := create(goblins)
@@ -59,7 +61,7 @@ func TestPushCombat(t *testing.T) {
 	}
 
 	// Closed-out encounters can't be pushed.
-	do(t, router, http.MethodPut, base, `{"name":"Goblins","status":"complete"}`)
+	do(t, router, http.MethodPut, base, `{"name":"Goblins","status":"complete","content":`+goblinsContent+`}`)
 	if rec := do(t, router, http.MethodPost, base+"/push-combat", ""); rec.Code != http.StatusConflict {
 		t.Fatalf("push complete = %d, want 409", rec.Code)
 	}
@@ -87,11 +89,12 @@ func TestPushCombat(t *testing.T) {
 
 func TestPushCombat_UnconfiguredIs503(t *testing.T) {
 	h, _ := newHandler(t, true, 0)
-	router := campaignRoutes(h)
-	rec := do(t, router, http.MethodPost, encPath, goblins)
+	g := newGame(t, h)
+	router := g.me
+	rec := do(t, router, http.MethodPost, g.enc, goblins)
 	var e model.Encounter
 	_ = json.Unmarshal(rec.Body.Bytes(), &e)
-	if rec := do(t, router, http.MethodPost, encPath+"/"+e.ID+"/push-combat", ""); rec.Code != http.StatusServiceUnavailable {
+	if rec := do(t, router, http.MethodPost, g.runEnc+"/"+e.ID+"/push-combat", ""); rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("unconfigured = %d, want 503", rec.Code)
 	}
 }

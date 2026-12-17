@@ -86,7 +86,7 @@ func (m *memDynamo) TransactWriteItems(_ context.Context, in *dynamodb.TransactW
 }
 func (m *memDynamo) GetItem(_ context.Context, in *dynamodb.GetItemInput, _ ...func(*dynamodb.Options)) (*dynamodb.GetItemOutput, error) {
 	out := &dynamodb.GetItemOutput{Item: m.items[ck(in.Key)]}
-	if f := m.afterGet; f != nil {
+	if f := m.afterGet; f != nil && strings.HasPrefix(av(in.Key["sk"]), "PROGRESS#") {
 		m.afterGet = nil
 		f()
 	}
@@ -108,40 +108,47 @@ func (m *memDynamo) Query(_ context.Context, in *dynamodb.QueryInput, _ ...func(
 	return &dynamodb.QueryOutput{Items: out}, nil
 }
 
-// g1 is the store scope of the test campaign "g1", made as the GM gate would.
+// game is a module u7 owns with a run of it linked to lets-roll game g1 (party
+// g1) and made g1's default run, the way cmd/migrate leaves a migrated campaign.
+// enc is the module's encounters (authored content); runEnc the run's (merged
+// with play state, writes play state only).
+type game struct {
+	me            http.Handler
+	modID, runID  string
+	enc, runEnc   string
+	chs, settings string
+}
+
+func newGame(t *testing.T, h *handler) game {
+	t.Helper()
+	me := moduleRoutes(h, "u7")
+	m := decodeJSON[model.Module](t, do(t, me, http.MethodPost, "/api/app/modules", `{"name":"Test"}`))
+	run := decodeJSON[model.Run](t, do(t, me, http.MethodPost, "/api/app/runs", `{"module_id":"`+m.ID+`"}`))
+	if rec := do(t, me, http.MethodPut, "/api/app/runs/"+run.ID, `{"lets_roll_game_id":"g1","party_id":"g1"}`); rec.Code != http.StatusOK {
+		t.Fatalf("link run to g1 = %d %s", rec.Code, rec.Body)
+	}
+	if _, err := h.cfg.Store.SetDefaultRun(context.Background(), "g1", run.ID); err != nil {
+		t.Fatal(err)
+	}
+	mod := "/api/app/modules/" + m.ID
+	return game{me: me, modID: m.ID, runID: run.ID, enc: mod + "/encounters", runEnc: "/api/app/runs/" + run.ID + "/encounters",
+		chs: mod + "/chapters", settings: mod + "/settings"}
+}
+
+// g1 is the store scope of the test game "g1" (newGame must have run): both
+// halves of its module and run, the way the store resolves a game.
 func g1(t *testing.T, h *handler) store.Scope {
 	t.Helper()
-	sc, err := h.cfg.Store.Ensure(context.Background(), "g1", "gm", "Test")
+	ctx := context.Background()
+	runID, err := h.cfg.Store.DefaultRun(ctx, "g1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return sc
-}
-
-// campaignRoutes mounts only the campaign subtree with requireGM, seeding the
-// verified-token context the real auth middleware would set. This isolates the
-// gate + CRUD from the JWT machinery (covered in auth_test).
-func campaignRoutes(h *handler) http.Handler {
-	r := chi.NewRouter()
-	r.Use(func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			next.ServeHTTP(w, req.WithContext(auth.WithRawToken(req.Context(), "user-bearer")))
-		})
-	})
-	r.Route("/api/app/campaigns/{campaignID}/encounters", func(r chi.Router) {
-		r.Use(h.requireGM)
-		r.Post("/", h.createEncounter)
-		r.Get("/", h.listEncounters)
-		r.Get("/{encounterID}", h.getEncounter)
-		r.Put("/{encounterID}", h.updateEncounter)
-		r.Post("/{encounterID}/push-combat", h.pushCombat)
-		r.Post("/{encounterID}/kills", h.markKill)
-		r.Delete("/{encounterID}", h.deleteEncounter)
-		r.Post("/{encounterID}/release", h.releaseEncounter)
-		r.Post("/{encounterID}/release/retry", h.retryReleasePush)
-		r.Post("/{encounterID}/map-image/upload-url", h.encounterMapImageUploadURL)
-	})
-	return r
+	run, err := h.cfg.Store.GetRun(ctx, runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return store.Scope{Module: run.ModuleID, Run: run.ID, Mode: store.Both}
 }
 
 // gmServer returns a lets-roll stub that reports the given GM status, or a raw
@@ -196,37 +203,12 @@ func do(t *testing.T, router http.Handler, method, path, body string) *httptest.
 	return rec
 }
 
-const encPath = "/api/app/campaigns/g1/encounters"
-
-func TestRequireGM_RejectsNonGM(t *testing.T) {
-	h, _ := newHandler(t, false, 0)
-	rec := do(t, campaignRoutes(h), http.MethodPost, encPath, `{"name":"x"}`)
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("non-GM create = %d, want 403", rec.Code)
-	}
-}
-
-func TestRequireGM_ForbiddenFromLetsRollIs403(t *testing.T) {
-	h, _ := newHandler(t, false, http.StatusNotFound) // lets-roll: not a member
-	rec := do(t, campaignRoutes(h), http.MethodGet, encPath, "")
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("non-member list = %d, want 403", rec.Code)
-	}
-}
-
-func TestRequireGM_LetsRollOutageIs502(t *testing.T) {
-	h, _ := newHandler(t, false, http.StatusInternalServerError)
-	rec := do(t, campaignRoutes(h), http.MethodGet, encPath, "")
-	if rec.Code != http.StatusBadGateway {
-		t.Fatalf("upstream outage = %d, want 502 (must not fall through to allow)", rec.Code)
-	}
-}
-
 func TestCreate_ThenGetAndList(t *testing.T) {
 	h, _ := newHandler(t, true, 0)
-	router := campaignRoutes(h)
+	g := newGame(t, h)
+	router := g.me
 
-	rec := do(t, router, http.MethodPost, encPath, `{"name":"Goblins","currency":{"gp":10}}`)
+	rec := do(t, router, http.MethodPost, g.enc, `{"name":"Goblins","currency":{"gp":10}}`)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create = %d, want 201; body=%s", rec.Code, rec.Body)
 	}
@@ -234,35 +216,39 @@ func TestCreate_ThenGetAndList(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if created.ID == "" || created.CampaignID != "g1" || created.Status != model.StatusPrepared {
-		t.Fatalf("server-owned fields wrong: %+v", created)
+	if created.ID == "" || created.ModuleID != g.modID || created.CampaignID != "" || created.RunID != "" || created.Status != "" {
+		t.Fatalf("server-owned fields wrong: %+v (a module answer has no play state)", created)
 	}
 
-	rec = do(t, router, http.MethodGet, encPath+"/"+created.ID, "")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("get = %d, want 200", rec.Code)
+	// The run reads the module's encounter merged with its play state: prepared.
+	rec = do(t, router, http.MethodGet, g.runEnc+"/"+created.ID, "")
+	if got := decodeJSON[model.Encounter](t, rec); rec.Code != http.StatusOK || got.Status != model.StatusPrepared || got.RunID != g.runID || got.ModuleID != g.modID || got.CampaignID != "" {
+		t.Fatalf("run get = %d %+v, want 200, prepared", rec.Code, got)
 	}
-	rec = do(t, router, http.MethodGet, encPath, "")
-	var list []model.Encounter
-	_ = json.Unmarshal(rec.Body.Bytes(), &list)
-	if len(list) != 1 {
-		t.Fatalf("list len = %d, want 1", len(list))
+	for _, path := range []string{g.enc, g.runEnc} {
+		rec = do(t, router, http.MethodGet, path, "")
+		var list []model.Encounter
+		_ = json.Unmarshal(rec.Body.Bytes(), &list)
+		if len(list) != 1 {
+			t.Fatalf("list %s len = %d, want 1", path, len(list))
+		}
 	}
 }
 
 func TestCreate_PersistsXPAwards(t *testing.T) {
 	h, _ := newHandler(t, true, 0)
-	router := campaignRoutes(h)
+	g := newGame(t, h)
+	router := g.me
 
 	body := `{"name":"Visitor's Reading Room","xp_awards":[{"amount":30,"reason":"gained Augrael as an ally"}]}`
-	rec := do(t, router, http.MethodPost, encPath, body)
+	rec := do(t, router, http.MethodPost, g.enc, body)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create = %d, want 201; body=%s", rec.Code, rec.Body)
 	}
 	var created model.Encounter
 	_ = json.Unmarshal(rec.Body.Bytes(), &created)
 
-	rec = do(t, router, http.MethodGet, encPath+"/"+created.ID, "")
+	rec = do(t, router, http.MethodGet, g.enc+"/"+created.ID, "")
 	var got model.Encounter
 	_ = json.Unmarshal(rec.Body.Bytes(), &got)
 	if len(got.XPAwards) != 1 || got.XPAwards[0].Amount != 30 || got.XPAwards[0].Reason != "gained Augrael as an ally" {
@@ -270,7 +256,7 @@ func TestCreate_PersistsXPAwards(t *testing.T) {
 	}
 
 	// A routine edit (PUT) must carry xp_awards, not silently wipe them.
-	rec = do(t, router, http.MethodPut, encPath+"/"+created.ID,
+	rec = do(t, router, http.MethodPut, g.enc+"/"+created.ID,
 		`{"name":"Visitor's Reading Room","xp_awards":[{"amount":45,"reason":"quest milestone"}]}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("update = %d, want 200; body=%s", rec.Code, rec.Body)
@@ -282,7 +268,7 @@ func TestCreate_PersistsXPAwards(t *testing.T) {
 	}
 
 	// amount < 1 is rejected
-	rec = do(t, router, http.MethodPost, encPath, `{"name":"x","xp_awards":[{"reason":"no amount"}]}`)
+	rec = do(t, router, http.MethodPost, g.enc, `{"name":"x","xp_awards":[{"reason":"no amount"}]}`)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("zero-amount award = %d, want 400", rec.Code)
 	}
@@ -290,19 +276,20 @@ func TestCreate_PersistsXPAwards(t *testing.T) {
 
 func TestCreate_PersistsTextBlocks(t *testing.T) {
 	h, _ := newHandler(t, true, 0)
-	router := campaignRoutes(h)
+	g := newGame(t, h)
+	router := g.me
 
 	// text_blocks must pass the strict (DisallowUnknownFields) decoder and round-trip
 	// verbatim. A migrated block is untitled (title omitted); a named block keeps its title.
 	body := `{"name":"A2 Decrepit Drawbridge","text_blocks":[{"body":"The bridge sags over the moat."},{"title":"Tactics","body":"It collapses on the third crossing."}]}`
-	rec := do(t, router, http.MethodPost, encPath, body)
+	rec := do(t, router, http.MethodPost, g.enc, body)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create = %d, want 201; body=%s", rec.Code, rec.Body)
 	}
 	var created model.Encounter
 	_ = json.Unmarshal(rec.Body.Bytes(), &created)
 
-	rec = do(t, router, http.MethodGet, encPath+"/"+created.ID, "")
+	rec = do(t, router, http.MethodGet, g.enc+"/"+created.ID, "")
 	var got model.Encounter
 	_ = json.Unmarshal(rec.Body.Bytes(), &got)
 	if len(got.TextBlocks) != 2 || got.TextBlocks[0].Title != "" || got.TextBlocks[0].Body != "The bridge sags over the moat." || got.TextBlocks[1].Title != "Tactics" {
@@ -310,7 +297,7 @@ func TestCreate_PersistsTextBlocks(t *testing.T) {
 	}
 
 	// A routine edit (PUT) must carry text_blocks, not silently wipe them.
-	rec = do(t, router, http.MethodPut, encPath+"/"+created.ID,
+	rec = do(t, router, http.MethodPut, g.enc+"/"+created.ID,
 		`{"name":"A2 Decrepit Drawbridge","text_blocks":[{"body":"Rebuilt sturdier."}]}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("update = %d, want 200; body=%s", rec.Code, rec.Body)
@@ -324,26 +311,27 @@ func TestCreate_PersistsTextBlocks(t *testing.T) {
 
 func TestCreate_PersistsChallengeBlocks(t *testing.T) {
 	h, _ := newHandler(t, true, 0)
-	router := campaignRoutes(h)
+	g := newGame(t, h)
+	router := g.me
 
 	// challenge_blocks (the Challenges-tab markdown, separate from text_blocks) must pass
 	// the strict decoder and round-trip, and survive a routine PUT.
 	body := `{"name":"A1 Damp Entrance","challenge_blocks":[{"title":"Tactics","body":"Three mitflits lurk above the cobwebs."}]}`
-	rec := do(t, router, http.MethodPost, encPath, body)
+	rec := do(t, router, http.MethodPost, g.enc, body)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create = %d, want 201; body=%s", rec.Code, rec.Body)
 	}
 	var created model.Encounter
 	_ = json.Unmarshal(rec.Body.Bytes(), &created)
 
-	rec = do(t, router, http.MethodGet, encPath+"/"+created.ID, "")
+	rec = do(t, router, http.MethodGet, g.enc+"/"+created.ID, "")
 	var got model.Encounter
 	_ = json.Unmarshal(rec.Body.Bytes(), &got)
 	if len(got.ChallengeBlocks) != 1 || got.ChallengeBlocks[0].Title != "Tactics" || got.ChallengeBlocks[0].Body != "Three mitflits lurk above the cobwebs." {
 		t.Fatalf("challenge_blocks round-trip wrong: %+v", got.ChallengeBlocks)
 	}
 
-	rec = do(t, router, http.MethodPut, encPath+"/"+created.ID,
+	rec = do(t, router, http.MethodPut, g.enc+"/"+created.ID,
 		`{"name":"A1 Damp Entrance","challenge_blocks":[{"body":"They flee when bloodied."}]}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("update = %d, want 200; body=%s", rec.Code, rec.Body)
@@ -357,7 +345,8 @@ func TestCreate_PersistsChallengeBlocks(t *testing.T) {
 
 func TestCreate_PersistsChallengesInOrder(t *testing.T) {
 	h, _ := newHandler(t, true, 0)
-	router := campaignRoutes(h)
+	g := newGame(t, h)
+	router := g.me
 
 	// A mixed, interleaved challenges list must round-trip verbatim IN ORDER (monster,
 	// markdown, skill_check) and survive a PUT.
@@ -366,14 +355,14 @@ func TestCreate_PersistsChallengesInOrder(t *testing.T) {
 		{"id":"c2","type":"markdown","markdown":{"title":"Tactics","body":"They lurk above the cobwebs."}},
 		{"id":"c3","type":"skill_check","skill_check":{"skill":"Perception","dc":12}}
 	]}`
-	rec := do(t, router, http.MethodPost, encPath, body)
+	rec := do(t, router, http.MethodPost, g.enc, body)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create = %d, want 201; body=%s", rec.Code, rec.Body)
 	}
 	var created model.Encounter
 	_ = json.Unmarshal(rec.Body.Bytes(), &created)
 
-	rec = do(t, router, http.MethodGet, encPath+"/"+created.ID, "")
+	rec = do(t, router, http.MethodGet, g.enc+"/"+created.ID, "")
 	var got model.Encounter
 	_ = json.Unmarshal(rec.Body.Bytes(), &got)
 	if len(got.Challenges) != 3 {
@@ -389,7 +378,7 @@ func TestCreate_PersistsChallengesInOrder(t *testing.T) {
 		t.Fatalf("challenge[2] skill_check wrong: %+v", got.Challenges[2])
 	}
 
-	rec = do(t, router, http.MethodPut, encPath+"/"+created.ID,
+	rec = do(t, router, http.MethodPut, g.enc+"/"+created.ID,
 		`{"name":"A1 Damp Entrance","challenges":[{"id":"c9","type":"markdown","markdown":{"body":"Rewritten."}}]}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("update = %d, want 200; body=%s", rec.Code, rec.Body)
@@ -403,28 +392,29 @@ func TestCreate_PersistsChallengesInOrder(t *testing.T) {
 
 func TestCreate_RejectsInvalidChallenge(t *testing.T) {
 	h, _ := newHandler(t, true, 0)
-	router := campaignRoutes(h)
+	g := newGame(t, h)
+	router := g.me
 
 	// A monster challenge with no ref must be rejected (strict, like a legacy monster row).
-	rec := do(t, router, http.MethodPost, encPath,
+	rec := do(t, router, http.MethodPost, g.enc,
 		`{"name":"bad","challenges":[{"id":"c1","type":"monster","monster":{"count":1}}]}`)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("empty-ref monster challenge: got %d, want 400; body=%s", rec.Code, rec.Body)
 	}
 	// An unknown challenge type must be rejected.
-	rec = do(t, router, http.MethodPost, encPath,
+	rec = do(t, router, http.MethodPost, g.enc,
 		`{"name":"bad","challenges":[{"id":"c1","type":"trap"}]}`)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("invalid challenge type: got %d, want 400; body=%s", rec.Code, rec.Body)
 	}
 	// A skill_check challenge missing its DC must be rejected (mirrors the legacy rule).
-	rec = do(t, router, http.MethodPost, encPath,
+	rec = do(t, router, http.MethodPost, g.enc,
 		`{"name":"bad","challenges":[{"id":"c1","type":"skill_check","skill_check":{"skill":"Perception"}}]}`)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("skill_check missing dc: got %d, want 400; body=%s", rec.Code, rec.Body)
 	}
 	// A typed challenge with no matching payload must be rejected (e.g. markdown with none).
-	rec = do(t, router, http.MethodPost, encPath,
+	rec = do(t, router, http.MethodPost, g.enc,
 		`{"name":"bad","challenges":[{"id":"c1","type":"markdown"}]}`)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("markdown with nil payload: got %d, want 400; body=%s", rec.Code, rec.Body)
@@ -433,7 +423,8 @@ func TestCreate_RejectsInvalidChallenge(t *testing.T) {
 
 func TestCreate_PersistsContentInOrder(t *testing.T) {
 	h, _ := newHandler(t, true, 0)
-	router := campaignRoutes(h)
+	g := newGame(t, h)
+	router := g.me
 
 	// The unified "Encounter" content list mixes every type and must round-trip IN ORDER.
 	body := `{"name":"A1 Damp Entrance","content":[
@@ -446,13 +437,13 @@ func TestCreate_PersistsContentInOrder(t *testing.T) {
 		{"id":"c7","type":"xp_award","xp_award":{"amount":30,"reason":"ally"}},
 		{"id":"c8","type":"reward","reward":{"kind":"information","label":"Belcorra's history"}}
 	]}`
-	rec := do(t, router, http.MethodPost, encPath, body)
+	rec := do(t, router, http.MethodPost, g.enc, body)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create = %d, want 201; body=%s", rec.Code, rec.Body)
 	}
 	var created model.Encounter
 	_ = json.Unmarshal(rec.Body.Bytes(), &created)
-	rec = do(t, router, http.MethodGet, encPath+"/"+created.ID, "")
+	rec = do(t, router, http.MethodGet, g.enc+"/"+created.ID, "")
 	var got model.Encounter
 	_ = json.Unmarshal(rec.Body.Bytes(), &got)
 	if len(got.Content) != 8 {
@@ -475,7 +466,7 @@ func TestCreate_PersistsContentInOrder(t *testing.T) {
 		t.Fatalf("coin payload wrong: %+v", got.Content[5])
 	}
 
-	rec = do(t, router, http.MethodPut, encPath+"/"+created.ID,
+	rec = do(t, router, http.MethodPut, g.enc+"/"+created.ID,
 		`{"name":"A1 Damp Entrance","content":[{"id":"c9","type":"markdown","markdown":{"body":"Rewritten."}}]}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("update = %d, want 200; body=%s", rec.Code, rec.Body)
@@ -489,7 +480,8 @@ func TestCreate_PersistsContentInOrder(t *testing.T) {
 
 func TestCreate_RejectsInvalidContent(t *testing.T) {
 	h, _ := newHandler(t, true, 0)
-	router := campaignRoutes(h)
+	g := newGame(t, h)
+	router := g.me
 	// Content items save in-progress work: completeness (a ref, a skill, a label, a
 	// DC) is NEVER required at save time. Only STRUCTURAL problems reject: unknown
 	// type, missing payload, negative numbers, invalid enums. A completeness check is
@@ -510,7 +502,7 @@ func TestCreate_RejectsInvalidContent(t *testing.T) {
 		`{"name":"x","content":[{"id":"1","type":"treasure","treasure":{"ref":{"game_id":"W:1"},"qty":1,"value_tiers":{"success":-100}}}]}`,                   // negative value_tier
 	}
 	for _, body := range cases {
-		rec := do(t, router, http.MethodPost, encPath, body)
+		rec := do(t, router, http.MethodPost, g.enc, body)
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("expected 400 for %s; got %d (%s)", body, rec.Code, rec.Body)
 		}
@@ -522,7 +514,8 @@ func TestCreate_RejectsInvalidContent(t *testing.T) {
 // for the release (draft→done) path (bd rvd4), never on this save path.
 func TestCreate_AcceptsIncompleteContent(t *testing.T) {
 	h, _ := newHandler(t, true, 0)
-	router := campaignRoutes(h)
+	g := newGame(t, h)
+	router := g.me
 	cases := []string{
 		`{"name":"x","content":[{"id":"1","type":"treasure","treasure":{"qty":1}}]}`,                                                       // treasure, no ref yet
 		`{"name":"x","content":[{"id":"1","type":"reward","reward":{"kind":"information"}}]}`,                                              // reward, no label yet
@@ -535,7 +528,7 @@ func TestCreate_AcceptsIncompleteContent(t *testing.T) {
 		`{"name":"x","content":[{"id":"1","type":"treasure","treasure":{"ref":{"game_id":"W:1"},"qty":1,"value_tiers":{}}}]}`,              // empty value_tiers no longer required to set a tier
 	}
 	for _, body := range cases {
-		rec := do(t, router, http.MethodPost, encPath, body)
+		rec := do(t, router, http.MethodPost, g.enc, body)
 		if rec.Code != http.StatusCreated {
 			t.Fatalf("expected 201 for %s; got %d (%s)", body, rec.Code, rec.Body)
 		}
@@ -544,12 +537,13 @@ func TestCreate_AcceptsIncompleteContent(t *testing.T) {
 
 func TestCreate_PersistsRoomTypeAndRewards(t *testing.T) {
 	h, _ := newHandler(t, true, 0)
-	router := campaignRoutes(h)
+	g := newGame(t, h)
+	router := g.me
 
 	body := `{"name":"Secure Collection","room_type":"knowledge",
 		"rewards":[{"kind":"information","label":"Belcorra's history","description":"# lore"},
 		           {"kind":"item","label":"The Whispering Reeds"}]}`
-	rec := do(t, router, http.MethodPost, encPath, body)
+	rec := do(t, router, http.MethodPost, g.enc, body)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create = %d, want 201; body=%s", rec.Code, rec.Body)
 	}
@@ -560,7 +554,7 @@ func TestCreate_PersistsRoomTypeAndRewards(t *testing.T) {
 	}
 
 	// A default (no room_type) create normalizes to combat.
-	rec = do(t, router, http.MethodPost, encPath, `{"name":"Fight"}`)
+	rec = do(t, router, http.MethodPost, g.enc, `{"name":"Fight"}`)
 	var plain model.Encounter
 	_ = json.Unmarshal(rec.Body.Bytes(), &plain)
 	if plain.RoomType != model.RoomCombat {
@@ -568,7 +562,7 @@ func TestCreate_PersistsRoomTypeAndRewards(t *testing.T) {
 	}
 
 	// A routine edit (PUT) must carry room_type + rewards, not wipe them.
-	rec = do(t, router, http.MethodPut, encPath+"/"+created.ID,
+	rec = do(t, router, http.MethodPut, g.enc+"/"+created.ID,
 		`{"name":"Secure Collection","room_type":"social","rewards":[{"kind":"ally","label":"Augrael"}]}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("update = %d, want 200; body=%s", rec.Code, rec.Body)
@@ -580,7 +574,7 @@ func TestCreate_PersistsRoomTypeAndRewards(t *testing.T) {
 	}
 
 	// A reward with no label is rejected.
-	rec = do(t, router, http.MethodPost, encPath, `{"name":"x","rewards":[{"kind":"information"}]}`)
+	rec = do(t, router, http.MethodPost, g.enc, `{"name":"x","rewards":[{"kind":"information"}]}`)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("labelless reward = %d, want 400", rec.Code)
 	}
@@ -588,10 +582,11 @@ func TestCreate_PersistsRoomTypeAndRewards(t *testing.T) {
 
 func TestCreate_PersistsSkillChecks(t *testing.T) {
 	h, _ := newHandler(t, true, 0)
-	router := campaignRoutes(h)
+	g := newGame(t, h)
+	router := g.me
 
 	body := `{"name":"Planked floor","skill_checks":[{"skill":"Perception","dc":12,"description":"spot the loose planks"}]}`
-	rec := do(t, router, http.MethodPost, encPath, body)
+	rec := do(t, router, http.MethodPost, g.enc, body)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create = %d, want 201; body=%s", rec.Code, rec.Body)
 	}
@@ -602,7 +597,7 @@ func TestCreate_PersistsSkillChecks(t *testing.T) {
 	}
 
 	// A routine edit (PUT) must carry skill_checks, not wipe them.
-	rec = do(t, router, http.MethodPut, encPath+"/"+created.ID,
+	rec = do(t, router, http.MethodPut, g.enc+"/"+created.ID,
 		`{"name":"Planked floor","skill_checks":[{"skill":"Nature","dc":15}]}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("update = %d, want 200; body=%s", rec.Code, rec.Body)
@@ -614,7 +609,7 @@ func TestCreate_PersistsSkillChecks(t *testing.T) {
 	}
 
 	// A skill check with no skill / dc < 1 is rejected.
-	rec = do(t, router, http.MethodPost, encPath, `{"name":"x","skill_checks":[{"dc":10}]}`)
+	rec = do(t, router, http.MethodPost, g.enc, `{"name":"x","skill_checks":[{"dc":10}]}`)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("skill-less check = %d, want 400", rec.Code)
 	}
@@ -624,10 +619,11 @@ func TestCreate_PersistsSkillChecks(t *testing.T) {
 // outcomes) must be accepted (DisallowUnknownFields) and round-trip intact.
 func TestCreate_PersistsRichSkillCheck(t *testing.T) {
 	h, _ := newHandler(t, true, 0)
-	router := campaignRoutes(h)
+	g := newGame(t, h)
+	router := g.me
 
 	body := `{"name":"Locked hatch","skill_checks":[{"skill":"Thievery","dc":25,"successes":4,"description":"pick the vault lock","alternatives":[{"skill":"Religion","dc":20}],"outcomes":{"crit_success":"open + no alarm","failure":"the lock jams"}}]}`
-	rec := do(t, router, http.MethodPost, encPath, body)
+	rec := do(t, router, http.MethodPost, g.enc, body)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create = %d, want 201; body=%s", rec.Code, rec.Body)
 	}
@@ -645,7 +641,7 @@ func TestCreate_PersistsRichSkillCheck(t *testing.T) {
 	}
 
 	// An alternative with dc < 1 is rejected.
-	rec = do(t, router, http.MethodPost, encPath, `{"name":"x","skill_checks":[{"skill":"Thievery","dc":22,"alternatives":[{"skill":"Religion","dc":0}]}]}`)
+	rec = do(t, router, http.MethodPost, g.enc, `{"name":"x","skill_checks":[{"skill":"Thievery","dc":22,"alternatives":[{"skill":"Religion","dc":0}]}]}`)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("bad alternative dc = %d, want 400", rec.Code)
 	}
@@ -653,10 +649,11 @@ func TestCreate_PersistsRichSkillCheck(t *testing.T) {
 
 func TestCreate_PersistsExits(t *testing.T) {
 	h, _ := newHandler(t, true, 0)
-	router := campaignRoutes(h)
+	g := newGame(t, h)
+	router := g.me
 
 	body := `{"name":"A1","exits":[{"to_encounter_id":"enc-a2","label":"north door"},{"label":"Exterior"},{"to_encounter_id":"enc-a3","secret":true,"skill":"Perception","dc":18}]}`
-	rec := do(t, router, http.MethodPost, encPath, body)
+	rec := do(t, router, http.MethodPost, g.enc, body)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create = %d, want 201; body=%s", rec.Code, rec.Body)
 	}
@@ -671,7 +668,7 @@ func TestCreate_PersistsExits(t *testing.T) {
 	}
 
 	// A routine edit (PUT) must carry exits, not wipe them.
-	rec = do(t, router, http.MethodPut, encPath+"/"+created.ID, `{"name":"A1","exits":[{"to_encounter_id":"enc-a3"}]}`)
+	rec = do(t, router, http.MethodPut, g.enc+"/"+created.ID, `{"name":"A1","exits":[{"to_encounter_id":"enc-a3"}]}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("update = %d, want 200; body=%s", rec.Code, rec.Body)
 	}
@@ -683,7 +680,7 @@ func TestCreate_PersistsExits(t *testing.T) {
 
 	// An entirely-empty exit (no target, no label) is ACCEPTED + persisted — it's a
 	// placeholder "+ exit" row the GM fills in later, so it must not be dropped.
-	rec = do(t, router, http.MethodPost, encPath, `{"name":"x","exits":[{}]}`)
+	rec = do(t, router, http.MethodPost, g.enc, `{"name":"x","exits":[{}]}`)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("empty exit = %d, want 201; body=%s", rec.Code, rec.Body)
 	}
@@ -696,8 +693,9 @@ func TestCreate_PersistsExits(t *testing.T) {
 
 func TestCreate_ValidationRejects(t *testing.T) {
 	h, _ := newHandler(t, true, 0)
+	g := newGame(t, h)
 	// missing name
-	rec := do(t, campaignRoutes(h), http.MethodPost, encPath, `{"currency":{"gp":1}}`)
+	rec := do(t, g.me, http.MethodPost, g.enc, `{"currency":{"gp":1}}`)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("nameless create = %d, want 400", rec.Code)
 	}
@@ -705,12 +703,13 @@ func TestCreate_ValidationRejects(t *testing.T) {
 
 func TestRelease_LifecycleAndImmutability(t *testing.T) {
 	h, _ := newHandler(t, true, 0)
-	router := campaignRoutes(h)
+	g := newGame(t, h)
+	router := g.me
 
-	rec := do(t, router, http.MethodPost, encPath, `{"name":"Loot"}`)
+	rec := do(t, router, http.MethodPost, g.enc, `{"name":"Loot"}`)
 	var enc model.Encounter
 	_ = json.Unmarshal(rec.Body.Bytes(), &enc)
-	base := encPath + "/" + enc.ID
+	base := g.runEnc + "/" + enc.ID
 
 	closeOut(t, h, enc.ID)
 	rec = do(t, router, http.MethodPost, base+"/release", "")
@@ -737,15 +736,16 @@ func TestRelease_LifecycleAndImmutability(t *testing.T) {
 // encounters can release.
 func TestRelease_RequiresClosedOut(t *testing.T) {
 	h, _ := newHandler(t, true, 0)
-	router := campaignRoutes(h)
+	g := newGame(t, h)
+	router := g.me
 	for status, want := range map[string]int{
 		"prepared": http.StatusConflict, "executing": http.StatusConflict,
 		"complete": http.StatusOK, "skipped": http.StatusOK,
 	} {
-		rec := do(t, router, http.MethodPost, encPath, `{"name":"Loot"}`)
+		rec := do(t, router, http.MethodPost, g.enc, `{"name":"Loot"}`)
 		var enc model.Encounter
 		_ = json.Unmarshal(rec.Body.Bytes(), &enc)
-		base := encPath + "/" + enc.ID
+		base := g.runEnc + "/" + enc.ID
 		if rec = do(t, router, http.MethodPut, base, `{"name":"Loot","status":"`+status+`"}`); rec.Code != http.StatusOK {
 			t.Fatalf("%s: put = %d %s", status, rec.Code, rec.Body)
 		}
@@ -757,15 +757,16 @@ func TestRelease_RequiresClosedOut(t *testing.T) {
 
 func TestRelease_CompletenessGate(t *testing.T) {
 	h, _ := newHandler(t, true, 0)
-	router := campaignRoutes(h)
+	g := newGame(t, h)
+	router := g.me
 
 	// An encounter with a half-filled row (a skill check with no DC) must NOT
 	// release: 422 with the list of gaps so the client can point the GM at each.
-	rec := do(t, router, http.MethodPost, encPath,
+	rec := do(t, router, http.MethodPost, g.enc,
 		`{"name":"WIP","content":[{"id":"sc","type":"skill_check","skill_check":{"skill":"Perception"}}]}`)
 	var enc model.Encounter
 	_ = json.Unmarshal(rec.Body.Bytes(), &enc)
-	base := encPath + "/" + enc.ID
+	base := g.runEnc + "/" + enc.ID
 
 	closeOut(t, h, enc.ID)
 	rec = do(t, router, http.MethodPost, base+"/release", "")
@@ -795,14 +796,15 @@ func TestRelease_CompletenessGate(t *testing.T) {
 
 func TestRelease_CompleteContentReleasesWithoutForce(t *testing.T) {
 	h, _ := newHandler(t, true, 0)
-	router := campaignRoutes(h)
+	g := newGame(t, h)
+	router := g.me
 	// A room that's just a finished text block has no gaps → releases normally.
-	rec := do(t, router, http.MethodPost, encPath,
+	rec := do(t, router, http.MethodPost, g.enc,
 		`{"name":"Story","content":[{"id":"md","type":"markdown","markdown":{"body":"The reeds whisper."}}]}`)
 	var enc model.Encounter
 	_ = json.Unmarshal(rec.Body.Bytes(), &enc)
 	closeOut(t, h, enc.ID)
-	rec = do(t, router, http.MethodPost, encPath+"/"+enc.ID+"/release", "")
+	rec = do(t, router, http.MethodPost, g.runEnc+"/"+enc.ID+"/release", "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("release of complete content = %d, want 200; body=%s", rec.Code, rec.Body)
 	}
@@ -831,9 +833,9 @@ func (s *stubReleaser) PushRelease(ctx context.Context, gameID string, in partyt
 }
 
 // getEnc reloads an encounter through the API, so assertions see what was stored.
-func getEnc(t *testing.T, router http.Handler, id string) model.Encounter {
+func getEnc(t *testing.T, g game, id string) model.Encounter {
 	t.Helper()
-	rec := do(t, router, http.MethodGet, encPath+"/"+id, "")
+	rec := do(t, g.me, http.MethodGet, g.runEnc+"/"+id, "")
 	var got model.Encounter
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatalf("get %s: %d %s", id, rec.Code, rec.Body)
@@ -851,14 +853,15 @@ func TestRelease_PushesLootToPartyTreasure(t *testing.T) {
 	h, _ := newHandler(t, true, 0)
 	rel := &stubReleaser{}
 	h.cfg.PartyTreasure = rel
-	router := campaignRoutes(h)
+	g := newGame(t, h)
+	router := g.me
 
-	rec := do(t, router, http.MethodPost, encPath, lootContent)
+	rec := do(t, router, http.MethodPost, g.enc, lootContent)
 	var enc model.Encounter
 	_ = json.Unmarshal(rec.Body.Bytes(), &enc)
 
 	closeOut(t, h, enc.ID)
-	rec = do(t, router, http.MethodPost, encPath+"/"+enc.ID+"/release", "")
+	rec = do(t, router, http.MethodPost, g.runEnc+"/"+enc.ID+"/release", "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("release = %d, want 200; body=%s", rec.Code, rec.Body)
 	}
@@ -878,7 +881,7 @@ func TestRelease_PushesLootToPartyTreasure(t *testing.T) {
 		t.Fatalf("coins not mapped: %+v", rel.got.Coins)
 	}
 	// The receipt is stored on the encounter.
-	p := getEnc(t, router, enc.ID).ReleasePush
+	p := getEnc(t, g, enc.ID).ReleasePush
 	if p == nil || p.LedgerID != enc.ID || p.ItemCount != 1 || p.Error != "" {
 		t.Fatalf("stored release_push = %+v, want receipt for %s with 1 item", p, enc.ID)
 	}
@@ -888,14 +891,15 @@ func TestRelease_PushesLootToPartyTreasure(t *testing.T) {
 func TestRelease_PushFailureStillSucceeds(t *testing.T) {
 	h, _ := newHandler(t, true, 0)
 	h.cfg.PartyTreasure = &stubReleaser{err: errBoom}
-	router := campaignRoutes(h)
+	g := newGame(t, h)
+	router := g.me
 
-	rec := do(t, router, http.MethodPost, encPath, lootContent)
+	rec := do(t, router, http.MethodPost, g.enc, lootContent)
 	var enc model.Encounter
 	_ = json.Unmarshal(rec.Body.Bytes(), &enc)
 
 	closeOut(t, h, enc.ID)
-	rec = do(t, router, http.MethodPost, encPath+"/"+enc.ID+"/release", "")
+	rec = do(t, router, http.MethodPost, g.runEnc+"/"+enc.ID+"/release", "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("release with failing push = %d, want 200 (best-effort); body=%s", rec.Code, rec.Body)
 	}
@@ -905,7 +909,7 @@ func TestRelease_PushFailureStillSucceeds(t *testing.T) {
 		t.Fatalf("release did not commit despite push failure: %+v", released)
 	}
 	// The failure is stored so the GM sees it and can Retry.
-	p := getEnc(t, router, enc.ID).ReleasePush
+	p := getEnc(t, g, enc.ID).ReleasePush
 	if p == nil || p.Error == "" || p.LedgerID != "" {
 		t.Fatalf("stored release_push = %+v, want an error and no receipt", p)
 	}
@@ -917,23 +921,24 @@ func TestRetryReleasePush_ReplacesErrorWithReceipt(t *testing.T) {
 	h, _ := newHandler(t, true, 0)
 	rel := &stubReleaser{err: errBoom}
 	h.cfg.PartyTreasure = rel
-	router := campaignRoutes(h)
+	g := newGame(t, h)
+	router := g.me
 
-	rec := do(t, router, http.MethodPost, encPath, lootContent)
+	rec := do(t, router, http.MethodPost, g.enc, lootContent)
 	var enc model.Encounter
 	_ = json.Unmarshal(rec.Body.Bytes(), &enc)
 	closeOut(t, h, enc.ID)
-	do(t, router, http.MethodPost, encPath+"/"+enc.ID+"/release", "")
+	do(t, router, http.MethodPost, g.runEnc+"/"+enc.ID+"/release", "")
 
 	rel.err = nil
-	rec = do(t, router, http.MethodPost, encPath+"/"+enc.ID+"/release/retry", "")
+	rec = do(t, router, http.MethodPost, g.runEnc+"/"+enc.ID+"/release/retry", "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("retry = %d, want 200; body=%s", rec.Code, rec.Body)
 	}
 	if rel.calls != 2 || rel.got.ClientULID != enc.ID {
 		t.Fatalf("retry pushed calls=%d client_ulid=%q, want 2 calls with %q", rel.calls, rel.got.ClientULID, enc.ID)
 	}
-	p := getEnc(t, router, enc.ID).ReleasePush
+	p := getEnc(t, g, enc.ID).ReleasePush
 	if p == nil || p.Error != "" || p.LedgerID != enc.ID || p.ItemCount != 1 {
 		t.Fatalf("stored release_push after retry = %+v, want receipt", p)
 	}
@@ -964,16 +969,21 @@ func TestMe_ReportsPartyTreasure(t *testing.T) {
 }
 
 // routed builds a request for handlers called directly (no router), carrying the
-// chi URL params for encounter id in campaign g1, on ctx.
-func routed(t *testing.T, ctx context.Context, id string) *http.Request {
+// chi URL param for the encounter id and g's run scope, on ctx.
+func routed(t *testing.T, ctx context.Context, g game, id string) *http.Request {
 	t.Helper()
 	rc := chi.NewRouteContext()
-	rc.URLParams.Add("campaignID", "g1")
 	rc.URLParams.Add("encounterID", id)
-	req := httptest.NewRequest(http.MethodPost, encPath+"/"+id+"/release/retry", nil)
-	mod, run := store.DerivedIDs("g1") // the scope the GM gate gives a first-visited game
-	return withScope(req.WithContext(context.WithValue(ctx, chi.RouteCtxKey, rc)),
-		gameScope("g1", store.Scope{Module: mod, Run: run, Mode: store.Both}))
+	req := httptest.NewRequest(http.MethodPost, g.runEnc+"/"+id+"/release/retry", nil)
+	return withScope(req.WithContext(context.WithValue(ctx, chi.RouteCtxKey, rc)), scope{
+		Scope:        store.Scope{Module: g.modID, Run: g.runID, Mode: store.Progress},
+		moduleID:     g.modID,
+		runID:        g.runID,
+		letsRollGame: "g1",
+		party:        "g1",
+		mapPrefix:    g.modID,
+		mainRun:      true,
+	})
 }
 
 // A client that hangs up mid-retry still gets its push and receipt recorded:
@@ -982,19 +992,20 @@ func TestRetryReleasePush_SurvivesCancelledRequest(t *testing.T) {
 	h, _ := newHandler(t, true, 0)
 	rel := &stubReleaser{err: errBoom}
 	h.cfg.PartyTreasure = rel
-	router := campaignRoutes(h)
+	g := newGame(t, h)
+	router := g.me
 
-	rec := do(t, router, http.MethodPost, encPath, lootContent)
+	rec := do(t, router, http.MethodPost, g.enc, lootContent)
 	var enc model.Encounter
 	_ = json.Unmarshal(rec.Body.Bytes(), &enc)
 	closeOut(t, h, enc.ID)
-	do(t, router, http.MethodPost, encPath+"/"+enc.ID+"/release", "")
+	do(t, router, http.MethodPost, g.runEnc+"/"+enc.ID+"/release", "")
 
 	rel.err = nil
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	h.retryReleasePush(httptest.NewRecorder(), routed(t, ctx, enc.ID))
-	if p := getEnc(t, router, enc.ID).ReleasePush; p == nil || p.Error != "" || p.LedgerID != enc.ID {
+	h.retryReleasePush(httptest.NewRecorder(), routed(t, ctx, g, enc.ID))
+	if p := getEnc(t, g, enc.ID).ReleasePush; p == nil || p.Error != "" || p.LedgerID != enc.ID {
 		t.Fatalf("release_push after a cancelled-request retry = %+v, want the receipt", p)
 	}
 }
@@ -1002,11 +1013,12 @@ func TestRetryReleasePush_SurvivesCancelledRequest(t *testing.T) {
 // Retry needs a released encounter and a configured party-treasure.
 func TestRetryReleasePush_Guards(t *testing.T) {
 	h, _ := newHandler(t, true, 0)
-	router := campaignRoutes(h)
-	rec := do(t, router, http.MethodPost, encPath, lootContent)
+	g := newGame(t, h)
+	router := g.me
+	rec := do(t, router, http.MethodPost, g.enc, lootContent)
 	var enc model.Encounter
 	_ = json.Unmarshal(rec.Body.Bytes(), &enc)
-	retry := encPath + "/" + enc.ID + "/release/retry"
+	retry := g.runEnc + "/" + enc.ID + "/release/retry"
 
 	if rec := do(t, router, http.MethodPost, retry, ""); rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("retry with party-treasure unset = %d, want 503", rec.Code)
@@ -1031,18 +1043,23 @@ func TestRelease_EmptyPackageSkipsPush(t *testing.T) {
 		h, _ := newHandler(t, true, 0)
 		rel := &stubReleaser{}
 		h.cfg.PartyTreasure = rel
-		router := campaignRoutes(h)
-		rec := do(t, router, http.MethodPost, encPath, body)
+		g := newGame(t, h)
+		router := g.me
+		rec := do(t, router, http.MethodPost, g.enc, body)
 		var enc model.Encounter
 		_ = json.Unmarshal(rec.Body.Bytes(), &enc)
+		// A line's state is play state: the run records it (its authored part is unchanged).
+		if rec = do(t, router, http.MethodPut, g.runEnc+"/"+enc.ID, body); rec.Code != http.StatusOK {
+			t.Fatalf("%s: run put = %d %s", name, rec.Code, rec.Body)
+		}
 		closeOut(t, h, enc.ID)
-		if rec = do(t, router, http.MethodPost, encPath+"/"+enc.ID+"/release", ""); rec.Code != http.StatusOK {
+		if rec = do(t, router, http.MethodPost, g.runEnc+"/"+enc.ID+"/release", ""); rec.Code != http.StatusOK {
 			t.Fatalf("%s: release = %d %s", name, rec.Code, rec.Body)
 		}
 		if rel.calls != 0 {
 			t.Errorf("%s: pushed %d times, want 0", name, rel.calls)
 		}
-		if p := getEnc(t, router, enc.ID).ReleasePush; p == nil || !p.Empty || p.Error != "" {
+		if p := getEnc(t, g, enc.ID).ReleasePush; p == nil || !p.Empty || p.Error != "" {
 			t.Errorf("%s: release_push = %+v, want empty receipt", name, p)
 		}
 	}
@@ -1051,14 +1068,15 @@ func TestRelease_EmptyPackageSkipsPush(t *testing.T) {
 // With no PartyTreasure configured (nil), release works and nothing is pushed.
 func TestRelease_PushDisabledWhenNil(t *testing.T) {
 	h, _ := newHandler(t, true, 0) // newHandler leaves PartyTreasure nil
-	router := campaignRoutes(h)
+	g := newGame(t, h)
+	router := g.me
 
-	rec := do(t, router, http.MethodPost, encPath, lootContent)
+	rec := do(t, router, http.MethodPost, g.enc, lootContent)
 	var enc model.Encounter
 	_ = json.Unmarshal(rec.Body.Bytes(), &enc)
 
 	closeOut(t, h, enc.ID)
-	rec = do(t, router, http.MethodPost, encPath+"/"+enc.ID+"/release", "")
+	rec = do(t, router, http.MethodPost, g.runEnc+"/"+enc.ID+"/release", "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("release with push disabled = %d, want 200; body=%s", rec.Code, rec.Body)
 	}
@@ -1066,28 +1084,38 @@ func TestRelease_PushDisabledWhenNil(t *testing.T) {
 
 func TestUpdate_HappyPathAndStatusTransition(t *testing.T) {
 	h, _ := newHandler(t, true, 0)
-	router := campaignRoutes(h)
-	rec := do(t, router, http.MethodPost, encPath, `{"name":"orig","currency":{"gp":1}}`)
+	g := newGame(t, h)
+	router := g.me
+	rec := do(t, router, http.MethodPost, g.enc, `{"name":"orig","currency":{"gp":1}}`)
 	var enc model.Encounter
 	_ = json.Unmarshal(rec.Body.Bytes(), &enc)
-	base := encPath + "/" + enc.ID
+	base := g.enc + "/" + enc.ID
 
-	// legacy "run" is accepted and stored as executing
-	rec = do(t, router, http.MethodPut, base, `{"name":"renamed","currency":{"gp":5},"status":"run"}`)
+	// The module takes the authored edit.
+	rec = do(t, router, http.MethodPut, base, `{"name":"renamed","currency":{"gp":5}}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("update = %d, want 200; body=%s", rec.Code, rec.Body)
 	}
 	var updated model.Encounter
 	_ = json.Unmarshal(rec.Body.Bytes(), &updated)
-	if updated.Name != "renamed" || updated.Currency.GP != 5 || updated.Status != model.StatusExecuting {
-		t.Fatalf("update did not apply fields/status: %+v", updated)
+	if updated.Name != "renamed" || updated.Currency.GP != 5 {
+		t.Fatalf("update did not apply fields: %+v", updated)
 	}
 	if updated.ID != enc.ID || !updated.CreatedAt.Equal(enc.CreatedAt) {
 		t.Fatalf("update mutated server-owned id/created_at: %+v", updated)
 	}
 
+	// The run takes the status: legacy "run" is accepted and stored as executing.
+	run := g.runEnc + "/" + enc.ID
+	rec = do(t, router, http.MethodPut, run, `{"name":"renamed","currency":{"gp":5},"status":"run"}`)
+	var played model.Encounter
+	_ = json.Unmarshal(rec.Body.Bytes(), &played)
+	if rec.Code != http.StatusOK || played.Status != model.StatusExecuting || played.Name != "renamed" {
+		t.Fatalf("status update = %d %+v", rec.Code, played)
+	}
+
 	// update may not jump straight to released
-	if rec = do(t, router, http.MethodPut, base, `{"name":"x","status":"released"}`); rec.Code != http.StatusBadRequest {
+	if rec = do(t, router, http.MethodPut, run, `{"name":"renamed","currency":{"gp":5},"status":"released"}`); rec.Code != http.StatusBadRequest {
 		t.Fatalf("update->released = %d, want 400", rec.Code)
 	}
 }
@@ -1096,12 +1124,15 @@ func TestUpdate_HappyPathAndStatusTransition(t *testing.T) {
 // be reverted: the Put is refused with 409 and the encounter stays released.
 func TestUpdate_ConcurrentReleaseIsNotReverted(t *testing.T) {
 	h, mem := newHandler(t, true, 0)
-	router := campaignRoutes(h)
-	rec := do(t, router, http.MethodPost, encPath, `{"name":"orig"}`)
+	g := newGame(t, h)
+	router := g.me
+	rec := do(t, router, http.MethodPost, g.enc, `{"name":"orig"}`)
 	var enc model.Encounter
 	_ = json.Unmarshal(rec.Body.Bytes(), &enc)
 	closeOut(t, h, enc.ID)
 
+	// Fire once the handler has loaded the run's play state (not the gate's loads):
+	// the release lands between that load and the handler's Put.
 	mem.afterGet = func() {
 		got, _ := h.cfg.Store.Get(context.Background(), g1(t, h), enc.ID)
 		got.Status = model.StatusReleased
@@ -1109,7 +1140,7 @@ func TestUpdate_ConcurrentReleaseIsNotReverted(t *testing.T) {
 			t.Errorf("release put: %v", err)
 		}
 	}
-	if rec = do(t, router, http.MethodPut, encPath+"/"+enc.ID, `{"name":"autosave","status":"complete"}`); rec.Code != http.StatusConflict {
+	if rec = do(t, router, http.MethodPut, g.runEnc+"/"+enc.ID, `{"name":"orig","status":"complete"}`); rec.Code != http.StatusConflict {
 		t.Fatalf("autosave over a concurrent release = %d, want 409; body=%s", rec.Code, rec.Body)
 	}
 	got, err := h.cfg.Store.Get(context.Background(), g1(t, h), enc.ID)
@@ -1122,15 +1153,16 @@ func TestUpdate_ConcurrentReleaseIsNotReverted(t *testing.T) {
 // (an SPA tab cached from before them), and cleared by an explicit empty value.
 func TestPreconditionsAndRepeats(t *testing.T) {
 	h, _ := newHandler(t, true, 0)
-	router := campaignRoutes(h)
-	rec := do(t, router, http.MethodPost, encPath,
+	g := newGame(t, h)
+	router := g.me
+	rec := do(t, router, http.MethodPost, g.enc,
 		`{"name":"A25","preconditions":[{"after_encounter_id":"a11","note":"after A11 is destroyed"},{}],"repeats":"once per night"}`)
 	var enc model.Encounter
 	_ = json.Unmarshal(rec.Body.Bytes(), &enc)
 	if rec.Code != http.StatusCreated || len(enc.Preconditions) != 2 || enc.Preconditions[0].AfterEncounterID != "a11" || enc.Repeats != "once per night" {
 		t.Fatalf("create = %d %+v, want both preconditions (blank row kept) and repeats", rec.Code, enc)
 	}
-	base := encPath + "/" + enc.ID
+	base := g.enc + "/" + enc.ID
 
 	rec = do(t, router, http.MethodPut, base, `{"name":"A25 renamed"}`)
 	_ = json.Unmarshal(rec.Body.Bytes(), &enc)
@@ -1148,7 +1180,8 @@ func TestPreconditionsAndRepeats(t *testing.T) {
 
 func TestUpdate_MissingIs404(t *testing.T) {
 	h, _ := newHandler(t, true, 0)
-	rec := do(t, campaignRoutes(h), http.MethodPut, encPath+"/nope", `{"name":"x"}`)
+	g := newGame(t, h)
+	rec := do(t, g.me, http.MethodPut, g.enc+"/nope", `{"name":"x"}`)
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("update missing = %d, want 404", rec.Code)
 	}
@@ -1156,8 +1189,9 @@ func TestUpdate_MissingIs404(t *testing.T) {
 
 func TestCreate_RejectsEmptyRef(t *testing.T) {
 	h, _ := newHandler(t, true, 0)
+	g := newGame(t, h)
 	// monster line references no content -> Validate rejects
-	rec := do(t, campaignRoutes(h), http.MethodPost, encPath, `{"name":"x","monsters":[{"count":1}]}`)
+	rec := do(t, g.me, http.MethodPost, g.enc, `{"name":"x","monsters":[{"count":1}]}`)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("empty-ref create = %d, want 400", rec.Code)
 	}
@@ -1165,24 +1199,26 @@ func TestCreate_RejectsEmptyRef(t *testing.T) {
 
 func TestCreate_DefaultsTreasureEnums(t *testing.T) {
 	h, _ := newHandler(t, true, 0)
+	g := newGame(t, h)
 	body := `{"name":"x","treasure":[{"qty":1,"ref":{"game_id":"g"}}]}`
-	rec := do(t, campaignRoutes(h), http.MethodPost, encPath, body)
+	rec := do(t, g.me, http.MethodPost, g.enc, body)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create = %d, want 201; body=%s", rec.Code, rec.Body)
 	}
 	var enc model.Encounter
 	_ = json.Unmarshal(rec.Body.Bytes(), &enc)
-	if enc.Treasure[0].SaleClass != model.SaleNormal || enc.Treasure[0].State != model.TreasureIntact {
-		t.Fatalf("unset enums not defaulted: %+v", enc.Treasure[0])
+	if enc.Treasure[0].SaleClass != model.SaleNormal {
+		t.Fatalf("unset sale class not defaulted: %+v", enc.Treasure[0])
 	}
 }
 
 func TestCreate_PreservesTreasurePoolsAndValueTiers(t *testing.T) {
 	h, _ := newHandler(t, true, 0)
+	g := newGame(t, h)
 	body := `{"name":"x",
 		"treasure_pools":[{"id":"p1","name":"altar","description":"# hidden","gate":{"skill":"Perception","dc":18}}],
 		"treasure":[{"qty":1,"ref":{"game_id":"g"},"pool_id":"p1","value_tiers":{"success":4000,"failure":2000,"crit_failure":0}}]}`
-	rec := do(t, campaignRoutes(h), http.MethodPost, encPath, body)
+	rec := do(t, g.me, http.MethodPost, g.enc, body)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create = %d, want 201; body=%s", rec.Code, rec.Body)
 	}
@@ -1203,9 +1239,10 @@ func TestCreate_PreservesTreasurePoolsAndValueTiers(t *testing.T) {
 
 func TestUpdate_PreservesTreasurePoolsAndValueTiers(t *testing.T) {
 	h, _ := newHandler(t, true, 0)
-	router := campaignRoutes(h)
+	g := newGame(t, h)
+	router := g.me
 
-	rec := do(t, router, http.MethodPost, encPath, `{"name":"x"}`)
+	rec := do(t, router, http.MethodPost, g.enc, `{"name":"x"}`)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create = %d, want 201; body=%s", rec.Code, rec.Body)
 	}
@@ -1217,7 +1254,7 @@ func TestUpdate_PreservesTreasurePoolsAndValueTiers(t *testing.T) {
 	body := `{"name":"x",
 		"treasure_pools":[{"id":"p1","name":"altar","description":"# hidden","gate":{"skill":"Perception","dc":18}}],
 		"treasure":[{"qty":1,"ref":{"game_id":"g"},"pool_id":"p1","value_tiers":{"success":4000,"crit_failure":0}}]}`
-	rec = do(t, router, http.MethodPut, encPath+"/"+created.ID, body)
+	rec = do(t, router, http.MethodPut, g.enc+"/"+created.ID, body)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("update = %d, want 200; body=%s", rec.Code, rec.Body)
 	}
@@ -1236,12 +1273,13 @@ func TestUpdate_PreservesTreasurePoolsAndValueTiers(t *testing.T) {
 
 func TestDecodeBody_Rejects400(t *testing.T) {
 	h, _ := newHandler(t, true, 0)
-	router := campaignRoutes(h)
+	g := newGame(t, h)
+	router := g.me
 	for name, body := range map[string]string{
 		"malformed json": `{`,
 		"unknown field":  `{"name":"x","bogus":1}`,
 	} {
-		if rec := do(t, router, http.MethodPost, encPath, body); rec.Code != http.StatusBadRequest {
+		if rec := do(t, router, http.MethodPost, g.enc, body); rec.Code != http.StatusBadRequest {
 			t.Fatalf("%s: = %d, want 400", name, rec.Code)
 		}
 	}
@@ -1253,7 +1291,8 @@ func TestDecodeBody_Rejects400(t *testing.T) {
 // price_cp or the whole save 400s — and the value must round-trip for the budget.
 func TestCreate_ComposedTreasureCarriesPriceCp(t *testing.T) {
 	h, _ := newHandler(t, true, 0)
-	router := campaignRoutes(h)
+	g := newGame(t, h)
+	router := g.me
 	body := `{
 		"name":"Loot",
 		"treasure":[{
@@ -1266,7 +1305,7 @@ func TestCreate_ComposedTreasureCarriesPriceCp(t *testing.T) {
 			}
 		}]
 	}`
-	rec := do(t, router, http.MethodPost, encPath, body)
+	rec := do(t, router, http.MethodPost, g.enc, body)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create with a priced composed treasure ref = %d, want 201; body=%s", rec.Code, rec.Body)
 	}
@@ -1284,13 +1323,14 @@ func TestCreate_ComposedTreasureCarriesPriceCp(t *testing.T) {
 // accepted (DisallowUnknownFields) and round-trip intact.
 func TestCreate_PersistsMonsterLoadout(t *testing.T) {
 	h, _ := newHandler(t, true, 0)
-	router := campaignRoutes(h)
+	g := newGame(t, h)
+	router := g.me
 
 	body := `{"name":"Armed mitflit","monsters":[{"count":3,"ref":{"game_id":"Monsters:mitflit"},"loadout":[
 		{"qty":3,"ref":{"game_id":"Weapons:shortsword"}},
 		{"qty":1,"variant":"+1","ref":{"base":{"game_id":"Weapons:rapier"},"modifications":[{"effect_game_id":"Runes:potency"}],"price_cp":3500}}
 	]}]}`
-	rec := do(t, router, http.MethodPost, encPath, body)
+	rec := do(t, router, http.MethodPost, g.enc, body)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create = %d, want 201; body=%s", rec.Code, rec.Body)
 	}
@@ -1308,7 +1348,7 @@ func TestCreate_PersistsMonsterLoadout(t *testing.T) {
 	}
 
 	// qty < 1 is rejected.
-	rec = do(t, router, http.MethodPost, encPath, `{"name":"x","monsters":[{"count":1,"ref":{"game_id":"g"},"loadout":[{"qty":0,"ref":{"game_id":"w"}}]}]}`)
+	rec = do(t, router, http.MethodPost, g.enc, `{"name":"x","monsters":[{"count":1,"ref":{"game_id":"g"},"loadout":[{"qty":0,"ref":{"game_id":"w"}}]}]}`)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("loadout qty 0 = %d, want 400", rec.Code)
 	}
@@ -1316,7 +1356,8 @@ func TestCreate_PersistsMonsterLoadout(t *testing.T) {
 
 func TestCreate_V2FieldsAndTemplatedMonster(t *testing.T) {
 	h, _ := newHandler(t, true, 0)
-	router := campaignRoutes(h)
+	g := newGame(t, h)
+	router := g.me
 
 	body := `{
 		"name":"Boss fight",
@@ -1332,7 +1373,7 @@ func TestCreate_V2FieldsAndTemplatedMonster(t *testing.T) {
 			}
 		}]
 	}`
-	rec := do(t, router, http.MethodPost, encPath, body)
+	rec := do(t, router, http.MethodPost, g.enc, body)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create = %d, want 201; body=%s", rec.Code, rec.Body)
 	}
@@ -1366,7 +1407,7 @@ func TestCreate_V2FieldsAndTemplatedMonster(t *testing.T) {
 	}
 
 	// Update can move it to a different chapter and edit the description.
-	base := encPath + "/" + enc.ID
+	base := g.enc + "/" + enc.ID
 	rec = do(t, router, http.MethodPut, base, `{"name":"Boss fight","chapter_id":"ch-xyz","description":"moved"}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("update = %d, want 200; body=%s", rec.Code, rec.Body)
@@ -1400,22 +1441,44 @@ type errorString string
 
 func (e errorString) Error() string { return string(e) }
 
-func TestHandlers_StoreErrorsAre500(t *testing.T) {
-	srv := gmServer(t, true, 0)
-	t.Cleanup(srv.Close)
-	h := &handler{cfg: Config{Env: "test", Store: store.NewCompat(errDynamo{}, "t"), LetsRoll: letsroll.New(srv.URL)}}
-	router := campaignRoutes(h)
+// brokenContent serves only the module and run records (META) and fails every
+// other read and write, so the route gates pass and the handlers' own 500 paths run.
+type brokenContent struct {
+	errDynamo
+	mem *memDynamo
+}
 
+func (b brokenContent) GetItem(ctx context.Context, in *dynamodb.GetItemInput, o ...func(*dynamodb.Options)) (*dynamodb.GetItemOutput, error) {
+	if av(in.Key["sk"]) != "META" {
+		return nil, errBoom
+	}
+	return b.mem.GetItem(ctx, in, o...)
+}
+
+// brokenGame is a newGame whose store fails everything but the module and run records.
+func brokenGame(t *testing.T) game {
+	t.Helper()
+	h, mem := newHandler(t, true, 0)
+	g := newGame(t, h)
+	h.cfg.Store = store.NewCompat(brokenContent{mem: mem}, "t")
+	return g
+}
+
+func TestHandlers_StoreErrorsAre500(t *testing.T) {
+	g := brokenGame(t)
 	cases := map[string]struct {
 		method, path, body string
 	}{
-		"create": {http.MethodPost, encPath, `{"name":"x"}`},
-		"list":   {http.MethodGet, encPath, ""},
-		"get":    {http.MethodGet, encPath + "/id1", ""},
-		"delete": {http.MethodDelete, encPath + "/id1", ""},
+		"module create": {http.MethodPost, g.enc, `{"name":"x"}`},
+		"module list":   {http.MethodGet, g.enc, ""},
+		"module get":    {http.MethodGet, g.enc + "/id1", ""},
+		"module delete": {http.MethodDelete, g.enc + "/id1", ""},
+		"run list":      {http.MethodGet, g.runEnc, ""},
+		"run get":       {http.MethodGet, g.runEnc + "/id1", ""},
+		"run delete":    {http.MethodDelete, g.runEnc + "/id1", ""},
 	}
 	for name, tc := range cases {
-		if rec := do(t, router, tc.method, tc.path, tc.body); rec.Code != http.StatusInternalServerError {
+		if rec := do(t, g.me, tc.method, tc.path, tc.body); rec.Code != http.StatusInternalServerError {
 			t.Fatalf("%s under store error = %d, want 500", name, rec.Code)
 		}
 	}
@@ -1423,7 +1486,8 @@ func TestHandlers_StoreErrorsAre500(t *testing.T) {
 
 func TestGet_NotFoundIs404(t *testing.T) {
 	h, _ := newHandler(t, true, 0)
-	rec := do(t, campaignRoutes(h), http.MethodGet, encPath+"/nope", "")
+	g := newGame(t, h)
+	rec := do(t, g.me, http.MethodGet, g.enc+"/nope", "")
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("missing get = %d, want 404", rec.Code)
 	}
@@ -1431,25 +1495,27 @@ func TestGet_NotFoundIs404(t *testing.T) {
 
 func TestDelete_IsNoContentAndRemoves(t *testing.T) {
 	h, _ := newHandler(t, true, 0)
-	router := campaignRoutes(h)
-	rec := do(t, router, http.MethodPost, encPath, `{"name":"tmp"}`)
+	g := newGame(t, h)
+	router := g.me
+	rec := do(t, router, http.MethodPost, g.enc, `{"name":"tmp"}`)
 	var enc model.Encounter
 	_ = json.Unmarshal(rec.Body.Bytes(), &enc)
 
-	if rec = do(t, router, http.MethodDelete, encPath+"/"+enc.ID, ""); rec.Code != http.StatusNoContent {
+	if rec = do(t, router, http.MethodDelete, g.enc+"/"+enc.ID, ""); rec.Code != http.StatusNoContent {
 		t.Fatalf("delete = %d, want 204", rec.Code)
 	}
-	if rec = do(t, router, http.MethodGet, encPath+"/"+enc.ID, ""); rec.Code != http.StatusNotFound {
+	if rec = do(t, router, http.MethodGet, g.enc+"/"+enc.ID, ""); rec.Code != http.StatusNotFound {
 		t.Fatalf("get after delete = %d, want 404", rec.Code)
 	}
 }
 
 func TestTreasureVariant_RoundTrips(t *testing.T) {
 	h, _ := newHandler(t, true, 0)
-	router := campaignRoutes(h)
+	g := newGame(t, h)
+	router := g.me
 	// A treasure line carrying a chosen item variant (by name).
 	body := `{"name":"loot","treasure":[{"qty":1,"ref":{"game_id":"Weapons:1"},"variant":"Striking (Greater)"}]}`
-	rec := do(t, router, http.MethodPost, encPath, body)
+	rec := do(t, router, http.MethodPost, g.enc, body)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create = %d, want 201; body=%s", rec.Code, rec.Body)
 	}
@@ -1464,11 +1530,12 @@ func TestTreasureVariant_RoundTrips(t *testing.T) {
 // close-out notes, completed_at set on entering complete and cleared on reopen.
 func TestUpdate_LifecycleAndCloseout(t *testing.T) {
 	h, _ := newHandler(t, true, 0)
-	router := campaignRoutes(h)
-	rec := do(t, router, http.MethodPost, encPath, `{"name":"Hall"}`)
+	g := newGame(t, h)
+	router := g.me
+	rec := do(t, router, http.MethodPost, g.enc, `{"name":"Hall"}`)
 	var enc model.Encounter
 	_ = json.Unmarshal(rec.Body.Bytes(), &enc)
-	base := encPath + "/" + enc.ID
+	base := g.runEnc + "/" + enc.ID
 	put := func(body string) model.Encounter {
 		t.Helper()
 		rec := do(t, router, http.MethodPut, base, body)
@@ -1519,13 +1586,14 @@ func TestUpdate_LifecycleAndCloseout(t *testing.T) {
 // Rows stored before we5k.2.1 say draft/run; reads present the new names.
 func TestGet_PresentsLegacyStatus(t *testing.T) {
 	h, _ := newHandler(t, true, 0)
+	g := newGame(t, h)
 	now := time.Now().UTC()
 	for legacy, want := range map[string]model.Status{"draft": model.StatusPrepared, "run": model.StatusExecuting} {
 		id := "old-" + legacy
-		if err := h.cfg.Store.Put(context.Background(), g1(t, h), model.Encounter{ID: id, CampaignID: "g1", Name: "Old", Status: model.Status(legacy), CreatedAt: now, UpdatedAt: now}); err != nil {
+		if err := h.cfg.Store.Put(context.Background(), g1(t, h), model.Encounter{ID: id, Name: "Old", Status: model.Status(legacy), CreatedAt: now, UpdatedAt: now}); err != nil {
 			t.Fatal(err)
 		}
-		rec := do(t, campaignRoutes(h), http.MethodGet, encPath+"/"+id, "")
+		rec := do(t, g.me, http.MethodGet, g.runEnc+"/"+id, "")
 		var got model.Encounter
 		_ = json.Unmarshal(rec.Body.Bytes(), &got)
 		if got.Status != want {

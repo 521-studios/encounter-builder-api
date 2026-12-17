@@ -14,17 +14,20 @@ import (
 
 func TestMarkKill(t *testing.T) {
 	h, _ := newHandler(t, true, 0)
-	router := campaignRoutes(h)
-	rec := do(t, router, http.MethodPost, encPath, goblins)
+	g := newGame(t, h)
+	router := g.me
+	rec := do(t, router, http.MethodPost, g.enc, goblins)
 	var e model.Encounter
 	_ = json.Unmarshal(rec.Body.Bytes(), &e)
-	base := encPath + "/" + e.ID
+	base := g.runEnc + "/" + e.ID
 
 	if rec := do(t, router, http.MethodPost, base+"/kills", `{"eb_monster_key":"m1:2","killed":true}`); rec.Code != http.StatusOK {
 		t.Fatalf("kill = %d %s", rec.Code, rec.Body)
 	}
 	// A full-replace PUT (the GM's autosave) never touches kills.
-	do(t, router, http.MethodPut, base, goblins)
+	if rec := do(t, router, http.MethodPut, base, goblins); rec.Code != http.StatusOK {
+		t.Fatalf("autosave = %d %s", rec.Code, rec.Body)
+	}
 	rec = do(t, router, http.MethodGet, base, "")
 	var got model.Encounter
 	_ = json.Unmarshal(rec.Body.Bytes(), &got)
@@ -79,16 +82,17 @@ func TestMarkKill_LatestWins(t *testing.T) {
 
 func TestKillReports(t *testing.T) {
 	h, _ := newHandler(t, true, 0)
-	gm := campaignRoutes(h)
+	g := newGame(t, h) // its run is linked to g1, so lets-roll can report against it
+	gm := g.me
 	lr := chi.NewRouter() // the lrident middleware is tested in its own package
-	lr.With(h.letsRollGameScope).Post("/api/app/campaigns/{campaignID}/encounters/{encounterID}/kill-reports", h.killReports)
+	lr.With(h.letsRollRunScope).Post("/api/app/runs/{runID}/encounters/{encounterID}/kill-reports", h.killReports)
 
-	rec := do(t, gm, http.MethodPost, encPath, goblins)
+	rec := do(t, gm, http.MethodPost, g.enc, goblins)
 	var e model.Encounter
 	_ = json.Unmarshal(rec.Body.Bytes(), &e)
-	base := encPath + "/" + e.ID
+	base := g.runEnc + "/" + e.ID
 	report := func(body string) (int, map[string]string) {
-		rec := do(t, lr, http.MethodPost, base+"/kill-reports", body)
+		rec := do(t, lr, http.MethodPost, g.runEnc+"/"+e.ID+"/kill-reports", body)
 		var out struct{ Results map[string]string }
 		_ = json.Unmarshal(rec.Body.Bytes(), &out)
 		return rec.Code, out.Results

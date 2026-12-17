@@ -9,11 +9,27 @@ import (
 	"github.com/521studios/encounter-builder-api/internal/model"
 )
 
+// seedGame makes a game's module and run, linked and made the game's default,
+// as cmd/migrate does, and returns the both-halves scope over them.
+func seedGame(ctx context.Context, c *Compat, gameID, gmSub, name string) (Scope, error) {
+	mod, run := DerivedIDs(gameID)
+	if err := c.PutModule(ctx, model.Module{ID: mod, OwnerSub: gmSub, Name: name}); err != nil {
+		return Scope{}, err
+	}
+	if err := c.PutRun(ctx, model.Run{ID: run, ModuleID: mod, GMSub: gmSub, Name: name, LetsRollGameID: gameID, PartyID: gameID}); err != nil {
+		return Scope{}, err
+	}
+	if _, err := c.SetDefaultRun(ctx, gameID, run); err != nil {
+		return Scope{}, err
+	}
+	return Scope{Module: mod, Run: run, Mode: Both}, nil
+}
+
 func TestCompatWritesModuleAndRunNotCampaign(t *testing.T) {
 	ctx := context.Background()
 	f := newFake()
 	c := NewCompat(f, "t")
-	sc, err := c.Ensure(ctx, "42", "u7", "AV")
+	sc, err := seedGame(ctx, c, "42", "u7", "AV")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +73,7 @@ func TestCompatWritesModuleAndRunNotCampaign(t *testing.T) {
 func TestCompatNeverUnreleases(t *testing.T) {
 	ctx := context.Background()
 	c := NewCompat(newFake(), "t")
-	sc, _ := c.Ensure(ctx, "42", "u7", "AV")
+	sc, _ := seedGame(ctx, c, "42", "u7", "AV")
 	enc := model.Encounter{ID: "e1", Name: "A", Status: model.StatusReleased}
 	if err := c.Put(ctx, sc, enc); err != nil {
 		t.Fatal(err)
@@ -72,27 +88,11 @@ func TestCompatNeverUnreleases(t *testing.T) {
 	}
 }
 
-func TestCompatEnsureKeepsAnExistingDefault(t *testing.T) {
-	ctx := context.Background()
-	f := newFake()
-	st := New(f, "t")
-	_ = st.PutModule(ctx, model.Module{ID: "m9", OwnerSub: "u7"})
-	_ = st.PutRun(ctx, model.Run{ID: "r9", ModuleID: "m9", GMSub: "u7", LetsRollGameID: "42"})
-	_, _ = st.SetDefaultRun(ctx, "42", "r9")
-	sc, err := NewCompat(f, "t").Ensure(ctx, "42", "u7", "AV")
-	if err != nil || sc.Module != "m9" || sc.Run != "r9" {
-		t.Fatalf("scope = %+v, %v", sc, err)
-	}
-	if mod, _ := DerivedIDs("42"); f.items["MODULE#"+mod+"\x00META"] != nil {
-		t.Fatal("Ensure created a second module")
-	}
-}
-
 func TestCompatModuleScopeIsAuthoredOnly(t *testing.T) {
 	ctx := context.Background()
 	f := newFake()
 	c := NewCompat(f, "t")
-	game, _ := c.Ensure(ctx, "42", "u7", "AV")
+	game, _ := seedGame(ctx, c, "42", "u7", "AV")
 	_ = c.Put(ctx, game, model.Encounter{ID: "e1", Name: "A", Status: model.StatusComplete, CloseoutNotes: "fled"})
 
 	mod := Scope{Module: game.Module, Mode: Authored}
@@ -113,7 +113,7 @@ func TestCompatModuleScopeIsAuthoredOnly(t *testing.T) {
 func TestCompatDeleteGuards(t *testing.T) {
 	ctx := context.Background()
 	c := NewCompat(newFake(), "t")
-	game, _ := c.Ensure(ctx, "42", "u7", "AV")
+	game, _ := seedGame(ctx, c, "42", "u7", "AV")
 	_ = c.Put(ctx, game, model.Encounter{ID: "e1", Status: model.StatusReleased})
 	m, _ := c.GetModule(ctx, game.Module)
 
