@@ -64,6 +64,16 @@ func (h *handler) createEncounter(w http.ResponseWriter, r *http.Request) {
 	if in.PrintedThreat != nil {
 		enc.PrintedThreat = *in.PrintedThreat
 	}
+	if in.Variants != nil {
+		enc.Variants = *in.Variants
+	}
+	if in.TreasureBundles != nil {
+		enc.TreasureBundles = *in.TreasureBundles
+	}
+	if err := enc.ValidateVariants(); err != nil {
+		writeJSON(w, http.StatusBadRequest, errBody(err.Error()))
+		return
+	}
 	// An upload needs the encounter's ID, so a new encounter can't carry an image yet.
 	if in.MapImage.Value != nil {
 		writeJSON(w, http.StatusBadRequest, errBody("map_image can only be set on an existing encounter"))
@@ -154,6 +164,15 @@ func (h *handler) updateEncounter(w http.ResponseWriter, r *http.Request) {
 	if in.PrintedThreat != nil {
 		existing.PrintedThreat = *in.PrintedThreat
 	}
+	if in.Variants != nil {
+		existing.Variants = *in.Variants
+	}
+	if in.TreasureBundles != nil {
+		existing.TreasureBundles = *in.TreasureBundles
+	}
+	if in.Variant != nil {
+		existing.Variant = *in.Variant
+	}
 	existing.Monsters = in.Monsters
 	existing.Hazards = in.Hazards
 	existing.Afflictions = in.Afflictions
@@ -191,6 +210,14 @@ func (h *handler) updateEncounter(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !h.keepContentImages(w, r, before, existing.Content, encounterMapKeyPrefix(sc.mapPrefix, existing.ID)) {
+		return
+	}
+	if err := existing.ValidateVariants(); err != nil {
+		writeJSON(w, http.StatusBadRequest, errBody(err.Error()))
+		return
+	}
+	if in.Variant != nil && *in.Variant != "" && existing.ActiveVariant() != *in.Variant {
+		writeJSON(w, http.StatusBadRequest, errBody("variant: no such variant on this encounter"))
 		return
 	}
 	existing.UpdatedAt = now
@@ -255,7 +282,7 @@ func (h *handler) releaseEncounter(w http.ResponseWriter, r *http.Request) {
 	// release with the list of gaps so the client can point the GM at each, unless
 	// ?force=true — an explicit "release anyway" for intentionally-sparse rooms.
 	if r.URL.Query().Get("force") != "true" {
-		if gaps := model.IncompleteContent(enc.Content); len(gaps) > 0 {
+		if gaps := model.IncompleteContent(enc.Active().Content); len(gaps) > 0 {
 			writeJSON(w, http.StatusUnprocessableEntity, map[string]any{
 				"error":      "encounter has unfinished content; finish it or release with ?force=true",
 				"incomplete": gaps,
@@ -312,7 +339,7 @@ func (h *handler) pushRelease(r *http.Request, enc *model.Encounter) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 15*time.Second)
 	defer cancel()
 	sc := scopeOf(r)
-	items, coins := partytreasure.ReleasePayloadFromEncounter(*enc)
+	items, coins := partytreasure.ReleasePayloadFromEncounter(enc.Active())
 	push := model.ReleasePush{At: time.Now().UTC()}
 	if len(items) == 0 && coins == (model.Currency{}) {
 		// Nothing moves (a monster-only room, or everything excluded): don't write an

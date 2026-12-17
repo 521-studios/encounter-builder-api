@@ -472,6 +472,8 @@ type ContentItem struct {
 	Reward     *Reward       `json:"reward,omitempty"`
 	Image      *ImageBlock   `json:"image,omitempty"`
 	Source     *Source       `json:"source,omitempty"` // gql1.1: the page it's printed on
+	// OnlyIn names the encounter variants the item appears in; empty = all (gql1.4).
+	OnlyIn []string `json:"only_in,omitempty"`
 }
 
 type Encounter struct {
@@ -518,6 +520,12 @@ type Encounter struct {
 	// encounters have no computed band, so it's their only one.
 	PrintedThreat string    `json:"printed_threat,omitempty"`
 	MapImage      *MapImage `json:"map_image,omitempty"`
+	// Variants are the encounter's printed scalings (gql1.4, variants.go);
+	// TreasureBundles is the PFS bundle count it awards.
+	Variants        []EncounterVariant `json:"variants,omitempty"`
+	TreasureBundles int                `json:"treasure_bundles,omitempty"`
+	// Variant is the run's pick among Variants (play state); "" = the default.
+	Variant string `json:"variant,omitempty"`
 	// CloseoutNotes are the GM's optional notes from closing the encounter out
 	// (we5k.2.1); CompletedAt is when it was last closed out (complete or skipped), nil
 	// while it isn't.
@@ -1046,6 +1054,10 @@ type EncounterInput struct {
 	Repeats       *string         `json:"repeats,omitempty"`
 	// PrintedThreat is omit-keeps; "" clears (gql1.3).
 	PrintedThreat *string `json:"printed_threat,omitempty"`
+	// Variants, TreasureBundles and Variant (play state) are omit-keeps (gql1.4).
+	Variants        *[]EncounterVariant `json:"variants,omitempty"`
+	TreasureBundles *int                `json:"treasure_bundles,omitempty"`
+	Variant         *string             `json:"variant,omitempty"`
 	// Status is honored only by update, and only among prepared/executing/complete/skipped
 	// (legacy draft/run accepted; release has its own endpoint). Empty means
 	// "leave unchanged".
@@ -1369,6 +1381,9 @@ func (in *EncounterInput) Validate() error {
 	}
 	if err := in.Source.Value.Validate(""); err != nil {
 		return err
+	}
+	if b := in.TreasureBundles; b != nil && *b < 0 {
+		return fmt.Errorf("treasure_bundles can't be negative")
 	}
 	if t := in.PrintedThreat; t != nil && !validThreats[*t] {
 		return fmt.Errorf("printed_threat must be trivial, low, moderate, severe or extreme")
