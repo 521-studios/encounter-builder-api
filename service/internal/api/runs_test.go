@@ -113,6 +113,18 @@ func TestRuns_LinkReleaseAndReceiptGuard(t *testing.T) {
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("delete a released encounter from the module = %d %s", rec.Code, rec.Body)
 	}
+	// Another run of the module can't delete it either.
+	other := decodeJSON[model.Run](t, do(t, me, http.MethodPost, "/api/app/runs", `{"module_id":"`+m.ID+`"}`))
+	if rec := do(t, me, http.MethodDelete, "/api/app/runs/"+other.ID+"/encounters/"+id, ""); rec.Code != http.StatusConflict {
+		t.Fatalf("delete from another run = %d %s", rec.Code, rec.Body)
+	}
+	// The run that released it can: the encounter and its own receipt go together.
+	if rec := do(t, me, http.MethodDelete, base, ""); rec.Code != http.StatusNoContent {
+		t.Fatalf("delete from the releasing run = %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(t, me, http.MethodGet, "/api/app/modules/"+m.ID+"/encounters/"+id, ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("after delete, module get = %d", rec.Code)
+	}
 }
 
 func TestRuns_LinkNeedsGMAndDefaultStaysPut(t *testing.T) {
