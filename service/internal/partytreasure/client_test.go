@@ -290,3 +290,20 @@ func TestReleasePayload_GearFollowsKills(t *testing.T) {
 		}
 	}
 }
+
+// gql1.8: per-creature gear lines alike but for qty go out as one line (PT caps a
+// release at 99 item lines); a line that differs in anything else stays apart.
+func TestReleasePayload_MergesLinesAlikeButForQty(t *testing.T) {
+	gear := func(id, from string) model.ContentItem {
+		it := treasureItem(id, "Weapons:1", 1, model.TreasureIntact)
+		it.Treasure.FromCreature = from
+		return it
+	}
+	other := treasureItem("t4", "Weapons:1", 1, model.TreasureIntact)
+	other.Treasure.Masked = false
+	enc := model.Encounter{Content: []model.ContentItem{gear("t1", "m:1"), gear("t2", "m:2"), gear("t3", "m:3"), other}}
+	items, _ := ReleasePayloadFromEncounter(enc)
+	if len(items) != 2 || items[0].Qty != 3 || items[1].Qty != 1 || items[1].Masked {
+		t.Fatalf("items = %+v, want one line of 3 and the unmasked one apart", items)
+	}
+}

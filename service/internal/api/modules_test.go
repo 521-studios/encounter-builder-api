@@ -226,3 +226,22 @@ func TestModules_SourceCitations(t *testing.T) {
 		t.Fatalf("negative row page = %d", rec.Code)
 	}
 }
+
+// gql1.8: a module write that adds loadout adds a gear line per creature, and the
+// answer carries them; an unchanged loadout on the next PUT adds nothing.
+func TestModules_GearLinesOnSave(t *testing.T) {
+	h, _ := newHandler(t, true, 0)
+	me := moduleRoutes(h, "u7")
+	m := decodeJSON[model.Module](t, do(t, me, http.MethodPost, "/api/app/modules", `{"name":"AV"}`))
+	encs := "/api/app/modules/" + m.ID + "/encounters"
+	body := `{"name":"A1","content":[{"id":"mon","type":"monster","monster":{"ref":{"game_id":"Monsters:1"},"count":2,"adjustment":"none",
+		"loadout":[{"ref":{"game_id":"Weapons:1"},"qty":1}]}}]}`
+	e := decodeJSON[model.Encounter](t, do(t, me, http.MethodPost, encs, body))
+	if len(e.Content) != 3 || e.Content[1].Treasure == nil || e.Content[1].Treasure.FromCreature != "mon:1" || e.Content[2].Treasure.FromCreature != "mon:2" {
+		t.Fatalf("content = %+v", e.Content)
+	}
+	got := decodeJSON[model.Encounter](t, do(t, me, http.MethodPut, encs+"/"+e.ID, body)) // the lines not sent back
+	if len(got.Content) != 1 {
+		t.Fatalf("unchanged loadout re-added gear: %+v", got.Content)
+	}
+}
