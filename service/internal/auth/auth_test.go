@@ -566,6 +566,32 @@ func TestMiddleware_APIAudienceIsScopeChecked(t *testing.T) {
 			t.Errorf("%s: WWW-Authenticate = %q", c.name, rec.Header().Get("WWW-Authenticate"))
 		}
 	}
+	// No SPA audience configured (local dev): another app's API or service token
+	// still doesn't pass as an unscoped user token.
+	open, err := NewVerifier(context.Background(), Config{Issuer: tp.issuer, APIAudience: apiAud, APIScope: "eb"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	oh := open.Middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+	for tokName, c := range map[string]struct {
+		token string
+		want  int
+	}{
+		"any SPA aud":   {spa, http.StatusNoContent},
+		"own API token": {api("eb.read"), http.StatusNoContent},
+		"another app's API token": {tp.mint(t, func(b *jwt.Builder) *jwt.Builder {
+			return b.Audience([]string{"party-treasure-test-api"}).Claim("scope", "pt.read")
+		}), http.StatusUnauthorized},
+		"a service token": {other, http.StatusUnauthorized},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/x", nil)
+		req.Header.Set("X-Access-Token", c.token)
+		rec := httptest.NewRecorder()
+		oh.ServeHTTP(rec, req)
+		if rec.Code != c.want {
+			t.Errorf("no SPA audience, %s: %d, want %d", tokName, rec.Code, c.want)
+		}
+	}
 	if _, err := NewVerifier(context.Background(), Config{Issuer: tp.issuer, APIAudience: apiAud}); err == nil {
 		t.Error("an API audience without a scope prefix must be refused")
 	}

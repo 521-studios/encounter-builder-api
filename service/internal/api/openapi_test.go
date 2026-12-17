@@ -12,10 +12,13 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-// serviceOnly routes are server-to-server, never public API, so never in the spec
-// (public-api.md §1).
-var serviceOnly = map[string]bool{
-	"POST /api/app/campaigns/{campaignID}/encounters/{encounterID}/kill-reports": true,
+// internal reports routes that are served but never public API, so never in the
+// spec: server-to-server routes (public-api.md §1), and the /campaigns compat
+// surface (compat, removed after oxgu.2 and lets-roll's deep-link change; in a
+// v1 spec it would be frozen by the additive-only rule). The app still uses it.
+func internal(op string) bool {
+	_, path, _ := strings.Cut(op, " ")
+	return strings.HasPrefix(path, "/api/app/campaigns/")
 }
 
 // specOperations reads "METHOD /path" from openapi.yaml's paths section. A line
@@ -56,8 +59,8 @@ func TestOpenAPICoversEveryRoute(t *testing.T) {
 	_ = chi.Walk(router, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
 		op := method + " " + strings.TrimSuffix(route, "/") // r.Route("/x") + r.Get("/") walks as /x/
 		served[op] = true
-		if !spec[op] && !serviceOnly[op] {
-			t.Errorf("%s is served but not in openapi.yaml: document it (or list it in serviceOnly if it's server-to-server)", op)
+		if !spec[op] && !internal(op) {
+			t.Errorf("%s is served but not in openapi.yaml: document it (or mark it internal if it's server-to-server)", op)
 		}
 		return nil
 	})
@@ -66,9 +69,9 @@ func TestOpenAPICoversEveryRoute(t *testing.T) {
 			t.Errorf("openapi.yaml documents %s, which the router doesn't serve", op)
 		}
 	}
-	for op := range serviceOnly {
-		if spec[op] {
-			t.Errorf("%s is service-only and must not be in the public spec", op)
+	for op := range spec {
+		if internal(op) {
+			t.Errorf("%s is internal and must not be in the public spec", op)
 		}
 	}
 

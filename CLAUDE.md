@@ -39,7 +39,9 @@ a miss is 403 `insufficient_scope`); SPA tokens aren't. Role checks apply to bot
 API contract: `openapi.yaml` (root symlink to `service/internal/api/openapi.yaml`,
 embedded and served at `/api/app/openapi.yaml`). `TestOpenAPICoversEveryRoute` fails
 when a router route is missing from it, or it documents one that doesn't exist; new
-routes ship in the spec. Server-to-server routes (kill-reports) stay out of it.
+routes ship in the spec. Kept out of it (`internal` in the test): server-to-server
+routes (kill-reports) and the whole `/campaigns` compat surface, which is removed after
+oxgu.2 and must not be frozen into v1. API clients build on `/me`, `/modules`, `/runs`.
 
 Env: `OIDC_ISSUER` (required), `OIDC_AUDIENCE` (the SPA client_id), `ENV`,
 `LETS_ROLL_URL` (lets-roll's API host; defaults to `OIDC_ISSUER`, which stops

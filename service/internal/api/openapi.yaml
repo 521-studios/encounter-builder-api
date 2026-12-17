@@ -16,12 +16,10 @@ info:
     A scope never grants more than the user has: the role checks (GM of the
     Let's Roll game, owner of the module, GM of the run) apply to both kinds.
 
-    **Shapes.** Three ways to reach the same encounters:
+    **Shapes.** Two ways to reach the same encounters:
     - `/modules/{moduleID}`: your own authored content (no play state). Answers carry `module_id`.
     - `/runs/{runID}`: one play-through of a module: authored content merged with that
       run's play state; writes change play state only. Answers carry `run_id` and `module_id`.
-    - `/campaigns/{campaignID}`: a Let's Roll game's main run (its module and play state
-      together, as the app has always served it). Answers carry `campaign_id`.
 
     **Versioning.** These unversioned paths are v1. Changes within v1 are additive
     only: new routes, new optional fields, new enum values (tolerate unknown ones).
@@ -34,7 +32,6 @@ tags:
   - name: me
   - name: modules
   - name: runs
-  - name: campaigns
 
 paths:
   /api/app/healthz:
@@ -278,6 +275,10 @@ paths:
       description: |
         Every field is optional; an omitted one is unchanged and "" unlinks. You must GM
         a game you link. A game's main run stays linked to that game (409).
+
+        Linking asks Let's Roll whether you GM the game, with your token. Until Let's Roll
+        accepts API-token audiences (bead 8l2c.4), linking with an API token answers 403
+        or 502; use the app to link. Everything else here works with an API token.
       x-scopes: [eb.write]
       requestBody:
         required: true
@@ -331,7 +332,7 @@ paths:
   /api/app/runs/{runID}/encounters/{encounterID}/release:
     parameters: [{ $ref: "#/components/parameters/runID" }, { $ref: "#/components/parameters/encounterID" }, { $ref: "#/components/parameters/force" }]
     post: &release
-      tags: [runs, campaigns]
+      tags: [runs]
       summary: Close out an encounter's treasure and send it to the party
       description: |
         The encounter must be complete or skipped. Unfinished content rows block it (422,
@@ -345,7 +346,7 @@ paths:
   /api/app/runs/{runID}/encounters/{encounterID}/release/retry:
     parameters: [{ $ref: "#/components/parameters/runID" }, { $ref: "#/components/parameters/encounterID" }]
     post: &releaseRetry
-      tags: [runs, campaigns]
+      tags: [runs]
       summary: Retry a released encounter's party-treasure push
       description: Idempotent on party-treasure's side.
       x-scopes: [eb.write]
@@ -356,7 +357,7 @@ paths:
   /api/app/runs/{runID}/encounters/{encounterID}/push-combat:
     parameters: [{ $ref: "#/components/parameters/runID" }, { $ref: "#/components/parameters/encounterID" }]
     post: &pushCombat
-      tags: [runs, campaigns]
+      tags: [runs]
       summary: Send the encounter's monsters to the Let's Roll game as a combat
       description: |
         Prepared or executing encounters only. On a run, it needs a linked game, and
@@ -371,7 +372,7 @@ paths:
   /api/app/runs/{runID}/encounters/{encounterID}/kills:
     parameters: [{ $ref: "#/components/parameters/runID" }, { $ref: "#/components/parameters/encounterID" }]
     post: &kills
-      tags: [runs, campaigns]
+      tags: [runs]
       summary: Mark one creature killed or alive
       x-scopes: [eb.write]
       requestBody:
@@ -389,136 +390,6 @@ paths:
         "409": { $ref: "#/components/responses/Conflict" }
         "422": { $ref: "#/components/responses/BadRequest" }
 
-  # ---- campaigns (a Let's Roll game's main run) ----
-  /api/app/campaigns/{campaignID}/encounters:
-    parameters: [{ $ref: "#/components/parameters/campaignID" }]
-    get:
-      tags: [campaigns]
-      summary: List the game's encounters
-      description: You must GM the Let's Roll game. The first visit creates its module and main run.
-      x-scopes: [eb.read]
-      responses:
-        "200": { $ref: "#/components/responses/EncounterList" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-    post:
-      tags: [campaigns]
-      summary: Create an encounter
-      x-scopes: [eb.write]
-      requestBody: { $ref: "#/components/requestBodies/EncounterInput" }
-      responses:
-        "201": { $ref: "#/components/responses/EncounterCreated" }
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-  /api/app/campaigns/{campaignID}/encounters/{encounterID}:
-    parameters: [{ $ref: "#/components/parameters/campaignID" }, { $ref: "#/components/parameters/encounterID" }]
-    get:
-      tags: [campaigns]
-      summary: Get an encounter
-      x-scopes: [eb.read]
-      responses:
-        "200": { $ref: "#/components/responses/Encounter" }
-        "404": { $ref: "#/components/responses/NotFound" }
-    put:
-      tags: [campaigns]
-      summary: Replace an encounter (content and play state)
-      x-scopes: [eb.write]
-      requestBody: { $ref: "#/components/requestBodies/EncounterInput" }
-      responses:
-        "200": { $ref: "#/components/responses/Encounter" }
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "404": { $ref: "#/components/responses/NotFound" }
-        "409": { $ref: "#/components/responses/Conflict" }
-    delete:
-      tags: [campaigns]
-      summary: Delete an encounter
-      x-scopes: [eb.write]
-      responses:
-        "204": { description: Deleted }
-        "409": { $ref: "#/components/responses/InUse" }
-  /api/app/campaigns/{campaignID}/encounters/{encounterID}/release:
-    parameters: [{ $ref: "#/components/parameters/campaignID" }, { $ref: "#/components/parameters/encounterID" }, { $ref: "#/components/parameters/force" }]
-    post: *release
-  /api/app/campaigns/{campaignID}/encounters/{encounterID}/release/retry:
-    parameters: [{ $ref: "#/components/parameters/campaignID" }, { $ref: "#/components/parameters/encounterID" }]
-    post: *releaseRetry
-  /api/app/campaigns/{campaignID}/encounters/{encounterID}/push-combat:
-    parameters: [{ $ref: "#/components/parameters/campaignID" }, { $ref: "#/components/parameters/encounterID" }]
-    post: *pushCombat
-  /api/app/campaigns/{campaignID}/encounters/{encounterID}/kills:
-    parameters: [{ $ref: "#/components/parameters/campaignID" }, { $ref: "#/components/parameters/encounterID" }]
-    post: *kills
-  /api/app/campaigns/{campaignID}/encounters/{encounterID}/map-image/upload-url:
-    parameters: [{ $ref: "#/components/parameters/campaignID" }, { $ref: "#/components/parameters/encounterID" }]
-    post:
-      tags: [campaigns]
-      summary: Get a presigned upload for an encounter's map image
-      x-scopes: [eb.write]
-      requestBody: { $ref: "#/components/requestBodies/UploadURLInput" }
-      responses:
-        "200": { $ref: "#/components/responses/UploadURL" }
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "503": { $ref: "#/components/responses/NotConfigured" }
-  /api/app/campaigns/{campaignID}/chapters:
-    parameters: [{ $ref: "#/components/parameters/campaignID" }]
-    get:
-      tags: [campaigns]
-      summary: List chapters (by order)
-      x-scopes: [eb.read]
-      responses:
-        "200": { $ref: "#/components/responses/ChapterList" }
-    post:
-      tags: [campaigns]
-      summary: Create a chapter
-      x-scopes: [eb.write]
-      requestBody: { $ref: "#/components/requestBodies/ChapterInput" }
-      responses:
-        "201": { $ref: "#/components/responses/ChapterCreated" }
-        "400": { $ref: "#/components/responses/BadRequest" }
-  /api/app/campaigns/{campaignID}/chapters/{chapterID}:
-    parameters: [{ $ref: "#/components/parameters/campaignID" }, { $ref: "#/components/parameters/chapterID" }]
-    put:
-      tags: [campaigns]
-      summary: Update a chapter
-      x-scopes: [eb.write]
-      requestBody: { $ref: "#/components/requestBodies/ChapterInput" }
-      responses:
-        "200": { $ref: "#/components/responses/Chapter" }
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "404": { $ref: "#/components/responses/NotFound" }
-    delete:
-      tags: [campaigns]
-      summary: Delete a chapter
-      x-scopes: [eb.write]
-      responses:
-        "204": { description: Deleted }
-  /api/app/campaigns/{campaignID}/chapters/{chapterID}/map-image/upload-url:
-    parameters: [{ $ref: "#/components/parameters/campaignID" }, { $ref: "#/components/parameters/chapterID" }]
-    post:
-      tags: [campaigns]
-      summary: Get a presigned upload for a chapter's map image
-      x-scopes: [eb.write]
-      requestBody: { $ref: "#/components/requestBodies/UploadURLInput" }
-      responses:
-        "200": { $ref: "#/components/responses/UploadURL" }
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "503": { $ref: "#/components/responses/NotConfigured" }
-  /api/app/campaigns/{campaignID}/settings:
-    parameters: [{ $ref: "#/components/parameters/campaignID" }]
-    get:
-      tags: [campaigns]
-      summary: Get the game's party defaults
-      x-scopes: [eb.read]
-      responses:
-        "200": { $ref: "#/components/responses/Settings" }
-    put:
-      tags: [campaigns]
-      summary: Set the game's party defaults
-      x-scopes: [eb.write]
-      requestBody: { $ref: "#/components/requestBodies/SettingsInput" }
-      responses:
-        "200": { $ref: "#/components/responses/Settings" }
-        "400": { $ref: "#/components/responses/BadRequest" }
-
 components:
   securitySchemes:
     accessToken:
@@ -530,7 +401,6 @@ components:
   parameters:
     moduleID: { name: moduleID, in: path, required: true, schema: { type: string } }
     runID: { name: runID, in: path, required: true, schema: { type: string } }
-    campaignID: { name: campaignID, in: path, required: true, description: "a Let's Roll game id", schema: { type: string } }
     encounterID: { name: encounterID, in: path, required: true, schema: { type: string } }
     chapterID: { name: chapterID, in: path, required: true, schema: { type: string } }
     force:
@@ -656,9 +526,8 @@ components:
             updated_at: { type: string, format: date-time }
     Scope:
       type: object
-      description: Which of the three shapes answered (see the description).
+      description: Which shape answered (see the description).
       properties:
-        campaign_id: { type: string }
         module_id: { type: string }
         run_id: { type: string }
     Chapter:

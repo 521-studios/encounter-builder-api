@@ -314,12 +314,21 @@ func (v *Verifier) Middleware(next http.Handler) http.Handler {
 	})
 }
 
-// audienceOK: the token is for the SPA (Audience; empty accepts any) or, when
-// configured, the user API audience.
+// audienceOK: the token is for the SPA (Audience) or, when configured, the user
+// API audience. An empty Audience (local dev) accepts any aud except another
+// app's API or service audience: those would otherwise pass here as unscoped,
+// full-rights user tokens.
 func (v *Verifier) audienceOK(tok jwt.Token) bool {
 	aud := tok.Audience()
-	return v.audience == "" || slices.Contains(aud, v.audience) ||
-		(v.apiAudience != "" && slices.Contains(aud, v.apiAudience))
+	if v.apiAudience != "" && slices.Contains(aud, v.apiAudience) {
+		return true
+	}
+	if v.audience != "" {
+		return slices.Contains(aud, v.audience)
+	}
+	return !slices.ContainsFunc(aud, func(a string) bool {
+		return strings.HasSuffix(a, "-api") || strings.HasSuffix(a, "-svc")
+	})
 }
 
 // missingScope returns the scope an API-audience token lacks for method, or ""
