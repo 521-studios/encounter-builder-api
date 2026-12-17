@@ -27,10 +27,10 @@ func (e Encounter) ValidateTags() error {
 	if err := e.ValidateVariants(); err != nil {
 		return err
 	}
-	res := map[string]bool{}
-	for _, c := range e.Content {
-		if c.Type == ContentResolution {
-			res[c.ID] = true
+	res, clues := e.rowIDs(ContentResolution), e.rowIDs(ContentClue)
+	for _, id := range e.Found {
+		if !clues[id] {
+			return fmt.Errorf("found: no clue row %q", id)
 		}
 	}
 	for i, c := range e.Content {
@@ -61,18 +61,27 @@ func (e *Encounter) PruneStalePicks(prev Encounter) {
 	if e.Variant != "" && e.Variant == prev.Variant && e.ActiveVariant() != e.Variant {
 		e.Variant = ""
 	}
-	if len(e.Resolutions) == 0 {
-		return
+	e.Resolutions = prune(e.Resolutions, prev.Resolutions, e.rowIDs(ContentResolution))
+	e.Found = prune(e.Found, prev.Found, e.rowIDs(ContentClue))
+}
+
+// prune drops the picks whose row is gone and that the save only carried back.
+func prune(picks, prev []string, rows map[string]bool) []string {
+	if len(picks) == 0 {
+		return picks
 	}
-	res := map[string]bool{}
+	return slices.DeleteFunc(slices.Clone(picks), func(id string) bool { return !rows[id] && slices.Contains(prev, id) })
+}
+
+// rowIDs is the set of e's content row ids of type t.
+func (e Encounter) rowIDs(t ContentType) map[string]bool {
+	ids := map[string]bool{}
 	for _, c := range e.Content {
-		if c.Type == ContentResolution {
-			res[c.ID] = true
+		if c.Type == t {
+			ids[c.ID] = true
 		}
 	}
-	e.Resolutions = slices.DeleteFunc(slices.Clone(e.Resolutions), func(id string) bool {
-		return !res[id] && slices.Contains(prev.Resolutions, id)
-	})
+	return ids
 }
 
 // resolved drops the reward rows not earned under the ticked resolutions.
