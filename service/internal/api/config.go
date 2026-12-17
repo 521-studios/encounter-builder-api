@@ -35,14 +35,6 @@ func BuildConfig(ctx context.Context, envDefault string) (Config, error) {
 		return Config{}, fmt.Errorf("ENCOUNTERS_TABLE is required")
 	}
 
-	verifier, err := auth.NewVerifier(ctx, auth.Config{
-		Issuer:   issuer,
-		Audience: os.Getenv("OIDC_AUDIENCE"),
-	})
-	if err != nil {
-		return Config{}, fmt.Errorf("auth init: %w", err)
-	}
-
 	awsCfg, err := awsconfig.LoadDefaultConfig(ctx)
 	if err != nil {
 		return Config{}, fmt.Errorf("aws config: %w", err)
@@ -51,6 +43,19 @@ func BuildConfig(ctx context.Context, envDefault string) (Config, error) {
 	env := os.Getenv("ENV")
 	if env == "" {
 		env = envDefault
+	}
+
+	// public-api.md (8l2c.3): tokens minted from a user's API token carry
+	// aud encounter-builder-<env>-api and eb.read / eb.write; SPA tokens carry
+	// OIDC_AUDIENCE. Only issued once OIDC_ISSUER is auth-service (cy73).
+	verifier, err := auth.NewVerifier(ctx, auth.Config{
+		Issuer:      issuer,
+		Audience:    os.Getenv("OIDC_AUDIENCE"),
+		APIAudience: "encounter-builder-" + env + "-api",
+		APIScope:    "eb",
+	})
+	if err != nil {
+		return Config{}, fmt.Errorf("auth init: %w", err)
 	}
 
 	// lets-roll's API host. It's the issuer today, but not after the auth-service

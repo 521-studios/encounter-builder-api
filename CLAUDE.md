@@ -31,6 +31,16 @@ OAC the viewer's `Authorization` header is overwritten by the OAC SigV4
 signature, so the SPA forwards the OIDC token in `X-Access-Token` (passed through
 by the CloudFront origin-request-policy). The JWT is fully verified either way.
 
+API tokens (8l2c.3, `../521-architect/docs/architecture/public-api.md`): `aud` may
+also be `encounter-builder-<ENV>-api`, a token minted from a user's personal API token.
+Those are scope-checked (GET needs `eb.read` or `eb.write`, anything else `eb.write`;
+a miss is 403 `insufficient_scope`); SPA tokens aren't. Role checks apply to both.
+
+API contract: `openapi.yaml` (root symlink to `service/internal/api/openapi.yaml`,
+embedded and served at `/api/app/openapi.yaml`). `TestOpenAPICoversEveryRoute` fails
+when a router route is missing from it, or it documents one that doesn't exist; new
+routes ship in the spec. Server-to-server routes (kill-reports) stay out of it.
+
 Env: `OIDC_ISSUER` (required), `OIDC_AUDIENCE` (the SPA client_id), `ENV`,
 `LETS_ROLL_URL` (lets-roll's API host; defaults to `OIDC_ISSUER`, which stops
 being lets-roll at the auth-service cut-over), `SVC_OIDC_ISSUER` (service-token

@@ -5,6 +5,7 @@ package api
 
 import (
 	"context"
+	_ "embed"
 	"log/slog"
 	"net/http"
 	"time"
@@ -66,6 +67,8 @@ func NewRouter(cfg Config) *chi.Mux {
 
 	// Public: liveness/readiness, no auth (also CloudFront/ALB health if wired).
 	r.Get("/api/app/healthz", h.health)
+	// The API's own contract (public-api.md), public like any API doc.
+	r.Get("/api/app/openapi.yaml", serveOpenAPI)
 
 	// lets-roll's server-to-server calls (we5k.2.4): its service identity, never
 	// a user token, and only on these routes. Dark (503) until
@@ -232,4 +235,16 @@ func (h *handler) mountRuns(r chi.Router) {
 		r.Post("/{encounterID}/push-combat", h.pushCombat)
 		r.Post("/{encounterID}/kills", h.markKill)
 	})
+}
+
+// openAPISpec is the API contract, also at the repo root as a symlink.
+// TestOpenAPICoversEveryRoute fails when a route is missing from it.
+//
+//go:embed openapi.yaml
+var openAPISpec []byte
+
+func serveOpenAPI(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/yaml")
+	w.Header().Set("Cache-Control", "public, max-age=300")
+	_, _ = w.Write(openAPISpec)
 }
