@@ -421,6 +421,7 @@ const (
 	ContentReward     ContentType = "reward"      // a non-treasure reward
 	ContentImage      ContentType = "image"       // an inline uploaded image (ugom.2)
 	ContentResolution ContentType = "resolution"  // an alternative outcome (n4ol, resolutions.go)
+	ContentClue       ContentType = "clue"        // an investigation clue (gql1.10, clues.go)
 )
 
 // ImageBlock is the payload of an `image` content item: an image the GM uploaded
@@ -474,6 +475,7 @@ type ContentItem struct {
 	Image      *ImageBlock   `json:"image,omitempty"`
 	Source     *Source       `json:"source,omitempty"` // gql1.1: the page it's printed on
 	Resolution *Resolution   `json:"resolution,omitempty"`
+	Clue       *Clue         `json:"clue,omitempty"`
 	// OnlyIn names the encounter variants the item appears in; empty = all (gql1.4).
 	OnlyIn []string `json:"only_in,omitempty"`
 	// IfResolved names the resolution rows a reward row is earned under; empty =
@@ -534,6 +536,8 @@ type Encounter struct {
 	// Resolutions are the resolution rows the GM ticked at close-out (play state,
 	// n4ol); none = it was fought.
 	Resolutions []string `json:"resolutions,omitempty"`
+	// Found are the clue rows the party found (play state, gql1.10).
+	Found []string `json:"found,omitempty"`
 	// CloseoutNotes are the GM's optional notes from closing the encounter out
 	// (we5k.2.1); CompletedAt is when it was last closed out (complete or skipped), nil
 	// while it isn't.
@@ -834,7 +838,7 @@ var validContentTypes = map[ContentType]bool{
 	ContentMarkdown: true, ContentBoxText: true, ContentMonster: true, ContentHazard: true,
 	ContentAffliction: true, ContentSkillCheck: true, ContentPool: true, ContentTreasure: true,
 	ContentCoin: true, ContentXPAward: true, ContentReward: true, ContentImage: true,
-	ContentResolution: true,
+	ContentResolution: true, ContentClue: true,
 }
 
 // Per-payload validators, shared by the `content` list. Messages use a content[i]
@@ -1006,6 +1010,10 @@ func IncompleteContent(items []ContentItem) []ContentGap {
 			if c.Resolution == nil || blank(c.Resolution.Name) {
 				m = append(m, "name")
 			}
+		case ContentClue:
+			if c.Clue == nil || blank(c.Clue.Name) {
+				m = append(m, "name")
+			}
 		case ContentReward:
 			if c.Reward == nil || !validRewardKinds[c.Reward.Kind] {
 				m = append(m, "kind")
@@ -1072,6 +1080,7 @@ type EncounterInput struct {
 	TreasureBundles *int                `json:"treasure_bundles,omitempty"`
 	Variant         *string             `json:"variant,omitempty"`
 	Resolutions     *[]string           `json:"resolutions,omitempty"` // omit-keeps (n4ol)
+	Found           *[]string           `json:"found,omitempty"`       // omit-keeps (gql1.10)
 	// Status is honored only by update, and only among prepared/executing/complete/skipped
 	// (legacy draft/run accepted; release has its own endpoint). Empty means
 	// "leave unchanged".
@@ -1378,6 +1387,15 @@ func (in *EncounterInput) Validate() error {
 		case ContentResolution:
 			if c.Resolution == nil {
 				return fmt.Errorf("%s: resolution requires a resolution payload", at)
+			}
+		case ContentClue:
+			if c.Clue == nil {
+				return fmt.Errorf("%s: clue requires a clue payload", at)
+			}
+			if c.Clue.Check != nil {
+				if err := validateSkillCheckPayload(c.Clue.Check, at+".clue.check"); err != nil {
+					return err
+				}
 			}
 		case ContentReward:
 			if c.Reward == nil {

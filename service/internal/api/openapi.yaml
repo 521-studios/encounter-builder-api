@@ -752,7 +752,7 @@ components:
       required: [id, type]
       properties:
         id: { type: string, description: "stable; play state and kills key on it" }
-        type: { type: string, enum: [markdown, box_text, monster, hazard, affliction, skill_check, pool, treasure, coin, xp_award, reward, image, resolution] }
+        type: { type: string, enum: [markdown, box_text, monster, hazard, affliction, skill_check, pool, treasure, coin, xp_award, reward, image, resolution, clue] }
         source: { $ref: "#/components/schemas/Source", description: "the page this row is printed on; a full-replace PUT drops it unless sent back" }
         only_in:
           type: array
@@ -770,6 +770,15 @@ components:
             name: { type: string }
             note: { type: string }
             replaces_combat_xp: { type: boolean, description: "ticked: the combat XP isn't awarded" }
+        clue:
+          type: object
+          description: "an investigation clue in the scene where it's found (gql1.10); never released"
+          required: [name]
+          properties:
+            name: { type: string }
+            text: { type: string, description: "what it reveals, and where it leads" }
+            check: { $ref: "#/components/schemas/SkillCheck", description: "set when it's found by a roll" }
+            after: { type: array, items: { type: string }, description: "encounter ids that must happen first (soft, never blocks; the clue's own scene is ignored)" }
         markdown: { $ref: "#/components/schemas/TextBlock", description: "markdown and box_text" }
         monster: { $ref: "#/components/schemas/MonsterEntry", description: "monster, hazard and affliction" }
         skill_check: { $ref: "#/components/schemas/SkillCheck" }
@@ -858,6 +867,10 @@ components:
           type: array
           items: { type: string }
           description: "on a run: the resolution rows the GM ticked (play state); none: it was fought; omit: unchanged. 409 once released"
+        found:
+          type: array
+          items: { type: string }
+          description: "on a run: the clue rows found (play state); omit: unchanged"
         party_level: { type: [integer, "null"] }
         party_size: { type: [integer, "null"] }
         map_region:

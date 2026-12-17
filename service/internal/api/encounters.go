@@ -176,6 +176,9 @@ func (h *handler) updateEncounter(w http.ResponseWriter, r *http.Request) {
 	if in.Resolutions != nil {
 		existing.Resolutions = *in.Resolutions
 	}
+	if in.Found != nil {
+		existing.Found = *in.Found
+	}
 	existing.Monsters = in.Monsters
 	existing.Hazards = in.Hazards
 	existing.Afflictions = in.Afflictions
@@ -218,7 +221,7 @@ func (h *handler) updateEncounter(w http.ResponseWriter, r *http.Request) {
 	if sc.Mode == store.Authored {
 		// A module stores no picks (play state); a run's save passes through here
 		// first, so don't judge picks the module would drop anyway.
-		existing.Variant, existing.Resolutions = "", nil
+		existing.Variant, existing.Resolutions, existing.Found = "", nil, nil
 	}
 	existing.PruneStalePicks(orig)
 	if err := existing.ValidateTags(); err != nil {
