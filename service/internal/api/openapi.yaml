@@ -383,6 +383,22 @@ paths:
         "422": { $ref: "#/components/responses/Incomplete" }
         "502": { $ref: "#/components/responses/Upstream" }
         "503": { $ref: "#/components/responses/NotConfigured" }
+  /api/app/runs/{runID}/encounters/{encounterID}/combat:
+    parameters: [{ $ref: "#/components/parameters/runID" }, { $ref: "#/components/parameters/encounterID" }]
+    get:
+      tags: [runs]
+      summary: What a push to Let's Roll would send, for Let's Roll's pull
+      description: |
+        Exactly the push-combat body, so a pull and a push import the same way.
+        Same refusals as push-combat: the run needs a linked game, and the
+        encounter must be prepared or executing.
+      x-scopes: [eb.read]
+      responses:
+        "200":
+          description: The combat body
+          content: { application/json: { schema: { $ref: "#/components/schemas/Combat" } } }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Incomplete" }
   /api/app/runs/{runID}/encounters/{encounterID}/kills:
     parameters: [{ $ref: "#/components/parameters/runID" }, { $ref: "#/components/parameters/encounterID" }]
     post: &kills
@@ -602,6 +618,24 @@ components:
       type: string
       description: Play state. prepared/executing/complete/skipped are set by the GM; released only by the release call.
       enum: [prepared, executing, complete, skipped, released]
+    Combat:
+      type: object
+      required: [eb_encounter_id, name, monsters]
+      properties:
+        eb_encounter_id: { type: string }
+        eb_run_id: { type: string, description: the run; Let's Roll keys its copy on (game, encounter, run) }
+        eb_main_run: { type: boolean, description: "the run is its game's main run (absent when false)" }
+        name: { type: string }
+        monsters:
+          type: array
+          items:
+            type: object
+            required: [eb_monster_key, content_ref]
+            properties:
+              eb_monster_key: { type: string, description: "<content item id>:<n>, one per creature" }
+              content_ref: { $ref: "#/components/schemas/ContentRef" }
+              nickname: { type: string }
+              killed: { type: boolean, description: "EB has it killed (absent: no instruction)" }
     ContentRef:
       type: object
       description: |

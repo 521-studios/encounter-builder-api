@@ -52,7 +52,10 @@ type Input struct {
 	EncounterID string `json:"eb_encounter_id"`
 	// RunID is the EB run pushing (oxgu.3): lets-roll keys its copy on
 	// (game, encounter, run), so two runs of one module don't collide.
-	RunID    string    `json:"eb_run_id,omitempty"`
+	RunID string `json:"eb_run_id,omitempty"`
+	// MainRun: the run is its lets-roll game's main run, so lets-roll may adopt
+	// a copy pushed before runs were keyed (eb_run_id NULL). Only it may.
+	MainRun  bool      `json:"eb_main_run,omitempty"`
 	Name     string    `json:"name"`
 	Monsters []Monster `json:"monsters"`
 }

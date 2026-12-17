@@ -30,27 +30,8 @@ func (h *handler) pushCombat(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, errBody("only this game's main run can push combat to Let's Roll until multi-run support lands (oxgu.3)"))
 		return
 	}
-	enc, ok := h.loadEncounter(w, r)
+	enc, in, ok := h.combatInput(w, r)
 	if !ok {
-		return
-	}
-	switch enc.Status.Canonical() {
-	case model.StatusPrepared, model.StatusExecuting:
-	default:
-		writeJSON(w, http.StatusConflict, errBody("only a prepared or executing encounter can be pushed to lets-roll"))
-		return
-	}
-	monsters, legacy := combatpush.MonstersFrom(enc)
-	if len(legacy) > 0 {
-		// Pre-template elite/weak can't travel in content_ref; the GM re-applies it.
-		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{
-			"error":      "re-apply elite/weak as a template on these monsters before pushing",
-			"incomplete": legacy,
-		})
-		return
-	}
-	if len(monsters) == 0 {
-		writeJSON(w, http.StatusUnprocessableEntity, errBody("this encounter has no monsters to push"))
 		return
 	}
 
@@ -59,12 +40,7 @@ func (h *handler) pushCombat(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 15*time.Second)
 	defer cancel()
 	sc := scopeOf(r)
-	rcpt, err := h.cfg.CombatPush.Push(ctx, auth.RawToken(r.Context()), sc.letsRollGame, combatpush.Input{
-		EncounterID: enc.ID,
-		RunID:       sc.Run,
-		Name:        enc.Name,
-		Monsters:    monsters,
-	})
+	rcpt, err := h.cfg.CombatPush.Push(ctx, auth.RawToken(r.Context()), sc.letsRollGame, in)
 	if err != nil {
 		slog.WarnContext(ctx, "lets-roll combat push failed", "encounter", enc.ID, "game", sc.letsRollGame, "error", err)
 		writeJSON(w, http.StatusBadGateway, errBody("lets-roll did not accept the push; try again"))
@@ -103,4 +79,48 @@ func (h *handler) pushCombat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, sc.encounter(enc))
+}
+
+// combatInput builds the body a push sends, for the push and for lets-roll's
+// pull (getCombat), so both expand monsters the same way. It answers the
+// request itself when the encounter can't go to lets-roll.
+func (h *handler) combatInput(w http.ResponseWriter, r *http.Request) (model.Encounter, combatpush.Input, bool) {
+	enc, ok := h.loadEncounter(w, r)
+	if !ok {
+		return model.Encounter{}, combatpush.Input{}, false
+	}
+	switch enc.Status.Canonical() {
+	case model.StatusPrepared, model.StatusExecuting:
+	default:
+		writeJSON(w, http.StatusConflict, errBody("only a prepared or executing encounter can be pushed to lets-roll"))
+		return model.Encounter{}, combatpush.Input{}, false
+	}
+	monsters, legacy := combatpush.MonstersFrom(enc)
+	if len(legacy) > 0 {
+		// Pre-template elite/weak can't travel in content_ref; the GM re-applies it.
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{
+			"error":      "re-apply elite/weak as a template on these monsters before pushing",
+			"incomplete": legacy,
+		})
+		return model.Encounter{}, combatpush.Input{}, false
+	}
+	if len(monsters) == 0 {
+		writeJSON(w, http.StatusUnprocessableEntity, errBody("this encounter has no monsters to push"))
+		return model.Encounter{}, combatpush.Input{}, false
+	}
+
+	sc := scopeOf(r)
+	return enc, combatpush.Input{EncounterID: enc.ID, RunID: sc.Run, MainRun: sc.mainRun, Name: enc.Name, Monsters: monsters}, true
+}
+
+// getCombat is lets-roll's pull (we5k.2.2, oxgu.3): exactly what a push would
+// send, so lets-roll imports it the same way. Same refusals as the push.
+func (h *handler) getCombat(w http.ResponseWriter, r *http.Request) {
+	if scopeOf(r).letsRollGame == "" {
+		writeJSON(w, http.StatusConflict, errBody("link this run to a Let's Roll game first"))
+		return
+	}
+	if _, in, ok := h.combatInput(w, r); ok {
+		writeJSON(w, http.StatusOK, in)
+	}
 }

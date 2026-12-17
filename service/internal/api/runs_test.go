@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/521studios/encounter-builder-api/internal/combatpush"
 	"github.com/521studios/encounter-builder-api/internal/model"
 )
 
@@ -172,5 +173,33 @@ func TestReleaseKeyIncludesTheRun(t *testing.T) {
 	}
 	if k := (scope{runID: "r2"}).releaseKey("e1"); k != "r2:e1" {
 		t.Errorf("other run key = %q, want r2:e1", k)
+	}
+}
+
+// oxgu.3: lets-roll's pull reads exactly what a push sends, run and all; only
+// the game's main run says eb_main_run (lets-roll adopts pre-run copies by it).
+func TestRuns_CombatPullMatchesThePush(t *testing.T) {
+	h, _ := newHandler(t, true, 0)
+	pusher := &stubPusher{}
+	h.cfg.CombatPush = pusher
+	me, m, id, run := newRun(t, h)
+	do(t, me, http.MethodPut, "/api/app/modules/"+m.ID+"/encounters/"+id, `{"name":"A1","content":`+goblinsContent+`}`)
+	if rec := do(t, me, http.MethodGet, "/api/app/runs/"+run.ID+"/encounters/"+id+"/combat", ""); rec.Code != http.StatusConflict {
+		t.Fatalf("pull from an unlinked run = %d %s", rec.Code, rec.Body)
+	}
+	_ = do(t, me, http.MethodPut, "/api/app/runs/"+run.ID, `{"lets_roll_game_id":"g1"}`)
+	got := decodeJSON[combatpush.Input](t, do(t, me, http.MethodGet, "/api/app/runs/"+run.ID+"/encounters/"+id+"/combat", ""))
+	if got.EncounterID != id || got.RunID != run.ID || got.MainRun || len(got.Monsters) != 2 {
+		t.Fatalf("second run's pull = %+v", got)
+	}
+
+	enc := decodeJSON[model.Encounter](t, do(t, me, http.MethodPost, encPath, goblins))
+	sc := g1(t, h)
+	main := decodeJSON[combatpush.Input](t, do(t, me, http.MethodGet, "/api/app/runs/"+sc.Run+"/encounters/"+enc.ID+"/combat", ""))
+	if main.RunID != sc.Run || !main.MainRun {
+		t.Fatalf("main run's pull = %+v", main)
+	}
+	if rec := do(t, me, http.MethodPost, "/api/app/runs/"+sc.Run+"/encounters/"+enc.ID+"/push-combat", ""); rec.Code != http.StatusOK || pusher.in.RunID != main.RunID || !pusher.in.MainRun || len(pusher.in.Monsters) != len(main.Monsters) {
+		t.Fatalf("push = %d, sent %+v, pull %+v", rec.Code, pusher.in, main)
 	}
 }
