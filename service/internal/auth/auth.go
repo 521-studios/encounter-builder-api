@@ -39,6 +39,14 @@ type Config struct {
 	// Audience, when non-empty, is the required `aud` claim (the SPA client_id,
 	// e.g. encounter-builder-web). Empty accepts any audience.
 	Audience string
+	// APIAudience, when non-empty, is also accepted as `aud`: a token minted
+	// from a user's API token (PAT), e.g. encounter-builder-staging-api
+	// (public-api.md). Such a token is scope-checked; see APIScope.
+	APIAudience string
+	// APIScope prefixes the scopes an APIAudience token must carry: GET and
+	// HEAD need <APIScope>.read or <APIScope>.write, anything else
+	// <APIScope>.write. SPA tokens (Audience) aren't scope-checked.
+	APIScope string
 	// JWKSURL overrides discovery (mainly for tests). Empty = discover from Issuer.
 	JWKSURL string
 	// HTTPClient is used for discovery + JWKS fetch. nil = http.DefaultClient.
@@ -53,12 +61,14 @@ type Config struct {
 // a Mutex, so a request queued behind a slow discovery gives up on its OWN ctx
 // rather than waiting out the holder's fetch (and sync.Once can't retry).
 type Verifier struct {
-	issuer     string
-	audience   string
-	httpClient *http.Client
-	cache      *jwk.Cache
-	sem        chan struct{}
-	jwksURL    string
+	issuer      string
+	audience    string
+	apiAudience string
+	apiScope    string
+	httpClient  *http.Client
+	cache       *jwk.Cache
+	sem         chan struct{}
+	jwksURL     string
 }
 
 // NewVerifier returns a Verifier for the issuer. With Config.JWKSURL set it
@@ -75,6 +85,9 @@ func NewVerifier(ctx context.Context, cfg Config) (*Verifier, error) {
 	if cfg.Issuer == "" {
 		return nil, errors.New("auth: Issuer is required")
 	}
+	if cfg.APIAudience != "" && cfg.APIScope == "" {
+		return nil, errors.New("auth: APIAudience needs an APIScope")
+	}
 	if cfg.Audience == "" {
 		slog.Warn("auth: no Audience configured — access tokens for any client will be accepted")
 	}
@@ -87,11 +100,13 @@ func NewVerifier(ctx context.Context, cfg Config) (*Verifier, error) {
 	// goroutine ~30s after boot and freeze key rotation — so detach it (keep
 	// values, drop the deadline). The passed ctx still bounds the startup fetches.
 	v := &Verifier{
-		issuer:     cfg.Issuer,
-		audience:   cfg.Audience,
-		httpClient: httpClient,
-		cache:      jwk.NewCache(context.WithoutCancel(ctx)),
-		sem:        make(chan struct{}, 1),
+		issuer:      cfg.Issuer,
+		audience:    cfg.Audience,
+		apiAudience: cfg.APIAudience,
+		apiScope:    cfg.APIScope,
+		httpClient:  httpClient,
+		cache:       jwk.NewCache(context.WithoutCancel(ctx)),
+		sem:         make(chan struct{}, 1),
 	}
 
 	var err error
@@ -275,10 +290,21 @@ func (v *Verifier) Middleware(next http.Handler) http.Handler {
 			writeUnauthorized(w, "missing bearer token")
 			return
 		}
-		tok, err := v.Verify(r.Context(), raw)
+		tok, err := v.verify(r.Context(), raw, "") // aud is checked below, against the allowlist
+		if err == nil && !v.audienceOK(tok) {
+			err = fmt.Errorf("aud %v not accepted", tok.Audience())
+		}
 		if err != nil {
 			slog.Warn("auth: token rejected", "err", err)
 			writeUnauthorized(w, "invalid token")
+			return
+		}
+		if need := v.missingScope(tok, r.Method); need != "" {
+			// RFC 6750 §3.1: authenticated, but the token can't do this.
+			w.Header().Set("WWW-Authenticate", `Bearer error="insufficient_scope", scope="`+need+`"`)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "this API token needs the " + need + " scope"})
 			return
 		}
 		ctx := context.WithValue(r.Context(), subjectKey, tok.Subject())
@@ -286,6 +312,44 @@ func (v *Verifier) Middleware(next http.Handler) http.Handler {
 		ctx = WithRawToken(ctx, raw)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
+}
+
+// audienceOK: the token is for the SPA (Audience) or, when configured, the user
+// API audience. An empty Audience (local dev) accepts any aud except another
+// app's API or service audience: those would otherwise pass here as unscoped,
+// full-rights user tokens.
+func (v *Verifier) audienceOK(tok jwt.Token) bool {
+	aud := tok.Audience()
+	if v.apiAudience != "" && slices.Contains(aud, v.apiAudience) {
+		return true
+	}
+	if v.audience != "" {
+		return slices.Contains(aud, v.audience)
+	}
+	return !slices.ContainsFunc(aud, func(a string) bool {
+		return strings.HasSuffix(a, "-api") || strings.HasSuffix(a, "-svc")
+	})
+}
+
+// missingScope returns the scope an API-audience token lacks for method, or ""
+// when it may go ahead. Tokens for any other audience (the SPA's) aren't
+// scope-checked: they carry the user's full rights (public-api.md, decision 3).
+// Role checks (GM of the game, owner of the module) apply to both, unchanged.
+func (v *Verifier) missingScope(tok jwt.Token, method string) string {
+	if v.apiAudience == "" || !slices.Contains(tok.Audience(), v.apiAudience) {
+		return ""
+	}
+	write := v.apiScope + ".write"
+	if hasScope(tok, write) {
+		return ""
+	}
+	if read := v.apiScope + ".read"; (method == http.MethodGet || method == http.MethodHead) && hasScope(tok, read) {
+		return ""
+	}
+	if method == http.MethodGet || method == http.MethodHead {
+		return v.apiScope + ".read"
+	}
+	return write
 }
 
 func bearerToken(r *http.Request) string {

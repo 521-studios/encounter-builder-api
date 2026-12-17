@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -515,4 +516,83 @@ func (tp *testProvider) mintNoExp(t *testing.T, aud string) string {
 		t.Fatalf("sign: %v", err)
 	}
 	return string(signed)
+}
+
+func TestMiddleware_APIAudienceIsScopeChecked(t *testing.T) {
+	tp := newTestProvider(t)
+	defer tp.close()
+	const apiAud = "encounter-builder-test-api"
+	v, err := NewVerifier(context.Background(), Config{Issuer: tp.issuer, Audience: tp.audience, APIAudience: apiAud, APIScope: "eb"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := v.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if Subject(r.Context()) != "42" {
+			t.Errorf("subject = %q", Subject(r.Context()))
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	api := func(scope string) string {
+		return tp.mint(t, func(b *jwt.Builder) *jwt.Builder {
+			return b.Audience([]string{apiAud}).Claim("scope", scope)
+		})
+	}
+	spa := tp.mint(t, nil)
+	other := tp.mint(t, func(b *jwt.Builder) *jwt.Builder { return b.Audience([]string{"encounter-builder-test-svc"}) })
+	cases := []struct {
+		name, method, token string
+		want                int
+	}{
+		{"SPA token reads", http.MethodGet, spa, http.StatusNoContent},
+		{"SPA token writes, no scope check", http.MethodPut, spa, http.StatusNoContent},
+		{"read token reads", http.MethodGet, api("eb.read"), http.StatusNoContent},
+		{"read token can't write", http.MethodPost, api("eb.read"), http.StatusForbidden},
+		{"write token reads", http.MethodGet, api("eb.write"), http.StatusNoContent},
+		{"write token deletes", http.MethodDelete, api("eb.write"), http.StatusNoContent},
+		{"no scope", http.MethodGet, api(""), http.StatusForbidden},
+		{"another app's scope", http.MethodGet, api("pt.read pt.write"), http.StatusForbidden},
+		{"scope prefix is not the scope", http.MethodGet, api("eb.reader"), http.StatusForbidden},
+		{"service audience", http.MethodGet, other, http.StatusUnauthorized},
+	}
+	for _, c := range cases {
+		req := httptest.NewRequest(c.method, "/x", nil)
+		req.Header.Set("X-Access-Token", c.token)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != c.want {
+			t.Errorf("%s: %d, want %d (%s)", c.name, rec.Code, c.want, rec.Body)
+		}
+		if c.want == http.StatusForbidden && !strings.Contains(rec.Header().Get("WWW-Authenticate"), "insufficient_scope") {
+			t.Errorf("%s: WWW-Authenticate = %q", c.name, rec.Header().Get("WWW-Authenticate"))
+		}
+	}
+	// No SPA audience configured (local dev): another app's API or service token
+	// still doesn't pass as an unscoped user token.
+	open, err := NewVerifier(context.Background(), Config{Issuer: tp.issuer, APIAudience: apiAud, APIScope: "eb"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	oh := open.Middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+	for tokName, c := range map[string]struct {
+		token string
+		want  int
+	}{
+		"any SPA aud":   {spa, http.StatusNoContent},
+		"own API token": {api("eb.read"), http.StatusNoContent},
+		"another app's API token": {tp.mint(t, func(b *jwt.Builder) *jwt.Builder {
+			return b.Audience([]string{"party-treasure-test-api"}).Claim("scope", "pt.read")
+		}), http.StatusUnauthorized},
+		"a service token": {other, http.StatusUnauthorized},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/x", nil)
+		req.Header.Set("X-Access-Token", c.token)
+		rec := httptest.NewRecorder()
+		oh.ServeHTTP(rec, req)
+		if rec.Code != c.want {
+			t.Errorf("no SPA audience, %s: %d, want %d", tokName, rec.Code, c.want)
+		}
+	}
+	if _, err := NewVerifier(context.Background(), Config{Issuer: tp.issuer, APIAudience: apiAud}); err == nil {
+		t.Error("an API audience without a scope prefix must be refused")
+	}
 }

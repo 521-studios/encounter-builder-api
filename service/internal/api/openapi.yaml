@@ -1,0 +1,804 @@
+openapi: 3.1.0
+info:
+  title: Encounter Builder API
+  version: "1"
+  description: |
+    Everything the Encounter Builder app does, as an API (521 public-api.md).
+    The app is one client of it.
+
+    **Auth.** Send an access JWT from the 521 issuer in `X-Access-Token`
+    (CloudFront overwrites `Authorization` in front of this API). Two kinds:
+    - the app's own sign-in token (aud = the SPA client id): the user's full rights;
+    - a token minted from a personal API token (aud = `encounter-builder-<env>-api`):
+      `eb.read` for GET, `eb.write` for anything else (it implies read). A missing
+      scope is a 403 with `WWW-Authenticate: Bearer error="insufficient_scope"`.
+
+    A scope never grants more than the user has: the role checks (GM of the
+    Let's Roll game, owner of the module, GM of the run) apply to both kinds.
+
+    **Shapes.** Two ways to reach the same encounters:
+    - `/modules/{moduleID}`: your own authored content (no play state). Answers carry `module_id`.
+    - `/runs/{runID}`: one play-through of a module: authored content merged with that
+      run's play state; writes change play state only. Answers carry `run_id` and `module_id`.
+
+    **Versioning.** These unversioned paths are v1. Changes within v1 are additive
+    only: new routes, new optional fields, new enum values (tolerate unknown ones).
+servers:
+  - url: https://encounter-builder.521studios.com
+  - url: https://encounter-builder.staging.521studios.com
+security:
+  - accessToken: []
+tags:
+  - name: me
+  - name: modules
+  - name: runs
+
+paths:
+  /api/app/healthz:
+    get:
+      summary: Liveness
+      security: []
+      responses:
+        "200": { description: OK }
+  /api/app/openapi.yaml:
+    get:
+      summary: This document
+      security: []
+      responses:
+        "200":
+          description: The OpenAPI document
+          content: { application/yaml: {} }
+  /api/app/me:
+    get:
+      tags: [me]
+      summary: Who you are, and which integrations are on
+      x-scopes: [eb.read]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sub: { type: string }
+                  issuer: { type: string }
+                  audience: { type: array, items: { type: string } }
+                  expiresAt: { type: string, format: date-time }
+                  party_treasure: { type: boolean, description: "false: release has nowhere to go" }
+                  combat_push: { type: boolean, description: "false: push-combat answers 503" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  # ---- modules ----
+  /api/app/modules:
+    get:
+      tags: [modules]
+      summary: List your modules (by name)
+      x-scopes: [eb.read]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Module" } } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/InsufficientScope" }
+    post:
+      tags: [modules]
+      summary: Create a module
+      x-scopes: [eb.write]
+      requestBody: { $ref: "#/components/requestBodies/ModuleInput" }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/Module" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/InsufficientScope" }
+  /api/app/modules/{moduleID}:
+    parameters: [{ $ref: "#/components/parameters/moduleID" }]
+    get:
+      tags: [modules]
+      summary: Get a module
+      x-scopes: [eb.read]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Module" } } } }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      tags: [modules]
+      summary: Rename a module
+      x-scopes: [eb.write]
+      requestBody: { $ref: "#/components/requestBodies/ModuleInput" }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Module" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [modules]
+      summary: Delete a module and its content
+      description: Refused while any run of it exists (runs hold play history).
+      x-scopes: [eb.write]
+      responses:
+        "204": { description: Deleted }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/InUse" }
+  /api/app/modules/{moduleID}/encounters:
+    parameters: [{ $ref: "#/components/parameters/moduleID" }]
+    get:
+      tags: [modules]
+      summary: List a module's encounters (authored content only)
+      x-scopes: [eb.read]
+      responses:
+        "200": { $ref: "#/components/responses/EncounterList" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      tags: [modules]
+      summary: Create an encounter
+      x-scopes: [eb.write]
+      requestBody: { $ref: "#/components/requestBodies/EncounterInput" }
+      responses:
+        "201": { $ref: "#/components/responses/EncounterCreated" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/app/modules/{moduleID}/encounters/{encounterID}:
+    parameters: [{ $ref: "#/components/parameters/moduleID" }, { $ref: "#/components/parameters/encounterID" }]
+    get:
+      tags: [modules]
+      summary: Get an encounter
+      x-scopes: [eb.read]
+      responses:
+        "200": { $ref: "#/components/responses/Encounter" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      tags: [modules]
+      summary: Replace an encounter's authored content
+      x-scopes: [eb.write]
+      requestBody: { $ref: "#/components/requestBodies/EncounterInput" }
+      responses:
+        "200": { $ref: "#/components/responses/Encounter" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [modules]
+      summary: Delete an encounter
+      description: Refused while any run has released it (its receipt needs it).
+      x-scopes: [eb.write]
+      responses:
+        "204": { description: Deleted }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/InUse" }
+  /api/app/modules/{moduleID}/encounters/{encounterID}/map-image/upload-url:
+    parameters: [{ $ref: "#/components/parameters/moduleID" }, { $ref: "#/components/parameters/encounterID" }]
+    post:
+      tags: [modules]
+      summary: Get a presigned upload for an encounter's map image
+      x-scopes: [eb.write]
+      requestBody: { $ref: "#/components/requestBodies/UploadURLInput" }
+      responses:
+        "200": { $ref: "#/components/responses/UploadURL" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "503": { $ref: "#/components/responses/NotConfigured" }
+  /api/app/modules/{moduleID}/chapters:
+    parameters: [{ $ref: "#/components/parameters/moduleID" }]
+    get:
+      tags: [modules]
+      summary: List chapters (by order)
+      x-scopes: [eb.read]
+      responses:
+        "200": { $ref: "#/components/responses/ChapterList" }
+    post:
+      tags: [modules]
+      summary: Create a chapter
+      x-scopes: [eb.write]
+      requestBody: { $ref: "#/components/requestBodies/ChapterInput" }
+      responses:
+        "201": { $ref: "#/components/responses/ChapterCreated" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+  /api/app/modules/{moduleID}/chapters/{chapterID}:
+    parameters: [{ $ref: "#/components/parameters/moduleID" }, { $ref: "#/components/parameters/chapterID" }]
+    put:
+      tags: [modules]
+      summary: Update a chapter
+      x-scopes: [eb.write]
+      requestBody: { $ref: "#/components/requestBodies/ChapterInput" }
+      responses:
+        "200": { $ref: "#/components/responses/Chapter" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [modules]
+      summary: Delete a chapter (its encounters stay, unassigned)
+      x-scopes: [eb.write]
+      responses:
+        "204": { description: Deleted }
+  /api/app/modules/{moduleID}/chapters/{chapterID}/map-image/upload-url:
+    parameters: [{ $ref: "#/components/parameters/moduleID" }, { $ref: "#/components/parameters/chapterID" }]
+    post:
+      tags: [modules]
+      summary: Get a presigned upload for a chapter's map image
+      x-scopes: [eb.write]
+      requestBody: { $ref: "#/components/requestBodies/UploadURLInput" }
+      responses:
+        "200": { $ref: "#/components/responses/UploadURL" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "503": { $ref: "#/components/responses/NotConfigured" }
+  /api/app/modules/{moduleID}/settings:
+    parameters: [{ $ref: "#/components/parameters/moduleID" }]
+    get:
+      tags: [modules]
+      summary: Get the module's party defaults
+      x-scopes: [eb.read]
+      responses:
+        "200": { $ref: "#/components/responses/Settings" }
+    put:
+      tags: [modules]
+      summary: Set the module's party defaults
+      x-scopes: [eb.write]
+      requestBody: { $ref: "#/components/requestBodies/SettingsInput" }
+      responses:
+        "200": { $ref: "#/components/responses/Settings" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+
+  # ---- runs ----
+  /api/app/runs:
+    get:
+      tags: [runs]
+      summary: List the runs you GM (by name)
+      x-scopes: [eb.read]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Run" } } } } }
+    post:
+      tags: [runs]
+      summary: Start a run of a module you own
+      description: The run starts unlinked (no push, no release) and is named after the module unless named.
+      x-scopes: [eb.write]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [module_id]
+              properties:
+                module_id: { type: string }
+                name: { type: string, maxLength: 200 }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/Run" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/app/runs/{runID}:
+    parameters: [{ $ref: "#/components/parameters/runID" }]
+    get:
+      tags: [runs]
+      summary: Get a run
+      x-scopes: [eb.read]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Run" } } } }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      tags: [runs]
+      summary: Rename a run, or link it to a Let's Roll game and a party
+      description: |
+        Every field is optional; an omitted one is unchanged and "" unlinks. You must GM
+        a game you link. A game's main run stays linked to that game (409).
+
+        Linking asks Let's Roll whether you GM the game, with your token. Until Let's Roll
+        accepts API-token audiences (bead 8l2c.4), linking with an API token answers 403
+        or 502; use the app to link. Everything else here works with an API token.
+      x-scopes: [eb.write]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string, minLength: 1, maxLength: 200 }
+                lets_roll_game_id: { type: string, description: "where combat is pushed" }
+                party_id: { type: string, description: "where treasure is released (a Let's Roll game id for now)" }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Run" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "502": { $ref: "#/components/responses/Upstream" }
+  /api/app/runs/{runID}/encounters:
+    parameters: [{ $ref: "#/components/parameters/runID" }]
+    get:
+      tags: [runs]
+      summary: List the run's encounters (content + this run's play state)
+      x-scopes: [eb.read]
+      responses:
+        "200": { $ref: "#/components/responses/EncounterList" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/app/runs/{runID}/encounters/{encounterID}:
+    parameters: [{ $ref: "#/components/parameters/runID" }, { $ref: "#/components/parameters/encounterID" }]
+    get:
+      tags: [runs]
+      summary: Get an encounter in this run
+      x-scopes: [eb.read]
+      responses:
+        "200": { $ref: "#/components/responses/Encounter" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      tags: [runs]
+      summary: Update this run's play state of an encounter
+      description: |
+        Send the encounter as read, with play-state changes (status, closeout_notes,
+        treasure line state, ...). Any change to authored content is a 400: edit that
+        on /modules/{moduleID}/encounters/{encounterID}.
+      x-scopes: [eb.write]
+      requestBody: { $ref: "#/components/requestBodies/EncounterInput" }
+      responses:
+        "200": { $ref: "#/components/responses/Encounter" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/app/runs/{runID}/encounters/{encounterID}/release:
+    parameters: [{ $ref: "#/components/parameters/runID" }, { $ref: "#/components/parameters/encounterID" }, { $ref: "#/components/parameters/force" }]
+    post: &release
+      tags: [runs]
+      summary: Close out an encounter's treasure and send it to the party
+      description: |
+        The encounter must be complete or skipped. Unfinished content rows block it (422,
+        listing them) unless ?force=true. On a run, it needs a party (409 otherwise).
+        The result of the party-treasure push is in `release_push`.
+      x-scopes: [eb.write]
+      responses:
+        "200": { $ref: "#/components/responses/Encounter" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Incomplete" }
+  /api/app/runs/{runID}/encounters/{encounterID}/release/retry:
+    parameters: [{ $ref: "#/components/parameters/runID" }, { $ref: "#/components/parameters/encounterID" }]
+    post: &releaseRetry
+      tags: [runs]
+      summary: Retry a released encounter's party-treasure push
+      description: Idempotent on party-treasure's side.
+      x-scopes: [eb.write]
+      responses:
+        "200": { $ref: "#/components/responses/Encounter" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/NotConfigured" }
+  /api/app/runs/{runID}/encounters/{encounterID}/push-combat:
+    parameters: [{ $ref: "#/components/parameters/runID" }, { $ref: "#/components/parameters/encounterID" }]
+    post: &pushCombat
+      tags: [runs]
+      summary: Send the encounter's monsters to the Let's Roll game as a combat
+      description: |
+        Prepared or executing encounters only. On a run, it needs a linked game, and
+        until multi-run support only the game's main run may push (409 otherwise).
+      x-scopes: [eb.write]
+      responses:
+        "200": { $ref: "#/components/responses/Encounter" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Incomplete" }
+        "502": { $ref: "#/components/responses/Upstream" }
+        "503": { $ref: "#/components/responses/NotConfigured" }
+  /api/app/runs/{runID}/encounters/{encounterID}/kills:
+    parameters: [{ $ref: "#/components/parameters/runID" }, { $ref: "#/components/parameters/encounterID" }]
+    post: &kills
+      tags: [runs]
+      summary: Mark one creature killed or alive
+      x-scopes: [eb.write]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [eb_monster_key, killed]
+              properties:
+                eb_monster_key: { type: string, description: "<content item id>:<n>, n from 1" }
+                killed: { type: boolean }
+      responses:
+        "200": { $ref: "#/components/responses/Encounter" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/BadRequest" }
+
+components:
+  securitySchemes:
+    accessToken:
+      type: apiKey
+      in: header
+      name: X-Access-Token
+      description: "A 521 access JWT (see the description). `Authorization: Bearer` also works where it is not overwritten."
+
+  parameters:
+    moduleID: { name: moduleID, in: path, required: true, schema: { type: string } }
+    runID: { name: runID, in: path, required: true, schema: { type: string } }
+    encounterID: { name: encounterID, in: path, required: true, schema: { type: string } }
+    chapterID: { name: chapterID, in: path, required: true, schema: { type: string } }
+    force:
+      name: force
+      in: query
+      description: "true releases even with unfinished content rows"
+      schema: { type: boolean }
+
+  requestBodies:
+    ModuleInput:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [name]
+            properties:
+              name: { type: string, minLength: 1, maxLength: 200 }
+    EncounterInput:
+      required: true
+      content: { application/json: { schema: { $ref: "#/components/schemas/EncounterInput" } } }
+    ChapterInput:
+      required: true
+      content: { application/json: { schema: { $ref: "#/components/schemas/ChapterInput" } } }
+    SettingsInput:
+      required: true
+      content: { application/json: { schema: { $ref: "#/components/schemas/PartyDefaults" } } }
+    UploadURLInput:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [content_type]
+            properties:
+              content_type: { type: string, enum: [image/png, image/jpeg, image/webp] }
+
+  responses:
+    Encounter: { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Encounter" } } } }
+    EncounterCreated: { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/Encounter" } } } }
+    EncounterList: { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Encounter" } } } } }
+    Chapter: { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Chapter" } } } }
+    ChapterCreated: { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/Chapter" } } } }
+    ChapterList: { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Chapter" } } } } }
+    Settings: { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Settings" } } } }
+    UploadURL:
+      description: |
+        POST the file to `url` as multipart form data: every `fields` entry, then the
+        file. Then save `key` as the map image's key.
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              key: { type: string }
+              url: { type: string }
+              fields: { type: object, additionalProperties: { type: string } }
+    BadRequest: { description: Invalid input, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    Unauthorized: { description: Missing or invalid token, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    InsufficientScope: { description: "An API token without the scope this needs (see WWW-Authenticate)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    Forbidden: { description: Not your game, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    NotFound: { description: "Not found, or not yours", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    Conflict: { description: Not in a state that allows this (the error says why), content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    InUse:
+      description: Refused while runs depend on it
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/Error"
+              - type: object
+                properties:
+                  runs: { type: array, items: { type: string }, description: the run ids in the way }
+    Incomplete:
+      description: Content that must be finished first
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/Error"
+              - type: object
+                properties:
+                  incomplete: { type: array, items: { $ref: "#/components/schemas/ContentGap" } }
+    Upstream: { description: Let's Roll failed or refused, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    NotConfigured: { description: This integration is off in this environment, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string }
+    Module:
+      type: object
+      properties:
+        id: { type: string }
+        owner_sub: { type: string }
+        name: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    Run:
+      type: object
+      properties:
+        id: { type: string }
+        module_id: { type: string }
+        gm_sub: { type: string }
+        name: { type: string }
+        lets_roll_game_id: { type: string, description: "omitted: not linked; push-combat is refused" }
+        party_id: { type: string, description: "omitted: no party; release is refused" }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    PartyDefaults:
+      type: object
+      properties:
+        party_level: { type: [integer, "null"], minimum: 1, maximum: 20 }
+        party_size: { type: [integer, "null"], minimum: 1 }
+    Settings:
+      allOf:
+        - $ref: "#/components/schemas/Scope"
+        - $ref: "#/components/schemas/PartyDefaults"
+        - type: object
+          properties:
+            updated_at: { type: string, format: date-time }
+    Scope:
+      type: object
+      description: Which shape answered (see the description).
+      properties:
+        module_id: { type: string }
+        run_id: { type: string }
+    Chapter:
+      allOf:
+        - $ref: "#/components/schemas/Scope"
+        - $ref: "#/components/schemas/PartyDefaults"
+        - type: object
+          properties:
+            id: { type: string }
+            name: { type: string }
+            order: { type: integer }
+            map_positions: { description: "opaque layout the app owns" }
+            map_image: { $ref: "#/components/schemas/MapImage" }
+            created_at: { type: string, format: date-time }
+            updated_at: { type: string, format: date-time }
+    ChapterInput:
+      allOf:
+        - $ref: "#/components/schemas/PartyDefaults"
+        - type: object
+          required: [name]
+          properties:
+            name: { type: string, minLength: 1 }
+            order: { type: integer }
+            map_positions: { description: "opaque layout the app owns" }
+            map_image: { $ref: "#/components/schemas/MapImagePatch" }
+    MapImage:
+      type: object
+      properties:
+        key: { type: string }
+        url: { type: string, description: a short-lived download URL }
+        width: { type: integer }
+        height: { type: integer }
+        rotation: { type: integer, enum: [0, 90, 180, 270] }
+        scale: { type: number }
+    MapImagePatch:
+      description: "omit: unchanged; null: remove; object: set (a new key must come from an upload-url call)"
+      oneOf:
+        - type: "null"
+        - type: object
+          required: [key, width, height]
+          properties:
+            key: { type: string }
+            width: { type: integer }
+            height: { type: integer }
+            rotation: { type: integer, enum: [0, 90, 180, 270] }
+            scale: { type: number }
+    MapRegion:
+      type: object
+      properties: { x: { type: integer }, y: { type: integer }, w: { type: integer }, h: { type: integer } }
+    Status:
+      type: string
+      description: Play state. prepared/executing/complete/skipped are set by the GM; released only by the release call.
+      enum: [prepared, executing, complete, skipped, released]
+    ContentRef:
+      type: object
+      description: |
+        Points at pfsrd2 content: `game_id` (its content-addressed id; see the pfsrd2-data
+        API), optionally `version`; or `base` + `modifications` for a modified copy; or
+        inline `json` for homebrew.
+      properties:
+        game_id: { type: string }
+        version: { type: string }
+        base: { $ref: "#/components/schemas/ContentRef" }
+        modifications: { type: array, items: {} }
+        json: {}
+        price_cp: { type: integer }
+    MonsterEntry:
+      type: object
+      required: [ref, count, adjustment]
+      properties:
+        ref: { $ref: "#/components/schemas/ContentRef" }
+        count: { type: integer, minimum: 1 }
+        adjustment: { type: string, enum: [none, elite, weak] }
+        nickname: { type: string }
+        loadout:
+          type: array
+          items:
+            type: object
+            properties:
+              ref: { $ref: "#/components/schemas/ContentRef" }
+              qty: { type: integer }
+              variant: { type: string }
+    Gate:
+      type: object
+      properties: { skill: { type: string }, dc: { type: integer } }
+    TextBlock:
+      type: object
+      required: [body]
+      properties: { title: { type: string }, body: { type: string, description: markdown } }
+    SkillCheck:
+      type: object
+      required: [skill, dc]
+      properties:
+        skill: { type: string }
+        dc: { type: integer }
+        description: { type: string }
+        successes: { type: integer }
+        alternatives: { type: array, items: { $ref: "#/components/schemas/Gate" } }
+        outcomes:
+          type: object
+          properties:
+            crit_success: { type: string }
+            success: { type: string }
+            failure: { type: string }
+            crit_failure: { type: string }
+    TreasureState:
+      type: string
+      description: Play state of a treasure line or coin drop.
+      enum: [intact, consumed, destroyed, left_behind]
+    TreasureLine:
+      type: object
+      required: [line_id, ref, qty]
+      properties:
+        line_id: { type: string }
+        ref: { $ref: "#/components/schemas/ContentRef" }
+        qty: { type: integer, minimum: 1 }
+        variant: { type: string }
+        masked: { type: boolean, description: "the party sees mask_label until identified" }
+        mask_label: { type: string }
+        identify_dc: { type: integer }
+        sale_class: { type: string, enum: [normal, pure_treasure] }
+        from_creature: { type: string }
+        value_tiers:
+          type: object
+          properties:
+            crit_success: { type: integer }
+            success: { type: integer }
+            failure: { type: integer }
+            crit_failure: { type: integer }
+        state: { $ref: "#/components/schemas/TreasureState" }
+        state_note: { type: string }
+        qty_moving: { type: integer, description: "play state: how many go to the party (default all)" }
+        pool_id: { type: string, description: legacy }
+    Currency:
+      type: object
+      properties: { cp: { type: integer }, sp: { type: integer }, gp: { type: integer }, pp: { type: integer } }
+    ContentItem:
+      type: object
+      description: |
+        One row of the encounter's ordered content. `type` says which one of the other
+        fields is set. Tolerate types you don't know.
+      required: [id, type]
+      properties:
+        id: { type: string, description: "stable; play state and kills key on it" }
+        type: { type: string, enum: [markdown, box_text, monster, hazard, affliction, skill_check, pool, treasure, coin, xp_award, reward, image] }
+        markdown: { $ref: "#/components/schemas/TextBlock", description: "markdown and box_text" }
+        monster: { $ref: "#/components/schemas/MonsterEntry", description: "monster, hazard and affliction" }
+        skill_check: { $ref: "#/components/schemas/SkillCheck" }
+        pool:
+          type: object
+          description: "starts a treasure pool; the treasure/coin rows after it belong to it"
+          properties:
+            name: { type: string }
+            gate: { $ref: "#/components/schemas/Gate" }
+            not_found: { type: boolean, description: play state }
+        treasure: { $ref: "#/components/schemas/TreasureLine" }
+        coin:
+          allOf:
+            - $ref: "#/components/schemas/Currency"
+            - type: object
+              properties:
+                state: { $ref: "#/components/schemas/TreasureState" }
+                state_note: { type: string }
+        xp_award:
+          type: object
+          required: [amount]
+          properties: { amount: { type: integer }, reason: { type: string } }
+        reward:
+          type: object
+          required: [kind, label]
+          properties:
+            kind: { type: string, enum: [information, ritual, ally, item] }
+            label: { type: string }
+            description: { type: string }
+        image:
+          type: object
+          properties: { key: { type: string }, url: { type: string }, caption: { type: string }, alt: { type: string } }
+    ContentGap:
+      type: object
+      properties:
+        item_id: { type: string }
+        type: { type: string }
+        missing: { type: array, items: { type: string } }
+    EncounterInput:
+      type: object
+      description: |
+        `content` is the encounter. Older array fields (text_blocks, challenges,
+        monsters, treasure, ...) are still read and written for old clients; new
+        clients use `content` only.
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1 }
+        chapter_id: { type: string }
+        room_type: { type: string, enum: [combat, hazard, haunt, exploration, social, knowledge, empty] }
+        notes: { type: string, description: "GM-only notes, markdown" }
+        content: { type: array, items: { $ref: "#/components/schemas/ContentItem" } }
+        exits:
+          type: array
+          items:
+            type: object
+            properties:
+              to_encounter_id: { type: string }
+              label: { type: string }
+              secret: { type: boolean }
+              skill: { type: string }
+              dc: { type: integer }
+        preconditions:
+          type: array
+          items:
+            type: object
+            properties: { after_encounter_id: { type: string }, note: { type: string } }
+        repeats: { type: string, description: 'free text, e.g. "once per night"' }
+        party_level: { type: [integer, "null"] }
+        party_size: { type: [integer, "null"] }
+        map_region:
+          description: "omit: unchanged; null: remove"
+          oneOf: [{ type: "null" }, { $ref: "#/components/schemas/MapRegion" }]
+        map_image: { $ref: "#/components/schemas/MapImagePatch" }
+        status: { $ref: "#/components/schemas/Status" }
+        closeout_notes: { type: string, description: play state }
+        currency: { $ref: "#/components/schemas/Currency" }
+        description: { type: string, deprecated: true }
+        text_blocks: { type: array, items: { $ref: "#/components/schemas/TextBlock" }, deprecated: true }
+        challenge_blocks: { type: array, items: { $ref: "#/components/schemas/TextBlock" }, deprecated: true }
+        challenges: { type: array, items: {}, deprecated: true }
+        monsters: { type: array, items: { $ref: "#/components/schemas/MonsterEntry" }, deprecated: true }
+        hazards: { type: array, items: { $ref: "#/components/schemas/MonsterEntry" }, deprecated: true }
+        afflictions: { type: array, items: { $ref: "#/components/schemas/MonsterEntry" }, deprecated: true }
+        skill_checks: { type: array, items: { $ref: "#/components/schemas/SkillCheck" }, deprecated: true }
+        treasure: { type: array, items: { $ref: "#/components/schemas/TreasureLine" }, deprecated: true }
+        treasure_pools: { type: array, items: {}, deprecated: true }
+        xp_awards: { type: array, items: {}, deprecated: true }
+        rewards: { type: array, items: {}, deprecated: true }
+    Encounter:
+      allOf:
+        - $ref: "#/components/schemas/Scope"
+        - $ref: "#/components/schemas/EncounterInput"
+        - type: object
+          properties:
+            id: { type: string }
+            map_region: { $ref: "#/components/schemas/MapRegion" }
+            map_image: { $ref: "#/components/schemas/MapImage" }
+            completed_at: { type: string, format: date-time }
+            released_at: { type: string, format: date-time }
+            release_push:
+              type: object
+              description: the party-treasure push after release
+              properties:
+                at: { type: string, format: date-time }
+                ledger_id: { type: string }
+                item_count: { type: integer }
+                error: { type: string, description: "set: the push failed; retry it" }
+                empty: { type: boolean, description: nothing to send }
+            combat_push:
+              type: object
+              properties:
+                at: { type: string, format: date-time }
+                lets_roll_encounter_id: { type: integer }
+                kept:
+                  type: array
+                  items:
+                    type: object
+                    properties: { eb_monster_key: { type: string }, reason: { type: string } }
+            kills:
+              type: object
+              description: keyed by eb_monster_key
+              additionalProperties:
+                type: object
+                properties:
+                  killed: { type: boolean }
+                  at: { type: string, format: date-time }
+                  source: { type: string, enum: [eb, lets_roll] }
+            created_at: { type: string, format: date-time }
+            updated_at: { type: string, format: date-time }
