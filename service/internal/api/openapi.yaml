@@ -821,6 +821,10 @@ components:
             type: object
             properties: { after_encounter_id: { type: string }, note: { type: string } }
         repeats: { type: string, description: 'free text, e.g. "once per night"' }
+        printed_threat:
+          type: string
+          enum: ["", trivial, low, moderate, severe, extreme]
+          description: "the threat the book prints (shown beside the computed band, never used for XP); omit: unchanged; empty: clear"
         party_level: { type: [integer, "null"] }
         party_size: { type: [integer, "null"] }
         map_region:
