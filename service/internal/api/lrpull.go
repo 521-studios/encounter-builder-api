@@ -97,7 +97,7 @@ func (h *handler) listGameEncounters(w http.ResponseWriter, r *http.Request) {
 // as combatpush.MonstersFrom expands them.
 func creatureCount(e model.Encounter) int {
 	n := 0
-	for _, c := range e.Content {
+	for _, c := range e.Active().Content {
 		if c.Type == model.ContentMonster && c.Monster != nil {
 			n += max(c.Monster.Count, 1)
 		}

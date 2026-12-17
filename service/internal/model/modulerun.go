@@ -54,6 +54,7 @@ type Progress struct {
 	Kills         map[string]Kill    `json:"kills,omitempty"`
 	ReleasePush   *ReleasePush       `json:"release_push,omitempty"`
 	Outcomes      map[string]Outcome `json:"outcomes,omitempty"`
+	Variant       string             `json:"variant,omitempty"` // gql1.4: the run's pick
 	UpdatedAt     time.Time          `json:"updated_at"`
 }
 
@@ -71,12 +72,13 @@ func SplitEncounter(e Encounter) (Encounter, Progress) {
 		CombatPush:    e.CombatPush,
 		Kills:         e.Kills,
 		ReleasePush:   e.ReleasePush,
+		Variant:       e.Variant,
 		UpdatedAt:     e.UpdatedAt,
 	}
 	a := e
 	a.Status = ""
 	a.CloseoutNotes, a.CompletedAt, a.ReleasedAt = "", nil, nil
-	a.CombatPush, a.Kills, a.ReleasePush = nil, nil, nil
+	a.CombatPush, a.Kills, a.ReleasePush, a.Variant = nil, nil, nil, ""
 
 	put := func(k string, o Outcome) {
 		if o.empty() {
@@ -128,7 +130,7 @@ func MergeEncounter(a Encounter, p Progress) Encounter {
 	e := a
 	e.Status = p.Status
 	e.CloseoutNotes, e.CompletedAt, e.ReleasedAt = p.CloseoutNotes, p.CompletedAt, p.ReleasedAt
-	e.CombatPush, e.Kills, e.ReleasePush = p.CombatPush, p.Kills, p.ReleasePush
+	e.CombatPush, e.Kills, e.ReleasePush, e.Variant = p.CombatPush, p.Kills, p.ReleasePush, p.Variant
 	if p.UpdatedAt.After(e.UpdatedAt) {
 		e.UpdatedAt = p.UpdatedAt
 	}

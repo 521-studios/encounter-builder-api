@@ -754,6 +754,10 @@ components:
         id: { type: string, description: "stable; play state and kills key on it" }
         type: { type: string, enum: [markdown, box_text, monster, hazard, affliction, skill_check, pool, treasure, coin, xp_award, reward, image] }
         source: { $ref: "#/components/schemas/Source", description: "the page this row is printed on; a full-replace PUT drops it unless sent back" }
+        only_in:
+          type: array
+          items: { type: string }
+          description: "ids of the encounter variants this row appears in; empty: all. Gear (from_creature) takes none: it follows its creature"
         markdown: { $ref: "#/components/schemas/TextBlock", description: "markdown and box_text" }
         monster: { $ref: "#/components/schemas/MonsterEntry", description: "monster, hazard and affliction" }
         skill_check: { $ref: "#/components/schemas/SkillCheck" }
@@ -825,6 +829,19 @@ components:
           type: string
           enum: ["", trivial, low, moderate, severe, extreme]
           description: "the threat the book prints (shown beside the computed band, never used for XP); omit: unchanged; empty: clear"
+        variants:
+          type: array
+          description: "printed scalings (PFS subtier, party size, condition); exactly one is the default. Push, pull and release use only the active variant's rows. Omit: unchanged"
+          items:
+            type: object
+            required: [id, name, kind]
+            properties:
+              id: { type: string }
+              name: { type: string, description: 'e.g. "Subtier 3-4"' }
+              kind: { type: string, enum: [subtier, party, condition] }
+              default: { type: boolean }
+        treasure_bundles: { type: integer, minimum: 0, description: "PFS treasure bundles; omit: unchanged" }
+        variant: { type: string, description: "on a run: the variant it plays (play state); empty: the default; omit: unchanged" }
         party_level: { type: [integer, "null"] }
         party_size: { type: [integer, "null"] }
         map_region:
