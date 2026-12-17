@@ -73,6 +73,9 @@ func (h *handler) createEncounter(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	sc := scopeOf(r)
+	if sc.Mode == store.Authored {
+		model.AddGearLines(&model.Encounter{}, &enc, newID) // gql1.8: creature gear is treasure
+	}
 	if err := h.cfg.Store.Put(r.Context(), sc.Scope, enc); err != nil {
 		writeJSON(w, http.StatusInternalServerError, errBody("could not save encounter"))
 		return
@@ -192,6 +195,11 @@ func (h *handler) updateEncounter(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if sc.Mode == store.Authored {
+		// gql1.8: gear for loadout items added or creatures added since the last save.
+		// The answer carries the new lines; a full-replace client must send them back.
+		model.AddGearLines(&orig, &existing, newID)
+	}
 	if err := h.cfg.Store.Put(r.Context(), sc.Scope, existing); err != nil {
 		writeSaveError(w, err)
 		return

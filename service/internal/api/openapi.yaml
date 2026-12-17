@@ -131,6 +131,12 @@ paths:
     post:
       tags: [modules]
       summary: Create an encounter
+      description: |
+        Creature gear is treasure: for each monster loadout item or creature added by
+        this write, EB appends a treasure line per creature (`from_creature` set) to
+        `content`, before the first pool. The answer carries those lines. A full-replace
+        client must send them back on its next PUT, or that PUT deletes them, and EB
+        won't add them again for an unchanged loadout.
       x-scopes: [eb.write]
       requestBody: { $ref: "#/components/requestBodies/EncounterInput" }
       responses:
@@ -149,6 +155,12 @@ paths:
     put:
       tags: [modules]
       summary: Replace an encounter's authored content
+      description: |
+        Creature gear is treasure: for each monster loadout item or creature added by
+        this write, EB appends a treasure line per creature (`from_creature` set) to
+        `content`, before the first pool. The answer carries those lines. A full-replace
+        client must send them back on its next PUT, or that PUT deletes them, and EB
+        won't add them again for an unchanged loadout.
       x-scopes: [eb.write]
       requestBody: { $ref: "#/components/requestBodies/EncounterInput" }
       responses:

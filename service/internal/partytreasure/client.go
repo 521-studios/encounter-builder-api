@@ -65,6 +65,10 @@ type Releaser interface {
 // (consumed/destroyed). Pure.
 func ReleasePayloadFromEncounter(enc model.Encounter) (items []ItemInput, coins model.Currency) {
 	unfound := false // inside a pool the GM marked not found at close-out
+	// Lines alike but for qty go out as one (gql1.8): party-treasure takes at most 99
+	// item lines and 400s the whole release past that, and per-creature gear lines
+	// multiply fast. EB keeps the lines apart, so kills still apply per creature.
+	merged := map[string]int{}
 	for _, c := range enc.Content {
 		switch c.Type {
 		case model.ContentPool:
@@ -79,16 +83,23 @@ func ReleasePayloadFromEncounter(enc model.Encounter) (items []ItemInput, coins 
 				continue // nothing moves; a qty-0 item would also fail
 				// party-treasure's qty>=1 validation and 400 the WHOLE push.
 			}
-			items = append(items, ItemInput{
+			it := ItemInput{
 				Ref:        t.Ref,
 				Variant:    t.Variant,
 				Name:       refName(t.Ref), // "" for pristine refs; party-treasure-web falls back to the pfsrd2 name
-				Qty:        qty,
 				Masked:     t.Masked,
 				MaskLabel:  t.MaskLabel,
 				IdentifyDC: t.IdentifyDC,
 				SaleClass:  t.SaleClass,
-			})
+			}
+			k, _ := json.Marshal(it) // qty is still 0: the key is everything else
+			if i, ok := merged[string(k)]; ok {
+				items[i].Qty += qty
+				continue
+			}
+			merged[string(k)] = len(items)
+			it.Qty = qty
+			items = append(items, it)
 		case model.ContentCoin:
 			if c.Coin == nil || unfound || c.Coin.Excluded() {
 				continue
