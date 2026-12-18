@@ -201,6 +201,33 @@ func (h *handler) updateRun(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, run)
 }
 
+// deleteRun deletes one of the caller's runs and its play state (b9wd). A
+// migrated game's main run (its DEFAULT) is refused, as unlinking it is: the
+// game's pushes, pulls and compat routes resolve to it.
+func (h *handler) deleteRun(w http.ResponseWriter, r *http.Request) {
+	run, ok := h.loadRun(w, r)
+	if !ok {
+		return
+	}
+	if run.LetsRollGameID != "" {
+		def, err := h.cfg.Store.DefaultRun(r.Context(), run.LetsRollGameID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			writeJSON(w, http.StatusInternalServerError, errBody("could not delete run"))
+			return
+		}
+		if def == run.ID {
+			writeJSON(w, http.StatusConflict, errBody("this run is its Let's Roll game's campaign; it can't be deleted"))
+			return
+		}
+	}
+	if err := h.cfg.Store.DeleteRun(r.Context(), run); err != nil {
+		slog.ErrorContext(r.Context(), "delete run", "run", run.ID, "error", err)
+		writeJSON(w, http.StatusInternalServerError, errBody("could not delete run"))
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // checkParty answers the party id to store, or false (having written the
 // response) unless the caller GMs the party partyID: a lets-roll game they GM
 // (game-keyed parties), or, when lets-roll doesn't know the id, a party-treasure

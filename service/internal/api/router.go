@@ -203,6 +203,7 @@ func (h *handler) mountRuns(r chi.Router) {
 	r.Post("/api/app/runs", h.createRun)
 	r.Get("/api/app/runs/{runID}", h.getRun)
 	r.Put("/api/app/runs/{runID}", h.updateRun)
+	r.Delete("/api/app/runs/{runID}", h.deleteRun)
 	r.Route("/api/app/runs/{runID}/encounters", func(r chi.Router) {
 		r.Use(h.requireRunGM)
 		r.Get("/", h.listEncounters)

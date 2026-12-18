@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/521studios/encounter-builder-api/internal/combatpush"
@@ -313,5 +314,64 @@ func TestRuns_LinkStubParty(t *testing.T) {
 				t.Fatalf("asked party-treasure %q, want the party and the caller's sub", tc.pt.gmAsked[0])
 			}
 		})
+	}
+}
+
+// b9wd: a GM deletes their own run; it vanishes with its pointers and play state
+// (its release receipt too, so the module can then drop the encounter and itself).
+func TestRuns_Delete(t *testing.T) {
+	h, mem := newHandler(t, true, 0)
+	h.cfg.PartyTreasure = &stubReleaser{}
+	me, m, id, run := newRun(t, h)
+	if rec := do(t, me, http.MethodPut, "/api/app/runs/"+run.ID, `{"lets_roll_game_id":"9","party_id":"9"}`); rec.Code != http.StatusOK {
+		t.Fatalf("link = %d %s", rec.Code, rec.Body)
+	}
+	base := "/api/app/runs/" + run.ID + "/encounters/" + id
+	_ = do(t, me, http.MethodPut, base, `{"name":"A1","status":"complete"}`)
+	if rec := do(t, me, http.MethodPost, base+"/release?force=true", ""); rec.Code != http.StatusOK {
+		t.Fatalf("release = %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(t, me, http.MethodDelete, "/api/app/modules/"+m.ID, ""); rec.Code != http.StatusConflict {
+		t.Fatalf("module delete while a run exists = %d", rec.Code)
+	}
+
+	if rec := do(t, moduleRoutes(h, "u8"), http.MethodDelete, "/api/app/runs/"+run.ID, ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("someone else deletes my run = %d", rec.Code)
+	}
+	if rec := do(t, me, http.MethodDelete, "/api/app/runs/"+run.ID, ""); rec.Code != http.StatusNoContent {
+		t.Fatalf("delete = %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(t, me, http.MethodGet, "/api/app/runs/"+run.ID, ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("get after delete = %d", rec.Code)
+	}
+	if runs := decodeJSON[[]model.Run](t, do(t, me, http.MethodGet, "/api/app/runs", "")); len(runs) != 0 {
+		t.Fatalf("runs after delete = %+v", runs)
+	}
+	for k := range mem.items {
+		if strings.Contains(k, run.ID) {
+			t.Fatalf("left behind %q", strings.ReplaceAll(k, "\x00", " | "))
+		}
+	}
+	// The receipt went with the run, so the module can drop the encounter, then itself.
+	if rec := do(t, me, http.MethodDelete, "/api/app/modules/"+m.ID+"/encounters/"+id, ""); rec.Code != http.StatusNoContent {
+		t.Fatalf("module encounter delete after the run's = %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(t, me, http.MethodDelete, "/api/app/modules/"+m.ID, ""); rec.Code != http.StatusNoContent {
+		t.Fatalf("module delete after its run's = %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(t, me, http.MethodDelete, "/api/app/runs/"+run.ID, ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("delete twice = %d", rec.Code)
+	}
+}
+
+// A migrated game's main run stays: the game's routes resolve to it.
+func TestRuns_DeleteRefusesAGamesMainRun(t *testing.T) {
+	h, _ := newHandler(t, true, 0)
+	g := newGame(t, h)
+	if rec := do(t, g.me, http.MethodDelete, "/api/app/runs/"+g.runID, ""); rec.Code != http.StatusConflict {
+		t.Fatalf("delete a game's main run = %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(t, g.me, http.MethodGet, "/api/app/runs/"+g.runID, ""); rec.Code != http.StatusOK {
+		t.Fatalf("main run after refused delete = %d", rec.Code)
 	}
 }
