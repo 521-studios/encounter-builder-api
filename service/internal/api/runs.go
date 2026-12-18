@@ -148,8 +148,8 @@ func (h *handler) getRun(w http.ResponseWriter, r *http.Request) {
 
 // updateRun renames a run and links it, opt-in, to a lets-roll game (where combat
 // is pushed) and a party (where treasure is released). Each link is checked as
-// the caller: they must GM that lets-roll game. While party-treasure parties are
-// keyed by game, a party id is a game id (oxgu.3 / 32oq.1 re-key them).
+// the caller: they must GM that lets-roll game, or the party-treasure party
+// (checkParty).
 func (h *handler) updateRun(w http.ResponseWriter, r *http.Request) {
 	run, ok := h.loadRun(w, r)
 	if !ok {
@@ -187,13 +187,11 @@ func (h *handler) updateRun(w http.ResponseWriter, r *http.Request) {
 		run.LetsRollGameID = *in.LetsRollGameID
 	}
 	if in.PartyID != nil && *in.PartyID != run.PartyID {
-		// ponytail: parties are keyed by lets-roll game until oxgu.3 / 32oq.1 re-key
-		// them, so a party is checked as a game the caller GMs. Swap for a
-		// party-treasure membership check then.
-		if !h.checkGM(w, r, *in.PartyID) {
+		party, ok := h.checkParty(w, r, *in.PartyID)
+		if !ok {
 			return
 		}
-		run.PartyID = *in.PartyID
+		run.PartyID = party
 	}
 	run.UpdatedAt = time.Now().UTC()
 	if err := h.cfg.Store.UpdateRun(r.Context(), old, run); err != nil {
@@ -201,6 +199,44 @@ func (h *handler) updateRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, run)
+}
+
+// checkParty answers the party id to store, or false (having written the
+// response) unless the caller GMs the party partyID: a lets-roll game they GM
+// (game-keyed parties), or, when lets-roll doesn't know the id, a party-treasure
+// stub party that party-treasure says they GM (zgky). A stub adopted into a
+// lets-roll game is checked as that game and stored as its id (party-treasure's
+// release route follows it to the party). It is the only guard against
+// releasing into someone else's party. "" unlinks and needs no check.
+func (h *handler) checkParty(w http.ResponseWriter, r *http.Request, partyID string) (string, bool) {
+	if partyID == "" {
+		return "", true
+	}
+	ctx := r.Context()
+	game, err := h.cfg.LetsRoll.FetchGame(ctx, auth.RawToken(ctx), partyID)
+	switch {
+	case err == nil && game.AmGM:
+		return partyID, true
+	case errors.Is(err, letsroll.ErrNotFound) && h.cfg.PartyTreasure != nil && auth.Subject(ctx) != "":
+		am, gameID, err := h.cfg.PartyTreasure.PartyGM(ctx, partyID, auth.Subject(ctx))
+		if err != nil {
+			slog.ErrorContext(ctx, "link run: party-treasure check failed", "party", partyID, "error", err)
+			writeJSON(w, http.StatusBadGateway, errBody("could not check the party"))
+			return "", false
+		}
+		if gameID != "" {
+			return gameID, h.checkGM(w, r, gameID)
+		}
+		if am {
+			return partyID, true
+		}
+	case err != nil && !errors.Is(err, letsroll.ErrForbidden):
+		slog.ErrorContext(ctx, "link run: lets-roll check failed", "party", partyID, "error", err)
+		writeJSON(w, http.StatusBadGateway, errBody("could not check the Let's Roll game"))
+		return "", false
+	}
+	writeJSON(w, http.StatusForbidden, errBody("you can only link a party you GM"))
+	return "", false
 }
 
 // checkGM answers false (having written the response) unless the caller GMs the

@@ -240,6 +240,40 @@ func TestClient_PushRelease_Non2xxIsError(t *testing.T) {
 	}
 }
 
+func TestClient_PartyGM(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		status     int
+		am         bool
+		game       string
+		err        bool
+	}{
+		{"gm", `{"am_gm":true}`, 200, true, "", false},
+		{"not gm", `{"am_gm":false}`, 200, false, "", false},
+		{"adopted", `{"lets_roll_game_id":"77"}`, 200, false, "77", false},
+		{"no such party", ``, 404, false, "", false},
+		{"neither key is not false", `{}`, 200, false, "", true},
+		{"undecodable", `nope`, 200, false, "", true},
+		{"pt trouble", `boom`, 500, false, "", true},
+		{"wrong role", ``, 403, false, "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, sg, dr := newTestClient(tc.status)
+			dr.body = tc.body
+			am, game, err := c.PartyGM(context.Background(), "01J/PARTY", "auth|u 7")
+			if am != tc.am || game != tc.game || (err != nil) != tc.err {
+				t.Fatalf("PartyGM = %v %q %v", am, game, err)
+			}
+			if !sg.called || dr.req.Method != http.MethodGet {
+				t.Fatalf("signed=%v method=%s, want a signed GET", sg.called, dr.req.Method)
+			}
+			if got := dr.req.URL.String(); got != "https://pt.example.com/api/party/parties/01J%2FPARTY/gm?sub=auth%7Cu+7" {
+				t.Fatalf("url = %s", got)
+			}
+		})
+	}
+}
+
 // variant rides as a sibling of ref on the wire; the base item omits it.
 func TestItemInput_VariantWire(t *testing.T) {
 	b, _ := json.Marshal(ItemInput{Ref: model.ContentRef{GameID: "g"}, Variant: "Striking (Greater)", Qty: 1})

@@ -821,6 +821,16 @@ type stubReleaser struct {
 	gameID string
 	got    partytreasure.ReleaseInput
 	err    error
+
+	// PartyGM's answer, and what it was asked.
+	gmAm, gmGame string // gmAm "true" = am_gm
+	gmErr        error
+	gmAsked      []string // "party sub"
+}
+
+func (s *stubReleaser) PartyGM(_ context.Context, partyID, sub string) (bool, string, error) {
+	s.gmAsked = append(s.gmAsked, partyID+" "+sub)
+	return s.gmAm == "true", s.gmGame, s.gmErr
 }
 
 func (s *stubReleaser) PushRelease(ctx context.Context, gameID string, in partytreasure.ReleaseInput) (partytreasure.Receipt, error) {

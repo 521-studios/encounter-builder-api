@@ -2,6 +2,7 @@ package letsroll
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -42,8 +43,9 @@ func TestFetchGame_ForbiddenAndNotFoundCollapse(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(code)
 		}))
-		if _, err := New(srv.URL).FetchGame(context.Background(), "t", "g1"); err != ErrForbidden {
-			t.Fatalf("status %d: err = %v, want ErrForbidden", code, err)
+		_, err := New(srv.URL).FetchGame(context.Background(), "t", "g1")
+		if !errors.Is(err, ErrForbidden) || errors.Is(err, ErrNotFound) != (code == http.StatusNotFound) {
+			t.Fatalf("status %d: err = %v, want ErrForbidden (ErrNotFound only for 404)", code, err)
 		}
 		srv.Close()
 	}
