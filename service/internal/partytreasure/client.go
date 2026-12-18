@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -56,6 +57,11 @@ type Receipt struct {
 // disabled (no PARTY_TREASURE_URL).
 type Releaser interface {
 	PushRelease(ctx context.Context, gameID string, in ReleaseInput) (Receipt, error)
+	// PartyGM says whether sub GMs party-treasure's party partyID; an unknown
+	// party is false. It guards linking a run to a party lets-roll doesn't know.
+	// A stub adopted into a lets-roll game answers that game's id instead (and
+	// am is false): lets-roll is then the party's GM authority.
+	PartyGM(ctx context.Context, partyID, sub string) (am bool, letsRollGameID string, err error)
 }
 
 // ReleasePayloadFromEncounter walks an encounter's content and extracts its loot:
@@ -165,31 +171,9 @@ func (c *Client) PushRelease(ctx context.Context, gameID string, in ReleaseInput
 	if err != nil {
 		return Receipt{}, fmt.Errorf("partytreasure: marshal: %w", err)
 	}
-	url := fmt.Sprintf("%s/api/party/parties/%s/releases", c.baseURL, gameID)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	resp, err := c.signed(ctx, http.MethodPost, fmt.Sprintf("%s/api/party/parties/%s/releases", c.baseURL, gameID), body)
 	if err != nil {
 		return Receipt{}, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-
-	creds, err := c.creds.Retrieve(ctx)
-	if err != nil {
-		return Receipt{}, fmt.Errorf("partytreasure: retrieve creds: %w", err)
-	}
-	// A bodied request to an IAM Function URL must carry x-amz-content-sha256 AS A
-	// SIGNED HEADER — the v4 SignHTTP does NOT add it (it only uses the payload hash
-	// for the canonical request), so set it ourselves BEFORE signing so it's both
-	// signed and sent. Without it the Function URL's SigV4 check 403s a bodied POST.
-	sum := sha256.Sum256(body)
-	hash := hex.EncodeToString(sum[:])
-	req.Header.Set("X-Amz-Content-Sha256", hash)
-	if err := c.signer.SignHTTP(ctx, creds, req, hash, "lambda", c.region, time.Now()); err != nil {
-		return Receipt{}, fmt.Errorf("partytreasure: sign: %w", err)
-	}
-
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return Receipt{}, fmt.Errorf("partytreasure: do: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
@@ -207,4 +191,70 @@ func (c *Client) PushRelease(ctx context.Context, gameID string, in ReleaseInput
 		return Receipt{}, fmt.Errorf("partytreasure: decode receipt: %w", err)
 	}
 	return Receipt{LedgerID: out.Ledger.ID, ItemCount: len(out.Items)}, nil
+}
+
+// PartyGM asks GET {baseURL}/api/party/parties/{partyID}/gm?sub=<sub>, a
+// service-only route (party-treasure-api #46) that answers {"am_gm": bool} for a
+// stub party, or {"lets_roll_game_id": "77"} for one adopted into a lets-roll
+// game. 404 (no such party) is false; any other non-2xx is an error, and so is
+// a 200 with neither key.
+func (c *Client) PartyGM(ctx context.Context, partyID, sub string) (bool, string, error) {
+	u := fmt.Sprintf("%s/api/party/parties/%s/gm?sub=%s", c.baseURL, url.PathEscape(partyID), url.QueryEscape(sub))
+	resp, err := c.signed(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return false, "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return false, "", nil
+	}
+	if resp.StatusCode != http.StatusOK {
+		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return false, "", fmt.Errorf("partytreasure: party gm check returned %d: %s", resp.StatusCode, strings.TrimSpace(string(snippet)))
+	}
+	var out struct {
+		AmGM           *bool  `json:"am_gm"`
+		LetsRollGameID string `json:"lets_roll_game_id"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&out); err != nil {
+		return false, "", fmt.Errorf("partytreasure: decode party gm check: %w", err)
+	}
+	if out.LetsRollGameID != "" {
+		return false, out.LetsRollGameID, nil
+	}
+	if out.AmGM == nil {
+		return false, "", fmt.Errorf("partytreasure: party gm check answered neither am_gm nor lets_roll_game_id")
+	}
+	return *out.AmGM, "", nil
+}
+
+// signed sends a SigV4-signed request (service "lambda") to party-treasure's
+// AWS_IAM Function URL. body may be nil.
+func (c *Client) signed(ctx context.Context, method, u string, body []byte) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, method, u, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	creds, err := c.creds.Retrieve(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("partytreasure: retrieve creds: %w", err)
+	}
+	// A bodied request to an IAM Function URL must carry x-amz-content-sha256 AS A
+	// SIGNED HEADER — the v4 SignHTTP does NOT add it (it only uses the payload hash
+	// for the canonical request), so set it ourselves BEFORE signing so it's both
+	// signed and sent. Without it the Function URL's SigV4 check 403s a bodied POST.
+	sum := sha256.Sum256(body)
+	hash := hex.EncodeToString(sum[:])
+	req.Header.Set("X-Amz-Content-Sha256", hash)
+	if err := c.signer.SignHTTP(ctx, creds, req, hash, "lambda", c.region, time.Now()); err != nil {
+		return nil, fmt.Errorf("partytreasure: sign: %w", err)
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("partytreasure: do: %w", err)
+	}
+	return resp, nil
 }

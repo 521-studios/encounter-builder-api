@@ -17,6 +17,11 @@ import (
 // they aren't a member or it doesn't exist. Either way, no access.
 var ErrForbidden = fmt.Errorf("letsroll: caller has no access to this game")
 
+// ErrNotFound is the 404 kind of ErrForbidden (errors.Is matches both): lets-roll
+// doesn't know the id, or the caller isn't in that game (it answers both alike).
+// A run's party link then asks party-treasure, whose stub parties lets-roll never sees.
+var ErrNotFound = fmt.Errorf("%w (not found)", ErrForbidden)
+
 // Client talks to a lets-roll instance. baseURL is the same host as the OIDC
 // issuer (e.g. https://lets-roll.staging.521studios.com).
 type Client struct {
@@ -40,7 +45,8 @@ type Game struct {
 }
 
 // FetchGame calls GET /api/v1/games/:id as the user (forwarding their bearer).
-// 404/403 collapse to ErrForbidden — the caller has no business with this game.
+// 401/403 are ErrForbidden and 404 is ErrNotFound (also ErrForbidden): either
+// way the caller has no business with this game.
 func (c *Client) FetchGame(ctx context.Context, bearer, gameID string) (Game, error) {
 	url := fmt.Sprintf("%s/api/v1/games/%s", c.baseURL, neturl.PathEscape(gameID))
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
@@ -63,7 +69,9 @@ func (c *Client) FetchGame(ctx context.Context, bearer, gameID string) (Game, er
 			return Game{}, fmt.Errorf("letsroll: decode game: %w", err)
 		}
 		return g, nil
-	case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound:
+	case http.StatusNotFound:
+		return Game{}, ErrNotFound
+	case http.StatusUnauthorized, http.StatusForbidden:
 		// Our verifier already accepted this bearer, so a 401 here means
 		// lets-roll itself rejected it — from the caller's view, no access.
 		return Game{}, ErrForbidden

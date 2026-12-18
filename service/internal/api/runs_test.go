@@ -2,10 +2,13 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/521studios/encounter-builder-api/internal/combatpush"
+	"github.com/521studios/encounter-builder-api/internal/letsroll"
 	"github.com/521studios/encounter-builder-api/internal/model"
 )
 
@@ -243,5 +246,70 @@ func TestRuns_SaveAfterModuleAddsGear(t *testing.T) {
 	c, _ := json.Marshal(mod.Content)
 	if rec := do(t, me, http.MethodPut, "/api/app/runs/"+run.ID+"/encounters/"+id, `{"name":"A1","content":`+string(c)+`}`); rec.Code != http.StatusOK {
 		t.Fatalf("run save = %d %s", rec.Code, rec.Body)
+	}
+}
+
+// zgky: a party lets-roll doesn't know is linked only when party-treasure says
+// the caller GMs it. This is the only guard against releasing into someone
+// else's party, so each refusal path is pinned here.
+func TestRuns_LinkStubParty(t *testing.T) {
+	// lets-roll 404s every id but game 77 (the caller GMs it) and 78 (they don't).
+	lr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/games/77":
+			_ = json.NewEncoder(w).Encode(letsroll.Game{ID: 77, AmGM: true})
+		case "/api/v1/games/78":
+			_ = json.NewEncoder(w).Encode(letsroll.Game{ID: 78})
+		case "/api/v1/games/forbidden":
+			w.WriteHeader(http.StatusForbidden)
+		case "/api/v1/games/broken":
+			w.WriteHeader(http.StatusInternalServerError)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(lr.Close)
+	for _, tc := range []struct {
+		name, party string
+		pt          *stubReleaser // nil = party-treasure off
+		code        int
+		stored      string
+		asked       bool
+	}{
+		{"pt says gm", "P1", &stubReleaser{gmAm: "true"}, 200, "P1", true},
+		{"pt says not gm", "P1", &stubReleaser{}, 403, "", true},
+		{"pt unreachable", "P1", &stubReleaser{gmErr: errors.New("down")}, 502, "", true},
+		{"pt off", "P1", nil, 403, "", false},
+		{"adopted, caller gms the game", "P1", &stubReleaser{gmGame: "77"}, 200, "77", true},
+		{"adopted, caller doesn't gm the game", "P1", &stubReleaser{gmGame: "78"}, 403, "", true},
+		{"adopted into a game lets-roll hides", "P1", &stubReleaser{gmGame: "79"}, 403, "", true},
+		// lets-roll knows the id: its answer stands and party-treasure isn't asked.
+		{"lets-roll game not gm", "78", &stubReleaser{gmAm: "true"}, 403, "", false},
+		{"lets-roll forbids", "forbidden", &stubReleaser{gmAm: "true"}, 403, "", false},
+		{"lets-roll broken", "broken", &stubReleaser{gmAm: "true"}, 502, "", false},
+		{"lets-roll game gm", "77", &stubReleaser{}, 200, "77", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, _ := newHandler(t, true, 0)
+			h.cfg.LetsRoll = letsroll.New(lr.URL)
+			if tc.pt != nil {
+				h.cfg.PartyTreasure = tc.pt
+			}
+			me, _, _, run := newRun(t, h)
+			rec := do(t, me, http.MethodPut, "/api/app/runs/"+run.ID, `{"party_id":"`+tc.party+`"}`)
+			if rec.Code != tc.code {
+				t.Fatalf("link = %d %s, want %d", rec.Code, rec.Body, tc.code)
+			}
+			got := decodeJSON[model.Run](t, do(t, me, http.MethodGet, "/api/app/runs/"+run.ID, ""))
+			if got.PartyID != tc.stored {
+				t.Fatalf("stored party_id = %q, want %q", got.PartyID, tc.stored)
+			}
+			if tc.pt != nil && (len(tc.pt.gmAsked) > 0) != tc.asked {
+				t.Fatalf("party-treasure asked = %v, want %v", tc.pt.gmAsked, tc.asked)
+			}
+			if tc.asked && tc.pt.gmAsked[0] != tc.party+" u7" {
+				t.Fatalf("asked party-treasure %q, want the party and the caller's sub", tc.pt.gmAsked[0])
+			}
+		})
 	}
 }

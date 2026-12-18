@@ -304,7 +304,7 @@ paths:
               properties:
                 name: { type: string, minLength: 1, maxLength: 200 }
                 lets_roll_game_id: { type: string, description: "where combat is pushed" }
-                party_id: { type: string, description: "where treasure is released (a Let's Roll game id for now)" }
+                party_id: { type: string, description: "where treasure is released: a Let's Roll game you GM, or a party-treasure party you GM (one adopted into a Let's Roll game is stored as that game's id)" }
       responses:
         "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Run" } } } }
         "400": { $ref: "#/components/responses/BadRequest" }
