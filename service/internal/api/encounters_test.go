@@ -160,7 +160,9 @@ func gmServer(t *testing.T, amGM bool, statusCode int) *httptest.Server {
 			w.WriteHeader(statusCode)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(letsroll.Game{ID: 1, Name: "Camp", AmGM: amGM})
+		// lets-roll answers the game asked for (FetchGame refuses any other).
+		id, _ := json.Marshal(strings.TrimPrefix(r.URL.Path, "/api/v1/games/"))
+		_ = json.NewEncoder(w).Encode(letsroll.Game{ID: id, Name: "Camp", AmGM: amGM})
 	}))
 }
 
