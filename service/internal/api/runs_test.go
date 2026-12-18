@@ -256,10 +256,10 @@ func TestRuns_LinkStubParty(t *testing.T) {
 	// lets-roll 404s every id but game 77 (the caller GMs it) and 78 (they don't).
 	lr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/api/v1/games/77":
-			_ = json.NewEncoder(w).Encode(letsroll.Game{ID: 77, AmGM: true})
+		case "/api/v1/games/77", "/api/v1/games/77ABC":
+			_ = json.NewEncoder(w).Encode(letsroll.Game{ID: json.RawMessage("77"), AmGM: true})
 		case "/api/v1/games/78":
-			_ = json.NewEncoder(w).Encode(letsroll.Game{ID: 78})
+			_ = json.NewEncoder(w).Encode(letsroll.Game{ID: json.RawMessage("78")})
 		case "/api/v1/games/forbidden":
 			w.WriteHeader(http.StatusForbidden)
 		case "/api/v1/games/broken":
@@ -288,6 +288,8 @@ func TestRuns_LinkStubParty(t *testing.T) {
 		{"lets-roll forbids", "forbidden", &stubReleaser{gmAm: "true"}, 403, "", false},
 		{"lets-roll broken", "broken", &stubReleaser{gmAm: "true"}, 502, "", false},
 		{"lets-roll game gm", "77", &stubReleaser{}, 200, "77", false},
+		// Rails casts "77ABC" to game 77: that answer is for another id, so PT decides.
+		{"id lets-roll casts to a game the caller gms", "77ABC", &stubReleaser{}, 403, "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, _ := newHandler(t, true, 0)

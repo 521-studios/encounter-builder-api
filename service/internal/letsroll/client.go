@@ -39,9 +39,9 @@ func New(baseURL string) *Client {
 
 // Game is the subset of lets-roll's /api/v1/games/:id we care about.
 type Game struct {
-	ID   int    `json:"id"` // lets-roll game ids are integers
-	Name string `json:"name"`
-	AmGM bool   `json:"am_gm"`
+	ID   json.RawMessage `json:"id"` // lets-roll sends an integer; FetchGame checks it is the id asked for
+	Name string          `json:"name"`
+	AmGM bool            `json:"am_gm"`
 }
 
 // FetchGame calls GET /api/v1/games/:id as the user (forwarding their bearer).
@@ -67,6 +67,12 @@ func (c *Client) FetchGame(ctx context.Context, bearer, gameID string) (Game, er
 		var g Game
 		if err := json.NewDecoder(resp.Body).Decode(&g); err != nil {
 			return Game{}, fmt.Errorf("letsroll: decode game: %w", err)
+		}
+		// Rails casts the path id to an integer, so "01MA3F…" (any ULID, i.e. a
+		// party-treasure stub party) or "1abc" finds game 1. Only the game we
+		// asked for counts; anything else is lets-roll not knowing the id.
+		if strings.Trim(string(g.ID), `"`) != gameID {
+			return Game{}, ErrNotFound
 		}
 		return g, nil
 	case http.StatusNotFound:
