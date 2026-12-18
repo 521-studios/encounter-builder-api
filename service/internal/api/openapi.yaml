@@ -113,7 +113,7 @@ paths:
     delete:
       tags: [modules]
       summary: Delete a module and its content
-      description: Refused while any run of it exists (runs hold play history).
+      description: Refused while any run of it exists (runs hold play history); delete those runs first.
       x-scopes: [eb.write]
       responses:
         "204": { description: Deleted }
@@ -312,6 +312,19 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "502": { $ref: "#/components/responses/Upstream" }
+    delete:
+      tags: [runs]
+      summary: Delete a run and its play state
+      description: >-
+        Removes the run, its progress and its release receipts, which frees its
+        released encounters for deletion from the module. Loot already released
+        stays in the party, and encounters already pushed stay in Let's Roll. A
+        migrated Let's Roll game's main run is refused (409).
+      x-scopes: [eb.write]
+      responses:
+        "204": { description: Deleted }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
   /api/app/runs/{runID}/encounters:
     parameters: [{ $ref: "#/components/parameters/runID" }]
     get:
