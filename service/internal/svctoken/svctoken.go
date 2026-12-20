@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -26,8 +25,8 @@ type Source struct {
 	http                            *http.Client
 	now                             func() time.Time
 
-	mu       sync.Mutex // serialises fetches; held across the network call
-	tokenURL string     // discovered once
+	sem      chan struct{} // 1-slot: holding it serialises fetches; waiters give up on ctx
+	tokenURL string        // discovered once
 	tok      string
 	exp      time.Time
 }
@@ -45,14 +44,19 @@ func New(issuer, clientID, secret, scope string) *Source {
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
 		now: time.Now,
+		sem: make(chan struct{}, 1),
 	}
 }
 
 // Token returns a valid access token, fetching a new one when the cached one is
 // missing or within refreshBefore of expiry.
 func (s *Source) Token(ctx context.Context) (string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	select {
+	case s.sem <- struct{}{}:
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+	defer func() { <-s.sem }()
 	if s.tok != "" && s.now().Before(s.exp.Add(-refreshBefore)) {
 		return s.tok, nil
 	}
