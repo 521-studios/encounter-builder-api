@@ -82,10 +82,10 @@ func (e Encounter) ActiveVariant() string {
 }
 
 // Active is the encounter as its active variant plays and its resolutions end
-// it: that variant's content minus rewards not earned (n4ol), and kills only for
+// it: its rolled results (gql1.5), that variant's content minus rewards not earned (n4ol), and kills only for
 // its creatures (so an old variant's kill never releases gear). For reading
 // (push, pull, release); never store it.
-func (e Encounter) Active() Encounter { return e.inVariant().resolved() }
+func (e Encounter) Active() Encounter { return e.WithRolls().inVariant().resolved() }
 
 func (e Encounter) inVariant() Encounter {
 	v := e.ActiveVariant()
