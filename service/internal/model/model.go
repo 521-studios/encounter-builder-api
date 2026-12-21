@@ -422,6 +422,7 @@ const (
 	ContentImage      ContentType = "image"       // an inline uploaded image (ugom.2)
 	ContentResolution ContentType = "resolution"  // an alternative outcome (n4ol, resolutions.go)
 	ContentClue       ContentType = "clue"        // an investigation clue (gql1.10, clues.go)
+	ContentTable      ContentType = "table"       // a rollable table (gql1.5, tables.go)
 )
 
 // ImageBlock is the payload of an `image` content item: an image the GM uploaded
@@ -476,6 +477,7 @@ type ContentItem struct {
 	Source     *Source       `json:"source,omitempty"` // gql1.1: the page it's printed on
 	Resolution *Resolution   `json:"resolution,omitempty"`
 	Clue       *Clue         `json:"clue,omitempty"`
+	Table      *Table        `json:"table,omitempty"`
 	// OnlyIn names the encounter variants the item appears in; empty = all (gql1.4).
 	OnlyIn []string `json:"only_in,omitempty"`
 	// IfResolved names the resolution rows a reward row is earned under; empty =
@@ -538,6 +540,8 @@ type Encounter struct {
 	Resolutions []string `json:"resolutions,omitempty"`
 	// Found are the clue rows the party found (play state, gql1.10).
 	Found []string `json:"found,omitempty"`
+	// Rolled are the run's rolls per table row (play state, gql1.5).
+	Rolled map[string][]Roll `json:"rolled,omitempty"`
 	// CloseoutNotes are the GM's optional notes from closing the encounter out
 	// (we5k.2.1); CompletedAt is when it was last closed out (complete or skipped), nil
 	// while it isn't.
@@ -600,9 +604,10 @@ const (
 func MonsterKey(id string, n int) string { return fmt.Sprintf("%s:%d", id, n) }
 
 // HasCreature reports whether key names a creature of one of the encounter's
-// monster content items (count expanded, as the combat push does).
+// monster content items (count expanded, as the combat push does), rolled ones
+// included.
 func (e Encounter) HasCreature(key string) bool {
-	for _, c := range e.Content {
+	for _, c := range e.WithRolls().Content { // gql1.5: rolled creatures too
 		if c.Type != ContentMonster || c.Monster == nil {
 			continue
 		}
@@ -838,7 +843,7 @@ var validContentTypes = map[ContentType]bool{
 	ContentMarkdown: true, ContentBoxText: true, ContentMonster: true, ContentHazard: true,
 	ContentAffliction: true, ContentSkillCheck: true, ContentPool: true, ContentTreasure: true,
 	ContentCoin: true, ContentXPAward: true, ContentReward: true, ContentImage: true,
-	ContentResolution: true, ContentClue: true,
+	ContentResolution: true, ContentClue: true, ContentTable: true,
 }
 
 // Per-payload validators, shared by the `content` list. Messages use a content[i]
@@ -1081,6 +1086,7 @@ type EncounterInput struct {
 	Variant         *string             `json:"variant,omitempty"`
 	Resolutions     *[]string           `json:"resolutions,omitempty"` // omit-keeps (n4ol)
 	Found           *[]string           `json:"found,omitempty"`       // omit-keeps (gql1.10)
+	Rolled          *map[string][]Roll  `json:"rolled,omitempty"`      // omit-keeps (gql1.5)
 	// Status is honored only by update, and only among prepared/executing/complete/skipped
 	// (legacy draft/run accepted; release has its own endpoint). Empty means
 	// "leave unchanged".
@@ -1396,6 +1402,13 @@ func (in *EncounterInput) Validate() error {
 				if err := validateSkillCheckPayload(c.Clue.Check, at+".clue.check"); err != nil {
 					return err
 				}
+			}
+		case ContentTable:
+			if c.Table == nil {
+				return fmt.Errorf("%s: table requires a table payload", at)
+			}
+			if err := validateTablePayload(c.Table, at); err != nil {
+				return err
 			}
 		case ContentReward:
 			if c.Reward == nil {

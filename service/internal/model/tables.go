@@ -1,0 +1,166 @@
+package model
+
+import (
+	"fmt"
+	"slices"
+)
+
+// Rollable tables (gql1.5; 521-architect, encounter-lifecycle-bridge.md
+// "Rollable tables"): a `table` content row holds a die and its printed rows. A
+// run records rolls (Progress Rolled); each roll of a row with a monster or
+// treasure becomes a synthetic content item inside Active(), so the push, the
+// pull, kills and the release see rolled results with no per-reader code.
+
+// Table is the payload of a `table` content row.
+type Table struct {
+	Name string     `json:"name"`
+	Die  string     `json:"die"` // as printed: d4, d20, 2d6, d%
+	Rows []TableRow `json:"rows"`
+}
+
+// TableRow is one printed row: the results Min..Max roll it. Monster or
+// Treasure is set when a roll places a creature or releases loot.
+type TableRow struct {
+	Min      int           `json:"min"`
+	Max      int           `json:"max"`
+	Text     string        `json:"text,omitempty"`
+	Monster  *MonsterEntry `json:"monster,omitempty"`
+	Treasure *TreasureLine `json:"treasure,omitempty"`
+}
+
+// Roll is one roll on a table: Row indexes Table.Rows. ID is client-minted, so
+// two rolls of one row are two results.
+type Roll struct {
+	ID  string `json:"id"`
+	Row int    `json:"row"`
+}
+
+// RollSep joins a table row id and a roll id into the rolled item's id. Not ':',
+// which kill keys and from_creature split on.
+const RollSep = "/"
+
+func validateTablePayload(t *Table, at string) error {
+	for i := range t.Rows {
+		r := &t.Rows[i]
+		rat := fmt.Sprintf("%s.table.rows[%d]", at, i)
+		if r.Min > r.Max {
+			return fmt.Errorf("%s: min must be <= max", rat)
+		}
+		for j := range i {
+			if o := t.Rows[j]; r.Min <= o.Max && o.Min <= r.Max {
+				return fmt.Errorf("%s: overlaps rows[%d]", rat, j)
+			}
+		}
+		if r.Monster != nil && r.Treasure != nil {
+			return fmt.Errorf("%s: a row places a monster or releases treasure, not both", rat)
+		}
+		if r.Monster != nil {
+			if err := validateMonsterPayload(r.Monster, true, rat); err != nil {
+				return err
+			}
+		}
+		if r.Treasure != nil {
+			if r.Treasure.FromCreature != "" {
+				return fmt.Errorf("%s: a table's treasure takes no from_creature", rat)
+			}
+			if err := validateTreasurePayload(r.Treasure, rat); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// validateRolls checks every roll names a table row, an existing printed row and
+// a unique id.
+func (e Encounter) validateRolls() error {
+	tables := e.tables()
+	for tid, rolls := range e.Rolled {
+		t, ok := tables[tid]
+		if !ok {
+			return fmt.Errorf("rolled: no table row %q", tid)
+		}
+		seen := map[string]bool{}
+		for _, r := range rolls {
+			if r.ID == "" || seen[r.ID] {
+				return fmt.Errorf("rolled[%q]: each roll needs a unique id", tid)
+			}
+			seen[r.ID] = true
+			if r.Row < 0 || r.Row >= len(t.Rows) {
+				return fmt.Errorf("rolled[%q]: no row %d", tid, r.Row)
+			}
+		}
+	}
+	return nil
+}
+
+// pruneRolls drops the rolls whose table or printed row the author has since
+// deleted, when the save only carries them back.
+func (e *Encounter) pruneRolls(prev Encounter) {
+	if len(e.Rolled) == 0 {
+		return
+	}
+	tables := e.tables()
+	out := map[string][]Roll{}
+	for tid, rolls := range e.Rolled {
+		t, ok := tables[tid]
+		kept := slices.DeleteFunc(slices.Clone(rolls), func(r Roll) bool {
+			gone := !ok || r.Row < 0 || r.Row >= len(t.Rows)
+			return gone && slices.Contains(prev.Rolled[tid], r)
+		})
+		if len(kept) > 0 {
+			out[tid] = kept
+		}
+	}
+	e.Rolled = out
+	if len(out) == 0 {
+		e.Rolled = nil
+	}
+}
+
+func (e Encounter) tables() map[string]*Table {
+	m := map[string]*Table{}
+	for _, c := range e.Content {
+		if c.Type == ContentTable && c.Table != nil {
+			m[c.ID] = c.Table
+		}
+	}
+	return m
+}
+
+// WithRolls adds, after each table row, an item per roll of a printed row that
+// places a monster or releases treasure. It inherits the table's only_in and
+// if_resolved. For reading only; never store it.
+func (e Encounter) WithRolls() Encounter {
+	if len(e.Rolled) == 0 {
+		return e
+	}
+	out := e
+	out.Content = make([]ContentItem, 0, len(e.Content))
+	for _, c := range e.Content {
+		out.Content = append(out.Content, c)
+		if c.Type != ContentTable || c.Table == nil {
+			continue
+		}
+		for _, r := range e.Rolled[c.ID] {
+			if r.Row < 0 || r.Row >= len(c.Table.Rows) {
+				continue
+			}
+			row := c.Table.Rows[r.Row]
+			item := ContentItem{ID: c.ID + RollSep + r.ID, OnlyIn: c.OnlyIn, IfResolved: c.IfResolved, Source: c.Source}
+			switch {
+			case row.Monster != nil:
+				m := *row.Monster
+				item.Type, item.Monster = ContentMonster, &m
+			case row.Treasure != nil:
+				t := *row.Treasure
+				t.LineID = item.ID
+				item.Type, item.Treasure = ContentTreasure, &t
+			default:
+				continue
+			}
+			out.Content = append(out.Content, item)
+		}
+	}
+	return out
+}

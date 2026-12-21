@@ -24,7 +24,8 @@ type Resolution struct {
 const Fought = "fought"
 
 // rewardTypes are the rows IfResolved may sit on.
-var rewardTypes = map[ContentType]bool{ContentTreasure: true, ContentCoin: true, ContentXPAward: true, ContentReward: true}
+// A table's tags pass to its rolled items (gql1.5).
+var rewardTypes = map[ContentType]bool{ContentTreasure: true, ContentCoin: true, ContentXPAward: true, ContentReward: true, ContentTable: true}
 
 // ValidateTags checks the variant tags (gql1.4) and the resolution tags and ticks.
 func (e Encounter) ValidateTags() error {
@@ -38,6 +39,9 @@ func (e Encounter) ValidateTags() error {
 			return fmt.Errorf("content[%d]: id %q is reserved for the fight", i, Fought)
 		}
 	}
+	if err := e.validateRolls(); err != nil {
+		return err
+	}
 	for _, id := range e.Found {
 		if !clues[id] {
 			return fmt.Errorf("found: no clue row %q", id)
@@ -45,7 +49,7 @@ func (e Encounter) ValidateTags() error {
 	}
 	for i, c := range e.Content {
 		if len(c.IfResolved) > 0 && !rewardTypes[c.Type] {
-			return fmt.Errorf("content[%d]: only treasure, coin, xp_award and reward rows take if_resolved", i)
+			return fmt.Errorf("content[%d]: only treasure, coin, xp_award, reward and table rows take if_resolved", i)
 		}
 		for _, id := range c.IfResolved {
 			if !res[id] {
@@ -75,6 +79,7 @@ func (e *Encounter) PruneStalePicks(prev Encounter) {
 	res[Fought] = true // never pruned
 	e.Resolutions = prune(e.Resolutions, prev.Resolutions, res)
 	e.Found = prune(e.Found, prev.Found, e.rowIDs(ContentClue))
+	e.pruneRolls(prev)
 }
 
 // prune drops the picks whose row is gone and that the save only carried back.
