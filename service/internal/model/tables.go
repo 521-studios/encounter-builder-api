@@ -135,10 +135,14 @@ func (e Encounter) tables() map[string]*Table {
 
 // WithRolls adds, after each table row, an item per roll of a printed row that
 // places a monster or releases treasure. It inherits the table's only_in and
-// if_resolved. For reading only; never store it.
+// if_resolved. For reading only; never store it. Idempotent.
 func (e Encounter) WithRolls() Encounter {
 	if len(e.Rolled) == 0 {
 		return e
+	}
+	taken := map[string]bool{}
+	for _, c := range e.Content {
+		taken[c.ID] = true
 	}
 	out := e
 	out.Content = make([]ContentItem, 0, len(e.Content))
@@ -148,7 +152,8 @@ func (e Encounter) WithRolls() Encounter {
 			continue
 		}
 		for _, r := range e.Rolled[c.ID] {
-			if r.Row < 0 || r.Row >= len(c.Table.Rows) {
+			// A stale row, or an id a later module save gave an authored row: skip.
+			if r.Row < 0 || r.Row >= len(c.Table.Rows) || taken[c.ID+RollSep+r.ID] {
 				continue
 			}
 			row := c.Table.Rows[r.Row]

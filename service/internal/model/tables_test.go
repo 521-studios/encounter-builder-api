@@ -40,6 +40,7 @@ func TestTables(t *testing.T) {
 		},
 		Rolled: map[string][]Roll{"t": {{ID: "a", Row: 1}, {ID: "b", Row: 1}, {ID: "c", Row: 2}, {ID: "d", Row: 0}}},
 	}
+	e.Content[1].Source = &Source{Name: "PZO9555", Page: 31}
 	if err := e.ValidateTags(); err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +57,7 @@ func TestTables(t *testing.T) {
 		t.Fatalf("active = %v", got)
 	}
 	a := e.Active()
-	if a.Content[4].Treasure.LineID != "t/c" || !a.HasCreature("t/b:2") {
+	if a.Content[4].Treasure.LineID != "t/c" || a.Content[4].Source == nil || !a.HasCreature("t/b:2") {
 		t.Fatalf("rolled items: %+v", a.Content[2:5])
 	}
 	a.Content[2].Monster.Count = 9
@@ -100,8 +101,9 @@ func TestTables(t *testing.T) {
 
 	// A run's stored roll of a row the module has since dropped adds nothing.
 	stale := e
-	stale.Rolled = map[string][]Roll{"t": {{ID: "s", Row: 9}, {ID: "n", Row: -1}}}
-	if got := ids(stale); !reflect.DeepEqual(got, []string{"p", "t", "after", "r"}) {
+	stale.Rolled = map[string][]Roll{"t": {{ID: "s", Row: 9}, {ID: "n", Row: -1}, {ID: "x", Row: 1}}}
+	stale.Content = append(slices.Clone(e.Content), ContentItem{ID: "t/x", Type: ContentCoin, Coin: &CoinDrop{}}) // added after the roll
+	if got := ids(stale); !reflect.DeepEqual(got, []string{"p", "t", "after", "r", "t/x"}) {
 		t.Fatalf("stale rolls = %v", got)
 	}
 
