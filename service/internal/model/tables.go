@@ -3,6 +3,7 @@ package model
 import (
 	"fmt"
 	"slices"
+	"strings"
 )
 
 // Rollable tables (gql1.5; 521-architect, encounter-lifecycle-bridge.md
@@ -72,9 +73,13 @@ func validateTablePayload(t *Table, at string) error {
 }
 
 // validateRolls checks every roll names a table row, an existing printed row and
-// a unique id.
+// a unique id, and that no rolled item's id is already a content row's.
 func (e Encounter) validateRolls() error {
 	tables := e.tables()
+	ids := map[string]bool{}
+	for _, c := range e.Content {
+		ids[c.ID] = true
+	}
 	for tid, rolls := range e.Rolled {
 		t, ok := tables[tid]
 		if !ok {
@@ -82,8 +87,8 @@ func (e Encounter) validateRolls() error {
 		}
 		seen := map[string]bool{}
 		for _, r := range rolls {
-			if r.ID == "" || seen[r.ID] {
-				return fmt.Errorf("rolled[%q]: each roll needs a unique id", tid)
+			if r.ID == "" || seen[r.ID] || strings.Contains(r.ID, RollSep) || ids[tid+RollSep+r.ID] {
+				return fmt.Errorf("rolled[%q]: each roll needs a unique id without %q", tid, RollSep)
 			}
 			seen[r.ID] = true
 			if r.Row < 0 || r.Row >= len(t.Rows) {

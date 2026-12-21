@@ -2,6 +2,7 @@ package model
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -17,6 +18,8 @@ func TestTables(t *testing.T) {
 		{Min: 2, Max: 4}, // overlaps 1–2
 		{Min: 3, Max: 3, Monster: gob, Treasure: gem},
 		{Min: 3, Max: 3, Treasure: &TreasureLine{Qty: 1, FromCreature: "m:1"}},
+		{Min: 3, Max: 3, Monster: &MonsterEntry{Count: -1}},
+		{Min: 3, Max: 3, Treasure: &TreasureLine{Qty: 1, State: "melted"}},
 	} {
 		in := EncounterInput{Name: "x", Content: []ContentItem{table(TableRow{Min: 1, Max: 2}, bad)}}
 		if in.Validate() == nil {
@@ -82,12 +85,24 @@ func TestTables(t *testing.T) {
 		{"t": {{ID: "a", Row: 3}}},
 		{"t": {{ID: "a"}, {ID: "a"}}},
 		{"t": {{Row: 0}}},
+		{"t": {{ID: "a", Row: -1}}},
+		{"t": {{ID: "a/b", Row: 0}}},
+		{"p": {{ID: "a"}}},         // not a table
+		{"t": {{ID: "x", Row: 0}}}, // t/x is an authored row's id
 	} {
 		b := e
+		b.Content = append(slices.Clone(e.Content), ContentItem{ID: "t/x", Type: ContentCoin, Coin: &CoinDrop{}})
 		b.Rolled = bad
 		if b.ValidateTags() == nil {
 			t.Errorf("bad rolls %d passed", i)
 		}
+	}
+
+	// A run's stored roll of a row the module has since dropped adds nothing.
+	stale := e
+	stale.Rolled = map[string][]Roll{"t": {{ID: "s", Row: 9}, {ID: "n", Row: -1}}}
+	if got := ids(stale); !reflect.DeepEqual(got, []string{"p", "t", "after", "r"}) {
+		t.Fatalf("stale rolls = %v", got)
 	}
 
 	// A roll the author has since deleted is pruned when the save only carries it

@@ -17,7 +17,8 @@ func TestTables(t *testing.T) {
 	if rec := do(t, me, http.MethodPut, mod, `{"name":"A1","content":[{"id":"t1","type":"table","table":{"name":"x","die":"d6","rows":[{"min":1,"max":4},{"min":3,"max":6}]}}]}`); rec.Code != http.StatusBadRequest {
 		t.Fatalf("overlapping rows = %d, want 400", rec.Code)
 	}
-	if rec := do(t, me, http.MethodPut, mod, `{"name":"A1","content":`+content+`}`); rec.Code != http.StatusOK {
+	// A module stores no rolls, so it doesn't judge any it's sent.
+	if rec := do(t, me, http.MethodPut, mod, `{"name":"A1","rolled":{"nope":[{"id":"r","row":0}]},"content":`+content+`}`); rec.Code != http.StatusOK {
 		t.Fatalf("save = %d %s", rec.Code, rec.Body)
 	}
 

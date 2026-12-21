@@ -912,7 +912,7 @@ components:
               type: object
               required: [id, row]
               properties:
-                id: { type: string, description: "client-minted, unique within its table" }
+                id: { type: string, description: "client-minted, unique within its table, without \"/\"" }
                 row: { type: integer, description: index into the table's rows }
         party_level: { type: [integer, "null"] }
         party_size: { type: [integer, "null"] }
