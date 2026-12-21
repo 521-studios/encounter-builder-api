@@ -84,7 +84,7 @@ func TestTables(t *testing.T) {
 	for i, bad := range []map[string][]Roll{
 		{"nope": {{ID: "a"}}},
 		{"t": {{ID: "a", Value: 7}}},
-		{"t": {{ID: "a"}, {ID: "a"}}},
+		{"t": {{ID: "a", Value: 1}, {ID: "a", Value: 2}}},
 		{"t": {{Value: 1}}},
 		{"t": {{ID: "a", Value: -1}}},
 		{"t": {{ID: "a/b", Value: 1}}},
@@ -97,6 +97,16 @@ func TestTables(t *testing.T) {
 		if b.ValidateTags() == nil {
 			t.Errorf("bad rolls %d passed", i)
 		}
+	}
+
+	// A value in a gap between rows is no roll.
+	gap := Encounter{Content: []ContentItem{table(TableRow{Min: 1, Max: 2}, TableRow{Min: 5, Max: 6, Monster: gob})}, Rolled: map[string][]Roll{"t": {{ID: "g", Value: 3}}}}
+	if gap.ValidateTags() == nil || len(gap.WithRolls().Content) != 1 {
+		t.Fatal("a gap value rolled a row")
+	}
+	gap.Rolled["t"][0].Value = 5
+	if gap.ValidateTags() != nil || len(gap.WithRolls().Content) != 2 {
+		t.Fatal("5 didn't roll its row")
 	}
 
 	// Deleting a row above a roll leaves the roll on its own row (521-architect #55).
