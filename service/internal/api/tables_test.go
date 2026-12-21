@@ -26,8 +26,9 @@ func TestTables(t *testing.T) {
 	if rec := do(t, me, http.MethodPut, base, `{"name":"A1","rolled":{"t1":[{"id":"r0","value":7}]},"content":`+content+`}`); rec.Code != http.StatusOK {
 		t.Fatalf("roll no row covers = %d, want 200 (the GM rolled it)", rec.Code)
 	}
-	rec := do(t, me, http.MethodPut, base, `{"name":"A1","rolled":{"t1":[{"id":"r1","value":5}]},"content":`+content+`}`)
-	if e := decodeJSON[model.Encounter](t, rec); rec.Code != http.StatusOK || len(e.Rolled["t1"]) != 1 {
+	// Carrying the uncovered roll back keeps it stored.
+	rec := do(t, me, http.MethodPut, base, `{"name":"A1","rolled":{"t1":[{"id":"r0","value":7},{"id":"r1","value":5}]},"content":`+content+`}`)
+	if e := decodeJSON[model.Encounter](t, rec); rec.Code != http.StatusOK || len(e.Rolled["t1"]) != 2 {
 		t.Fatalf("roll = %d %s", rec.Code, rec.Body)
 	}
 	if e := decodeJSON[model.Encounter](t, do(t, me, http.MethodGet, mod, "")); e.Rolled != nil {
