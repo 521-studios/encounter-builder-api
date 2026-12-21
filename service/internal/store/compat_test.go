@@ -22,7 +22,15 @@ func seedGame(ctx context.Context, c *Compat, gameID, gmSub, name string) (Scope
 	if _, err := c.SetDefaultRun(ctx, gameID, run); err != nil {
 		return Scope{}, err
 	}
-	return Scope{Module: mod, Run: run, Mode: Both}, nil
+	return Scope{Module: mod, Run: run, Mode: Progress}, nil
+}
+
+// putBoth seeds both halves of an encounter: the module copy, then the run's progress.
+func putBoth(ctx context.Context, c *Compat, sc Scope, enc model.Encounter) error {
+	if err := c.Put(ctx, Scope{Module: sc.Module, Mode: Authored}, enc); err != nil {
+		return err
+	}
+	return c.Put(ctx, sc, enc)
 }
 
 func TestCompatWritesModuleAndRunNotCampaign(t *testing.T) {
@@ -34,11 +42,11 @@ func TestCompatWritesModuleAndRunNotCampaign(t *testing.T) {
 		t.Fatal(err)
 	}
 	mod, run := DerivedIDs("42")
-	if sc != (Scope{Module: mod, Run: run, Mode: Both}) {
+	if sc != (Scope{Module: mod, Run: run, Mode: Progress}) {
 		t.Fatalf("scope = %+v", sc)
 	}
 	enc := sampleEncounter()
-	if err := c.Put(ctx, sc, enc); err != nil {
+	if err := putBoth(ctx, c, sc, enc); err != nil {
 		t.Fatal(err)
 	}
 	_ = c.PutChapter(ctx, sc, model.Chapter{ID: "c1", Name: "One"})
@@ -75,7 +83,7 @@ func TestCompatNeverUnreleases(t *testing.T) {
 	c := NewCompat(newFake(), "t")
 	sc, _ := seedGame(ctx, c, "42", "u7", "AV")
 	enc := model.Encounter{ID: "e1", Name: "A", Status: model.StatusReleased}
-	if err := c.Put(ctx, sc, enc); err != nil {
+	if err := putBoth(ctx, c, sc, enc); err != nil {
 		t.Fatal(err)
 	}
 	enc.Status, enc.Name = model.StatusComplete, "stale"
@@ -93,7 +101,7 @@ func TestCompatModuleScopeIsAuthoredOnly(t *testing.T) {
 	f := newFake()
 	c := NewCompat(f, "t")
 	game, _ := seedGame(ctx, c, "42", "u7", "AV")
-	_ = c.Put(ctx, game, model.Encounter{ID: "e1", Name: "A", Status: model.StatusComplete, CloseoutNotes: "fled"})
+	_ = putBoth(ctx, c, game, model.Encounter{ID: "e1", Name: "A", Status: model.StatusComplete, CloseoutNotes: "fled"})
 
 	mod := Scope{Module: game.Module, Mode: Authored}
 	a, err := c.Get(ctx, mod, "e1")
@@ -114,7 +122,7 @@ func TestCompatDeleteGuards(t *testing.T) {
 	ctx := context.Background()
 	c := NewCompat(newFake(), "t")
 	game, _ := seedGame(ctx, c, "42", "u7", "AV")
-	_ = c.Put(ctx, game, model.Encounter{ID: "e1", Status: model.StatusReleased})
+	_ = putBoth(ctx, c, game, model.Encounter{ID: "e1", Status: model.StatusReleased})
 	m, _ := c.GetModule(ctx, game.Module)
 
 	// The game's own run is in scope: the compat delete is allowed, as today.

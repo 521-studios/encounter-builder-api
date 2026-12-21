@@ -26,8 +26,7 @@ import (
 type Mode int
 
 const (
-	Both     Mode = iota // compat: authored + progress, split on write and merged on read
-	Authored             // a module: authored only
+	Authored Mode = iota // a module: authored only
 	Progress             // a run: reads merged, writes progress only
 )
 
@@ -48,43 +47,16 @@ type ErrInUse struct{ Runs []string }
 
 func (e *ErrInUse) Error() string { return "in use by runs " + strings.Join(e.Runs, ", ") }
 
-// Put writes an encounter as the scope allows. Both: the authored part and the
-// progress in one transaction. Authored: the module copy only. Progress: the run's
-// progress only. Released stays one-way on the progress item (ErrReleased).
+// Put writes an encounter as the scope allows. Authored: the module copy only.
+// Progress: the run's progress only. Released stays one-way on the progress item
+// (ErrReleased).
 func (c *Compat) Put(ctx context.Context, sc Scope, enc model.Encounter) error {
 	a, p := model.SplitEncounter(enc)
 	a.CampaignID = sc.Module
-	switch sc.Mode {
-	case Authored:
+	if sc.Mode == Authored {
 		return c.PutModuleEncounter(ctx, sc.Module, a)
-	case Progress:
-		return c.PutProgress(ctx, sc.Run, p)
 	}
-	authored, err := item(modulePK(sc.Module), skPrefix+enc.ID, a)
-	if err != nil {
-		return err
-	}
-	prog, err := item(runPK(sc.Run), progressSK+enc.ID, p)
-	if err != nil {
-		return err
-	}
-	pp := &types.Put{TableName: aws.String(c.table), Item: prog}
-	if p.Status == model.StatusReleased {
-		prog["released"] = &types.AttributeValueMemberBOOL{Value: true}
-	} else {
-		pp.ConditionExpression = aws.String("attribute_not_exists(#released)")
-		pp.ExpressionAttributeNames = map[string]string{"#released": "released"}
-	}
-	err = c.transact(ctx, put(c.table, authored), types.TransactWriteItem{Put: pp})
-	var tce *types.TransactionCanceledException
-	if errors.As(err, &tce) {
-		for _, r := range tce.CancellationReasons {
-			if aws.ToString(r.Code) == "ConditionalCheckFailed" {
-				return ErrReleased
-			}
-		}
-	}
-	return err
+	return c.PutProgress(ctx, sc.Run, p)
 }
 
 func merged(sc Scope, a model.Encounter, p model.Progress, ok bool) model.Encounter {
