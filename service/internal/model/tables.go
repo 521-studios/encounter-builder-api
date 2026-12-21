@@ -29,11 +29,12 @@ type TableRow struct {
 	Treasure *TreasureLine `json:"treasure,omitempty"`
 }
 
-// Roll is one roll on a table: Row indexes Table.Rows. ID is client-minted, so
+// Roll is one roll on a table: Value is what the die showed (a marked roll stores
+// its row's min), so editing other rows never retargets it. ID is client-minted, so
 // two rolls of one row are two results.
 type Roll struct {
-	ID  string `json:"id"`
-	Row int    `json:"row"`
+	ID    string `json:"id"`
+	Value int    `json:"value"`
 }
 
 // RollSep joins a table row id and a roll id into the rolled item's id. Not ':',
@@ -91,8 +92,8 @@ func (e Encounter) validateRolls() error {
 				return fmt.Errorf("rolled[%q]: each roll needs a unique id without %q", tid, RollSep)
 			}
 			seen[r.ID] = true
-			if r.Row < 0 || r.Row >= len(t.Rows) {
-				return fmt.Errorf("rolled[%q]: no row %d", tid, r.Row)
+			if t.rowOf(r.Value) < 0 {
+				return fmt.Errorf("rolled[%q]: no row covers %d", tid, r.Value)
 			}
 		}
 	}
@@ -110,7 +111,7 @@ func (e *Encounter) pruneRolls(prev Encounter) {
 	for tid, rolls := range e.Rolled {
 		t, ok := tables[tid]
 		kept := slices.DeleteFunc(slices.Clone(rolls), func(r Roll) bool {
-			gone := !ok || r.Row < 0 || r.Row >= len(t.Rows)
+			gone := !ok || t.rowOf(r.Value) < 0
 			return gone && slices.Contains(prev.Rolled[tid], r)
 		})
 		if len(kept) > 0 {
@@ -121,6 +122,16 @@ func (e *Encounter) pruneRolls(prev Encounter) {
 	if len(out) == 0 {
 		e.Rolled = nil
 	}
+}
+
+// rowOf is the index of the row whose range holds v, or -1.
+func (t *Table) rowOf(v int) int {
+	for i, r := range t.Rows {
+		if v >= r.Min && v <= r.Max {
+			return i
+		}
+	}
+	return -1
 }
 
 func (e Encounter) tables() map[string]*Table {
@@ -153,10 +164,11 @@ func (e Encounter) WithRolls() Encounter {
 		}
 		for _, r := range e.Rolled[c.ID] {
 			// A stale row, or an id a later module save gave an authored row: skip.
-			if r.Row < 0 || r.Row >= len(c.Table.Rows) || taken[c.ID+RollSep+r.ID] {
+			i := c.Table.rowOf(r.Value)
+			if i < 0 || taken[c.ID+RollSep+r.ID] {
 				continue
 			}
-			row := c.Table.Rows[r.Row]
+			row := c.Table.Rows[i]
 			item := ContentItem{ID: c.ID + RollSep + r.ID, OnlyIn: c.OnlyIn, IfResolved: c.IfResolved, Source: c.Source}
 			switch {
 			case row.Monster != nil:

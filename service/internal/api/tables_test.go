@@ -18,15 +18,15 @@ func TestTables(t *testing.T) {
 		t.Fatalf("overlapping rows = %d, want 400", rec.Code)
 	}
 	// A module stores no rolls, so it doesn't judge any it's sent.
-	if rec := do(t, me, http.MethodPut, mod, `{"name":"A1","rolled":{"nope":[{"id":"r","row":0}]},"content":`+content+`}`); rec.Code != http.StatusOK {
+	if rec := do(t, me, http.MethodPut, mod, `{"name":"A1","rolled":{"nope":[{"id":"r","value":1}]},"content":`+content+`}`); rec.Code != http.StatusOK {
 		t.Fatalf("save = %d %s", rec.Code, rec.Body)
 	}
 
 	base := "/api/app/runs/" + run.ID + "/encounters/" + id
-	if rec := do(t, me, http.MethodPut, base, `{"name":"A1","rolled":{"t1":[{"id":"r1","row":7}]},"content":`+content+`}`); rec.Code != http.StatusBadRequest {
+	if rec := do(t, me, http.MethodPut, base, `{"name":"A1","rolled":{"t1":[{"id":"r1","value":7}]},"content":`+content+`}`); rec.Code != http.StatusBadRequest {
 		t.Fatalf("roll of a missing row = %d, want 400", rec.Code)
 	}
-	rec := do(t, me, http.MethodPut, base, `{"name":"A1","rolled":{"t1":[{"id":"r1","row":1}]},"content":`+content+`}`)
+	rec := do(t, me, http.MethodPut, base, `{"name":"A1","rolled":{"t1":[{"id":"r1","value":5}]},"content":`+content+`}`)
 	if e := decodeJSON[model.Encounter](t, rec); rec.Code != http.StatusOK || len(e.Rolled["t1"]) != 1 {
 		t.Fatalf("roll = %d %s", rec.Code, rec.Body)
 	}

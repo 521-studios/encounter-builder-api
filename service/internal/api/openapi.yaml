@@ -905,15 +905,15 @@ components:
           description: "on a run: the clue rows found (play state); omit: unchanged"
         rolled:
           type: object
-          description: "on a run: rolls per table row id (play state); omit: unchanged. A roll of a missing table or row is a 400; one the author has since deleted is dropped"
+          description: "on a run: rolls per table row id (play state); omit: unchanged. A roll no row covers is a 400; one whose row the author has since deleted is dropped"
           additionalProperties:
             type: array
             items:
               type: object
-              required: [id, row]
+              required: [id, value]
               properties:
                 id: { type: string, description: "client-minted, unique within its table, without \"/\"" }
-                row: { type: integer, description: index into the table's rows }
+                value: { type: integer, description: "what the die showed; it picks the row whose min..max holds it (a marked roll sends that row's min)" }
         party_level: { type: [integer, "null"] }
         party_size: { type: [integer, "null"] }
         map_region:
