@@ -57,7 +57,7 @@ func TestMarkKill(t *testing.T) {
 	// Released: the package is gone, so kills are frozen.
 	stored, _ := h.cfg.Store.Get(context.Background(), g1(t, h), e.ID)
 	stored.Status = model.StatusReleased
-	_ = h.cfg.Store.Put(context.Background(), g1(t, h), stored)
+	_ = seedEnc(t, h, stored)
 	if rec := do(t, router, http.MethodPost, base+"/kills", `{"eb_monster_key":"m1:1","killed":true}`); rec.Code != http.StatusConflict {
 		t.Fatalf("released = %d, want 409", rec.Code)
 	}

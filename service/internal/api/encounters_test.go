@@ -148,7 +148,17 @@ func g1(t *testing.T, h *handler) store.Scope {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return store.Scope{Module: run.ModuleID, Run: run.ID, Mode: store.Both}
+	return store.Scope{Module: run.ModuleID, Run: run.ID, Mode: store.Progress}
+}
+
+// seedEnc writes both halves of an encounter into g1: the module copy, then the run's progress.
+func seedEnc(t *testing.T, h *handler, enc model.Encounter) error {
+	t.Helper()
+	sc := g1(t, h)
+	if err := h.cfg.Store.Put(context.Background(), store.Scope{Module: sc.Module, Mode: store.Authored}, enc); err != nil {
+		return err
+	}
+	return h.cfg.Store.Put(context.Background(), sc, enc)
 }
 
 // gmServer returns a lets-roll stub that reports the given GM status, or a raw
@@ -187,7 +197,7 @@ func closeOut(t *testing.T, h *handler, id string) {
 		t.Fatalf("closeOut get: %v", err)
 	}
 	enc.Status = model.StatusComplete
-	if err := h.cfg.Store.Put(context.Background(), g1(t, h), enc); err != nil {
+	if err := seedEnc(t, h, enc); err != nil {
 		t.Fatalf("closeOut put: %v", err)
 	}
 }
@@ -1152,7 +1162,7 @@ func TestUpdate_ConcurrentReleaseIsNotReverted(t *testing.T) {
 	mem.afterGet = func() {
 		got, _ := h.cfg.Store.Get(context.Background(), g1(t, h), enc.ID)
 		got.Status = model.StatusReleased
-		if err := h.cfg.Store.Put(context.Background(), g1(t, h), got); err != nil {
+		if err := seedEnc(t, h, got); err != nil {
 			t.Errorf("release put: %v", err)
 		}
 	}
@@ -1618,7 +1628,7 @@ func TestGet_PresentsLegacyStatus(t *testing.T) {
 	now := time.Now().UTC()
 	for legacy, want := range map[string]model.Status{"draft": model.StatusPrepared, "run": model.StatusExecuting} {
 		id := "old-" + legacy
-		if err := h.cfg.Store.Put(context.Background(), g1(t, h), model.Encounter{ID: id, Name: "Old", Status: model.Status(legacy), CreatedAt: now, UpdatedAt: now}); err != nil {
+		if err := seedEnc(t, h, model.Encounter{ID: id, Name: "Old", Status: model.Status(legacy), CreatedAt: now, UpdatedAt: now}); err != nil {
 			t.Fatal(err)
 		}
 		rec := do(t, g.me, http.MethodGet, g.runEnc+"/"+id, "")
