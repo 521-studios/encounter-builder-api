@@ -38,7 +38,7 @@ func TestTables(t *testing.T) {
 			table(TableRow{Min: 1, Max: 2, Text: "gusts"}, TableRow{Min: 3, Max: 4, Monster: gob}, TableRow{Min: 5, Max: 6, Treasure: gem}),
 			{ID: "after", Type: ContentCoin, Coin: &CoinDrop{}},
 		},
-		Rolled: map[string][]Roll{"t": {{ID: "a", Row: 1}, {ID: "b", Row: 1}, {ID: "c", Row: 2}, {ID: "d", Row: 0}}},
+		Rolled: map[string][]Roll{"t": {{ID: "a", Value: 3}, {ID: "b", Value: 4}, {ID: "c", Value: 5}, {ID: "d", Value: 2}}},
 	}
 	e.Content[1].Source = &Source{Name: "PZO9555", Page: 31}
 	if err := e.ValidateTags(); err != nil {
@@ -83,13 +83,13 @@ func TestTables(t *testing.T) {
 
 	for i, bad := range []map[string][]Roll{
 		{"nope": {{ID: "a"}}},
-		{"t": {{ID: "a", Row: 3}}},
+		{"t": {{ID: "a", Value: 7}}},
 		{"t": {{ID: "a"}, {ID: "a"}}},
-		{"t": {{Row: 0}}},
-		{"t": {{ID: "a", Row: -1}}},
-		{"t": {{ID: "a/b", Row: 0}}},
-		{"p": {{ID: "a"}}},         // not a table
-		{"t": {{ID: "x", Row: 0}}}, // t/x is an authored row's id
+		{"t": {{Value: 1}}},
+		{"t": {{ID: "a", Value: -1}}},
+		{"t": {{ID: "a/b", Value: 1}}},
+		{"p": {{ID: "a"}}},           // not a table
+		{"t": {{ID: "x", Value: 1}}}, // t/x is an authored row's id
 	} {
 		b := e
 		b.Content = append(slices.Clone(e.Content), ContentItem{ID: "t/x", Type: ContentCoin, Coin: &CoinDrop{}})
@@ -99,9 +99,19 @@ func TestTables(t *testing.T) {
 		}
 	}
 
+	// Deleting a row above a roll leaves the roll on its own row (521-architect #55).
+	shifted := e
+	shifted.Content = slices.Clone(e.Content)
+	tb := *e.Content[1].Table
+	tb.Rows = tb.Rows[1:] // drop 1–2
+	shifted.Content[1].Table = &tb
+	if got := shifted.Active(); got.Content[2].Monster == nil || got.Content[4].Treasure == nil {
+		t.Fatalf("rows shifted the rolls: %+v", got.Content)
+	}
+
 	// A run's stored roll of a row the module has since dropped adds nothing.
 	stale := e
-	stale.Rolled = map[string][]Roll{"t": {{ID: "s", Row: 9}, {ID: "n", Row: -1}, {ID: "x", Row: 1}}}
+	stale.Rolled = map[string][]Roll{"t": {{ID: "s", Value: 9}, {ID: "n", Value: -1}, {ID: "x", Value: 3}}}
 	stale.Content = append(slices.Clone(e.Content), ContentItem{ID: "t/x", Type: ContentCoin, Coin: &CoinDrop{}}) // added after the roll
 	if got := ids(stale); !reflect.DeepEqual(got, []string{"p", "t", "after", "r", "t/x"}) {
 		t.Fatalf("stale rolls = %v", got)
@@ -109,10 +119,10 @@ func TestTables(t *testing.T) {
 
 	// A roll the author has since deleted is pruned when the save only carries it
 	// back; a new roll of a missing row stays for ValidateTags to refuse.
-	prev := Encounter{Rolled: map[string][]Roll{"t": {{ID: "a", Row: 2}}, "gone": {{ID: "x"}}}}
-	now := Encounter{Content: []ContentItem{table(TableRow{Min: 1, Max: 1})}, Rolled: map[string][]Roll{"t": {{ID: "a", Row: 2}, {ID: "n", Row: 5}}, "gone": {{ID: "x"}}}}
+	prev := Encounter{Rolled: map[string][]Roll{"t": {{ID: "a", Value: 2}}, "gone": {{ID: "x"}}}}
+	now := Encounter{Content: []ContentItem{table(TableRow{Min: 1, Max: 1})}, Rolled: map[string][]Roll{"t": {{ID: "a", Value: 2}, {ID: "n", Value: 5}}, "gone": {{ID: "x"}}}}
 	now.PruneStalePicks(prev)
-	if !reflect.DeepEqual(now.Rolled, map[string][]Roll{"t": {{ID: "n", Row: 5}}}) {
+	if !reflect.DeepEqual(now.Rolled, map[string][]Roll{"t": {{ID: "n", Value: 5}}}) {
 		t.Fatalf("pruned = %v", now.Rolled)
 	}
 
