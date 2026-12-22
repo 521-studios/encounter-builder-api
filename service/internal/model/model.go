@@ -847,17 +847,22 @@ type CampaignSettings struct {
 	ModuleID   string     `json:"module_id,omitempty"`   // on /modules routes
 	PartyLevel *int       `json:"party_level,omitempty"`
 	PartySize  *int       `json:"party_size,omitempty"`
+	Edition    *string    `json:"edition,omitempty"` // fe1z: "legacy" or "remastered"; nil = remastered first
 	UpdatedAt  *time.Time `json:"updated_at,omitempty"`
 }
 
 // CampaignSettingsInput is the client-writable shape (PUT replaces the settings;
 // server owns campaign id + timestamp).
 type CampaignSettingsInput struct {
-	PartyLevel *int `json:"party_level,omitempty"`
-	PartySize  *int `json:"party_size,omitempty"`
+	PartyLevel *int    `json:"party_level,omitempty"`
+	PartySize  *int    `json:"party_size,omitempty"`
+	Edition    *string `json:"edition,omitempty"`
 }
 
 func (in CampaignSettingsInput) Validate() error {
+	if in.Edition != nil && *in.Edition != "legacy" && *in.Edition != "remastered" {
+		return fmt.Errorf("edition must be legacy or remastered")
+	}
 	return validateParty(in.PartyLevel, in.PartySize)
 }
 

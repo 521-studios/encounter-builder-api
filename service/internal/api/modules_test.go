@@ -124,6 +124,15 @@ func TestModules_EncountersAreAuthoredOnly(t *testing.T) {
 	if cs.ModuleID != m.ID || cs.PartyLevel == nil || *cs.PartyLevel != 3 {
 		t.Fatalf("settings = %+v", cs)
 	}
+	// fe1z: a module's edition round-trips; anything but legacy/remastered is a 400.
+	sp := "/api/app/modules/" + m.ID + "/settings"
+	do(t, me, http.MethodPut, sp, `{"party_level":3,"edition":"legacy"}`)
+	if cs := decodeJSON[model.CampaignSettings](t, do(t, me, http.MethodGet, sp, "")); cs.Edition == nil || *cs.Edition != "legacy" || *cs.PartyLevel != 3 {
+		t.Fatalf("settings with edition = %+v", cs)
+	}
+	if rec := do(t, me, http.MethodPut, sp, `{"edition":"pf1"}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad edition = %d", rec.Code)
+	}
 	if rec := do(t, me, http.MethodDelete, base+"/"+id, ""); rec.Code != http.StatusNoContent {
 		t.Fatalf("delete = %d", rec.Code)
 	}

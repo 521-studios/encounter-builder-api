@@ -44,6 +44,7 @@ func (h *handler) putSettings(w http.ResponseWriter, r *http.Request) {
 	cs := model.CampaignSettings{
 		PartyLevel: in.PartyLevel,
 		PartySize:  in.PartySize,
+		Edition:    in.Edition,
 		UpdatedAt:  &now,
 	}
 	sc := scopeOf(r)

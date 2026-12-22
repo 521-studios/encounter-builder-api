@@ -483,7 +483,7 @@ components:
       content: { application/json: { schema: { $ref: "#/components/schemas/ChapterInput" } } }
     SettingsInput:
       required: true
-      content: { application/json: { schema: { $ref: "#/components/schemas/PartyDefaults" } } }
+      content: { application/json: { schema: { $ref: "#/components/schemas/ModuleDefaults" } } }
     UploadURLInput:
       required: true
       content:
@@ -590,10 +590,19 @@ components:
       properties:
         party_level: { type: [integer, "null"], minimum: 1, maximum: 20 }
         party_size: { type: [integer, "null"], minimum: 1 }
+    ModuleDefaults:
+      allOf:
+        - $ref: "#/components/schemas/PartyDefaults"
+        - type: object
+          properties:
+            edition:
+              type: [string, "null"]
+              enum: [legacy, remastered, null]
+              description: "which side of a legacy/remastered pair the module's searches put first and pick (fe1z); null or omitted: remastered first"
     Settings:
       allOf:
         - $ref: "#/components/schemas/Scope"
-        - $ref: "#/components/schemas/PartyDefaults"
+        - $ref: "#/components/schemas/ModuleDefaults"
         - type: object
           properties:
             updated_at: { type: string, format: date-time }
