@@ -765,7 +765,7 @@ components:
       required: [id, type]
       properties:
         id: { type: string, description: "stable; play state and kills key on it" }
-        type: { type: string, enum: [markdown, box_text, monster, hazard, affliction, skill_check, pool, treasure, coin, xp_award, reward, image, resolution, clue, table] }
+        type: { type: string, enum: [markdown, box_text, monster, hazard, affliction, skill_check, pool, treasure, coin, xp_award, reward, image, resolution, clue, table, subsystem] }
         source: { $ref: "#/components/schemas/Source", description: "the page this row is printed on; a full-replace PUT drops it unless sent back" }
         only_in:
           type: array
@@ -792,6 +792,41 @@ components:
             text: { type: string, description: "what it reveals, and where it leads" }
             check: { $ref: "#/components/schemas/SkillCheck", description: "set when it's found by a roll" }
             after: { type: array, items: { type: string }, description: "encounter ids that must happen first (soft, never blocks; the clue's own scene is ignored)" }
+        subsystem:
+          type: object
+          description: "a point-based subsystem (gql1.6: chase, victory points, influence, research...) as printed. Recorded, never run: a run keeps a display-only tally (points), and what a threshold earns is a reward row with if_resolved. Never pushed or released itself"
+          required: [name]
+          properties:
+            kind: { type: string, description: "free text, e.g. chase, victory points, influence, research" }
+            name: { type: string }
+            text: { type: string, description: markdown rules summary }
+            degrees:
+              type: object
+              description: points a check earns per degree of success (may be negative)
+              properties:
+                critical_success: { type: integer }
+                success: { type: integer }
+                failure: { type: integer }
+                critical_failure: { type: integer }
+            obstacles:
+              type: array
+              items:
+                type: object
+                required: [name]
+                properties:
+                  name: { type: string }
+                  text: { type: string }
+                  checks: { type: array, items: { $ref: "#/components/schemas/Gate" } }
+                  points: { type: integer, minimum: 0, description: "to clear it (a chase's obstacle points)" }
+            thresholds:
+              type: array
+              description: "printed \"at N points\" outcomes, stored as typed"
+              items:
+                type: object
+                required: [points]
+                properties:
+                  points: { type: integer }
+                  text: { type: string }
         table:
           type: object
           description: "a rollable table (gql1.5): its die and printed rows. A run's roll of a row with a monster or treasure adds that creature or loot, as id \"<table row id>/<roll id>\", to what the push, the pull, kills and the release see"
@@ -914,6 +949,10 @@ components:
               properties:
                 id: { type: string, description: "client-minted, unique within its table, without \"/\"" }
                 value: { type: integer, description: "what the die showed; it picks the row whose min..max holds it (a marked roll sends that row's min)" }
+        points:
+          type: object
+          description: "on a run: the display-only tally per subsystem row id (play state; any integer); omit: unchanged. One whose row the author has since deleted is dropped"
+          additionalProperties: { type: integer }
         party_level: { type: [integer, "null"] }
         party_size: { type: [integer, "null"] }
         map_region:

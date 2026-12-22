@@ -423,6 +423,7 @@ const (
 	ContentResolution ContentType = "resolution"  // an alternative outcome (n4ol, resolutions.go)
 	ContentClue       ContentType = "clue"        // an investigation clue (gql1.10, clues.go)
 	ContentTable      ContentType = "table"       // a rollable table (gql1.5, tables.go)
+	ContentSubsystem  ContentType = "subsystem"   // a point-based subsystem (gql1.6, subsystems.go)
 )
 
 // ImageBlock is the payload of an `image` content item: an image the GM uploaded
@@ -478,6 +479,7 @@ type ContentItem struct {
 	Resolution *Resolution   `json:"resolution,omitempty"`
 	Clue       *Clue         `json:"clue,omitempty"`
 	Table      *Table        `json:"table,omitempty"`
+	Subsystem  *Subsystem    `json:"subsystem,omitempty"`
 	// OnlyIn names the encounter variants the item appears in; empty = all (gql1.4).
 	OnlyIn []string `json:"only_in,omitempty"`
 	// IfResolved names the resolution rows a reward row is earned under; empty =
@@ -542,6 +544,8 @@ type Encounter struct {
 	Found []string `json:"found,omitempty"`
 	// Rolled are the run's rolls per table row (play state, gql1.5).
 	Rolled map[string][]Roll `json:"rolled,omitempty"`
+	// Points are the run's display-only tally per subsystem row (play state, gql1.6).
+	Points map[string]int `json:"points,omitempty"`
 	// CloseoutNotes are the GM's optional notes from closing the encounter out
 	// (we5k.2.1); CompletedAt is when it was last closed out (complete or skipped), nil
 	// while it isn't.
@@ -843,7 +847,7 @@ var validContentTypes = map[ContentType]bool{
 	ContentMarkdown: true, ContentBoxText: true, ContentMonster: true, ContentHazard: true,
 	ContentAffliction: true, ContentSkillCheck: true, ContentPool: true, ContentTreasure: true,
 	ContentCoin: true, ContentXPAward: true, ContentReward: true, ContentImage: true,
-	ContentResolution: true, ContentClue: true, ContentTable: true,
+	ContentResolution: true, ContentClue: true, ContentTable: true, ContentSubsystem: true,
 }
 
 // Per-payload validators, shared by the `content` list. Messages use a content[i]
@@ -1019,6 +1023,10 @@ func IncompleteContent(items []ContentItem) []ContentGap {
 			if c.Clue == nil || blank(c.Clue.Name) {
 				m = append(m, "name")
 			}
+		case ContentSubsystem:
+			if c.Subsystem == nil || blank(c.Subsystem.Name) {
+				m = append(m, "name")
+			}
 		case ContentReward:
 			if c.Reward == nil || !validRewardKinds[c.Reward.Kind] {
 				m = append(m, "kind")
@@ -1087,6 +1095,7 @@ type EncounterInput struct {
 	Resolutions     *[]string           `json:"resolutions,omitempty"` // omit-keeps (n4ol)
 	Found           *[]string           `json:"found,omitempty"`       // omit-keeps (gql1.10)
 	Rolled          *map[string][]Roll  `json:"rolled,omitempty"`      // omit-keeps (gql1.5)
+	Points          *map[string]int     `json:"points,omitempty"`      // omit-keeps (gql1.6)
 	// Status is honored only by update, and only among prepared/executing/complete/skipped
 	// (legacy draft/run accepted; release has its own endpoint). Empty means
 	// "leave unchanged".
@@ -1402,6 +1411,13 @@ func (in *EncounterInput) Validate() error {
 				if err := validateSkillCheckPayload(c.Clue.Check, at+".clue.check"); err != nil {
 					return err
 				}
+			}
+		case ContentSubsystem:
+			if c.Subsystem == nil {
+				return fmt.Errorf("%s: subsystem requires a subsystem payload", at)
+			}
+			if err := validateSubsystemPayload(c.Subsystem, at); err != nil {
+				return err
 			}
 		case ContentTable:
 			if c.Table == nil {
