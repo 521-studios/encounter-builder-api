@@ -119,8 +119,17 @@ jobs:
       cancel-in-progress: false
     env:
       TF_STATE_BUCKET: 521studios-infra-tfstate-242258465702
-      OIDC_ISSUER: https://lets-roll.521studios.com
+      # pmib: prod user sign-in is on auth-service (mirrors staging's cy73.24).
+      # LETS_ROLL_URL stays lets-roll (its /api/v1 GM check and the combat push).
+      OIDC_ISSUER: https://auth.521studios.com
       LETS_ROLL_URL: https://lets-roll.521studios.com
+      SVC_OIDC_ISSUER: https://auth.521studios.com
+      OIDC_AUDIENCE: encounter-builder-web-production
+      # On (Devon, 2026-12-22). lets-roll prod verifies auth-service service tokens
+      # (aud lets-roll-production-svc, scope lr:eb-push). Needs prod auth-service to
+      # register encounter-builder-production with lr:eb-push; until its secret is
+      # readable, the push stays off.
+      LETS_ROLL_COMBAT_PUSH: "true"
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-go@v5
@@ -152,7 +161,7 @@ jobs:
         run: |
           set -o pipefail
           tofu plan -input=false -no-color -out=tfplan \
-            -var="env=production" -var="oidc_issuer=${OIDC_ISSUER}" -var="lets_roll_url=${LETS_ROLL_URL}" \
+            -var="env=production" -var="oidc_issuer=${OIDC_ISSUER}" -var="lets_roll_url=${LETS_ROLL_URL}" -var="svc_oidc_issuer=${SVC_OIDC_ISSUER}" -var="oidc_audience=${OIDC_AUDIENCE}" -var="lets_roll_combat_push=${LETS_ROLL_COMBAT_PUSH}" \
             -var="tf_state_bucket=${TF_STATE_BUCKET}"
       - name: Guard against unreviewed destroys
         working-directory: terraform
