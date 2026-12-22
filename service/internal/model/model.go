@@ -46,6 +46,10 @@ func (r ContentRef) isEmpty() bool {
 // treasure lines).
 func (r ContentRef) IsEmpty() bool { return r.isEmpty() }
 
+// IsCustom reports a GM-written block (gql1.7, content-ref.md "Fully custom
+// blocks"): json with no game_id or base. lets-roll can't import one yet (giow).
+func (r ContentRef) IsCustom() bool { return r.GameID == "" && r.Base == nil }
+
 // Source cites where a module element is printed (gql1.1), shaped like an entry of
 // pfsrd2's sources[] so one display renders both: Name is the book's title, Page its
 // page. On a chapter, encounter or content item Name is usually empty and inherits

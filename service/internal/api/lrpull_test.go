@@ -73,3 +73,14 @@ func TestLetsRollPull(t *testing.T) {
 		t.Fatalf("after unlink = %d, want 404", rec.Code)
 	}
 }
+
+// A custom creature isn't pushed (giow), so lets-roll's listing doesn't count it.
+func TestCreatureCount_LeavesCustomOut(t *testing.T) {
+	e := model.Encounter{Content: []model.ContentItem{
+		{ID: "a", Type: model.ContentMonster, Monster: &model.MonsterEntry{Ref: model.ContentRef{GameID: "gob"}, Count: 2}},
+		{ID: "c", Type: model.ContentMonster, Monster: &model.MonsterEntry{Ref: model.ContentRef{JSON: []byte(`{"name":"Bog Thing"}`)}, Count: 3}},
+	}}
+	if got := creatureCount(e); got != 2 {
+		t.Fatalf("creatureCount = %d, want 2", got)
+	}
+}

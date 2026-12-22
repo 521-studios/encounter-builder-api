@@ -85,8 +85,8 @@ func MonstersFrom(enc model.Encounter) (out []Monster, legacy []string) {
 		if c.Type != model.ContentMonster || c.Monster == nil {
 			continue
 		}
-		if c.Monster.Ref.GameID == "" && c.Monster.Ref.Base == nil {
-			continue // custom: see above
+		if c.Monster.Ref.IsCustom() {
+			continue
 		}
 		if a := c.Monster.Adjustment; a != "" && a != "none" {
 			legacy = append(legacy, c.ID)
