@@ -42,6 +42,9 @@ func (e Encounter) ValidateTags() error {
 	if err := e.validateRolls(); err != nil {
 		return err
 	}
+	if err := e.validatePoints(); err != nil {
+		return err
+	}
 	for _, id := range e.Found {
 		if !clues[id] {
 			return fmt.Errorf("found: no clue row %q", id)
@@ -80,6 +83,7 @@ func (e *Encounter) PruneStalePicks(prev Encounter) {
 	e.Resolutions = prune(e.Resolutions, prev.Resolutions, res)
 	e.Found = prune(e.Found, prev.Found, e.rowIDs(ContentClue))
 	e.pruneRolls(prev)
+	e.prunePoints(prev)
 }
 
 // prune drops the picks whose row is gone and that the save only carried back.

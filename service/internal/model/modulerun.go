@@ -58,6 +58,7 @@ type Progress struct {
 	Resolutions   []string           `json:"resolutions,omitempty"` // n4ol: the GM's ticks
 	Found         []string           `json:"found,omitempty"`       // gql1.10: clues found
 	Rolled        map[string][]Roll  `json:"rolled,omitempty"`      // gql1.5: rolls per table row
+	Points        map[string]int     `json:"points,omitempty"`      // gql1.6: tally per subsystem row
 	UpdatedAt     time.Time          `json:"updated_at"`
 }
 
@@ -79,12 +80,13 @@ func SplitEncounter(e Encounter) (Encounter, Progress) {
 		Resolutions:   e.Resolutions,
 		Found:         e.Found,
 		Rolled:        e.Rolled,
+		Points:        e.Points,
 		UpdatedAt:     e.UpdatedAt,
 	}
 	a := e
 	a.Status = ""
 	a.CloseoutNotes, a.CompletedAt, a.ReleasedAt = "", nil, nil
-	a.CombatPush, a.Kills, a.ReleasePush, a.Variant, a.Resolutions, a.Found, a.Rolled = nil, nil, nil, "", nil, nil, nil
+	a.CombatPush, a.Kills, a.ReleasePush, a.Variant, a.Resolutions, a.Found, a.Rolled, a.Points = nil, nil, nil, "", nil, nil, nil, nil
 
 	put := func(k string, o Outcome) {
 		if o.empty() {
@@ -136,7 +138,7 @@ func MergeEncounter(a Encounter, p Progress) Encounter {
 	e := a
 	e.Status = p.Status
 	e.CloseoutNotes, e.CompletedAt, e.ReleasedAt = p.CloseoutNotes, p.CompletedAt, p.ReleasedAt
-	e.CombatPush, e.Kills, e.ReleasePush, e.Variant, e.Resolutions, e.Found, e.Rolled = p.CombatPush, p.Kills, p.ReleasePush, p.Variant, p.Resolutions, p.Found, p.Rolled
+	e.CombatPush, e.Kills, e.ReleasePush, e.Variant, e.Resolutions, e.Found, e.Rolled, e.Points = p.CombatPush, p.Kills, p.ReleasePush, p.Variant, p.Resolutions, p.Found, p.Rolled, p.Points
 	if p.UpdatedAt.After(e.UpdatedAt) {
 		e.UpdatedAt = p.UpdatedAt
 	}
