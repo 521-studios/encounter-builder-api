@@ -817,7 +817,7 @@ components:
                   name: { type: string }
                   text: { type: string }
                   checks: { type: array, items: { $ref: "#/components/schemas/Gate" } }
-                  points: { type: integer, minimum: 0, description: "to clear it (a chase's obstacle points)" }
+                  points: { type: integer, description: "to clear it (a chase's obstacle points); stored as typed" }
             thresholds:
               type: array
               description: "printed \"at N points\" outcomes, stored as typed"

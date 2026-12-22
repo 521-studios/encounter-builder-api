@@ -46,9 +46,6 @@ type SubsystemThreshold struct {
 
 func validateSubsystemPayload(s *Subsystem, at string) error {
 	for i, o := range s.Obstacles {
-		if o.Points < 0 {
-			return fmt.Errorf("%s.subsystem.obstacles[%d]: points must be >= 0", at, i)
-		}
 		for j, c := range o.Checks {
 			if c.DC < 0 {
 				return fmt.Errorf("%s.subsystem.obstacles[%d].checks[%d]: dc must be >= 0", at, i, j)

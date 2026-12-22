@@ -18,8 +18,8 @@ func TestSubsystems(t *testing.T) {
 	if rec := do(t, me, http.MethodPut, mod, `{"name":"A1","points":{"nope":1},"content":`+content+`}`); rec.Code != http.StatusOK {
 		t.Fatalf("save = %d %s", rec.Code, rec.Body)
 	}
-	if rec := do(t, me, http.MethodPut, mod, `{"name":"A1","content":[{"id":"s1","type":"subsystem","subsystem":{"name":"x","obstacles":[{"name":"o","points":-2}]}}]}`); rec.Code != http.StatusBadRequest {
-		t.Fatalf("negative obstacle points = %d, want 400", rec.Code)
+	if rec := do(t, me, http.MethodPut, mod, `{"name":"A1","content":[{"id":"s1","type":"subsystem","subsystem":{"name":"x","obstacles":[{"name":"o","checks":[{"skill":"Acrobatics","dc":-2}]}]}}]}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("negative dc = %d, want 400", rec.Code)
 	}
 
 	base := "/api/app/runs/" + run.ID + "/encounters/" + id
