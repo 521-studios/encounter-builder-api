@@ -74,13 +74,14 @@ func TestLetsRollPull(t *testing.T) {
 	}
 }
 
-// A custom creature isn't pushed (giow), so lets-roll's listing doesn't count it.
+// A custom creature without HP isn't pushed, so lets-roll's listing doesn't count it.
 func TestCreatureCount_LeavesCustomOut(t *testing.T) {
 	e := model.Encounter{Content: []model.ContentItem{
 		{ID: "a", Type: model.ContentMonster, Monster: &model.MonsterEntry{Ref: model.ContentRef{GameID: "gob"}, Count: 2}},
 		{ID: "c", Type: model.ContentMonster, Monster: &model.MonsterEntry{Ref: model.ContentRef{JSON: []byte(`{"name":"Bog Thing"}`)}, Count: 3}},
+		{ID: "d", Type: model.ContentMonster, Monster: &model.MonsterEntry{Ref: model.ContentRef{JSON: []byte(`{"name":"Mud Wight","stat_block":{"defense":{"hitpoints":[{"hp":30}]}}}`)}}},
 	}}
-	if got := creatureCount(e); got != 2 {
-		t.Fatalf("creatureCount = %d, want 2", got)
+	if got := creatureCount(e); got != 3 {
+		t.Fatalf("creatureCount = %d, want 3", got)
 	}
 }

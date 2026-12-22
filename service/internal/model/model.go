@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 )
@@ -47,8 +48,35 @@ func (r ContentRef) isEmpty() bool {
 func (r ContentRef) IsEmpty() bool { return r.isEmpty() }
 
 // IsCustom reports a GM-written block (gql1.7, content-ref.md "Fully custom
-// blocks"): json with no game_id or base. lets-roll can't import one yet (giow).
+// blocks"): json with no game_id or base.
 func (r ContentRef) IsCustom() bool { return r.GameID == "" && r.Base == nil }
+
+// CustomIncomplete reports a custom creature lets-roll would refuse (giow,
+// lets-roll #288): it takes name and max HP from the block, needs both, and
+// fails the whole push without them. The SPA names these to the GM.
+func (r ContentRef) CustomIncomplete() bool {
+	if !r.IsCustom() {
+		return false
+	}
+	var b struct {
+		Name      string `json:"name"`
+		StatBlock struct {
+			Defense struct {
+				Hitpoints []struct {
+					HP json.RawMessage `json:"hp"`
+				} `json:"hitpoints"`
+			} `json:"defense"`
+		} `json:"stat_block"`
+	}
+	if json.Unmarshal(r.JSON, &b) != nil || strings.TrimSpace(b.Name) == "" || len(b.StatBlock.Defense.Hitpoints) == 0 {
+		return true
+	}
+	var hp int64
+	if json.Unmarshal(b.StatBlock.Defense.Hitpoints[0].HP, &hp) != nil {
+		return true // missing, fractional or not a number: lets-roll wants an integer
+	}
+	return hp < 1 || hp > math.MaxInt32
+}
 
 // Source cites where a module element is printed (gql1.1), shaped like an entry of
 // pfsrd2's sources[] so one display renders both: Name is the book's title, Page its

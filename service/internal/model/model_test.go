@@ -323,3 +323,30 @@ func equalStrings(a, b []string) bool {
 	}
 	return true
 }
+
+// lets-roll #288 refuses a custom creature without a name or an integer HP 1..MaxInt32.
+func TestContentRef_CustomIncomplete(t *testing.T) {
+	hp := func(v string) ContentRef {
+		return ContentRef{JSON: []byte(`{"name":"X","stat_block":{"defense":{"hitpoints":[{"hp":` + v + `}]}}}`)}
+	}
+	for name, c := range map[string]struct {
+		ref  ContentRef
+		want bool
+	}{
+		"catalog":    {ContentRef{GameID: "gob"}, false},
+		"derived":    {ContentRef{Base: &ContentRef{GameID: "gob"}, JSON: []byte(`{}`)}, false},
+		"complete":   {hp("30"), false},
+		"max":        {hp("2147483647"), false},
+		"no name":    {ContentRef{JSON: []byte(`{"stat_block":{"defense":{"hitpoints":[{"hp":30}]}}}`)}, true},
+		"blank name": {ContentRef{JSON: []byte(`{"name":"  ","stat_block":{"defense":{"hitpoints":[{"hp":30}]}}}`)}, true},
+		"no hp":      {ContentRef{JSON: []byte(`{"name":"X"}`)}, true},
+		"zero":       {hp("0"), true},
+		"too big":    {hp("2147483648"), true},
+		"fraction":   {hp("3.5"), true},
+		"string":     {hp(`"30"`), true},
+	} {
+		if got := c.ref.CustomIncomplete(); got != c.want {
+			t.Errorf("%s: CustomIncomplete = %v, want %v", name, got, c.want)
+		}
+	}
+}

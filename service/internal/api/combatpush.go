@@ -101,7 +101,7 @@ func (h *handler) combatInput(w http.ResponseWriter, r *http.Request) (model.Enc
 		return model.Encounter{}, combatpush.Input{}, false
 	}
 	if len(monsters) == 0 {
-		writeJSON(w, http.StatusUnprocessableEntity, errBody("this encounter has no monsters to push (custom creatures stay in Encounter Builder for now)"))
+		writeJSON(w, http.StatusUnprocessableEntity, errBody("this encounter has no monsters to push (a custom creature needs a name and HP to go)"))
 		return model.Encounter{}, combatpush.Input{}, false
 	}
 
