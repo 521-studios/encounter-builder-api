@@ -14,8 +14,8 @@ func TestTables(t *testing.T) {
 	mod := "/api/app/modules/" + m.ID + "/encounters/" + id
 	content := `[{"id":"t1","type":"table","table":{"name":"Wandering","die":"d6","rows":[` +
 		`{"min":1,"max":3,"text":"nothing"},{"min":4,"max":6,"text":"goblins","monster":{"ref":{"game_id":"gob"},"count":2,"adjustment":"none"}}]}}]`
-	if rec := do(t, me, http.MethodPut, mod, `{"name":"A1","content":[{"id":"t1","type":"table","table":{"name":"x","die":"d6","rows":[{"min":1,"max":4},{"min":3,"max":6}]}}]}`); rec.Code != http.StatusBadRequest {
-		t.Fatalf("overlapping rows = %d, want 400", rec.Code)
+	if rec := do(t, me, http.MethodPut, mod, `{"name":"A1","content":[{"id":"t1","type":"table","table":{"name":"x","die":"d6","rows":[{"min":1,"max":4},{"min":3,"max":6}]}}]}`); rec.Code != http.StatusOK {
+		t.Fatalf("overlapping rows = %d, want 200 (saved as typed)", rec.Code)
 	}
 	// A module stores no rolls, so it doesn't judge any it's sent.
 	if rec := do(t, me, http.MethodPut, mod, `{"name":"A1","rolled":{"nope":[{"id":"r","value":1}]},"content":`+content+`}`); rec.Code != http.StatusOK {
@@ -23,11 +23,12 @@ func TestTables(t *testing.T) {
 	}
 
 	base := "/api/app/runs/" + run.ID + "/encounters/" + id
-	if rec := do(t, me, http.MethodPut, base, `{"name":"A1","rolled":{"t1":[{"id":"r1","value":7}]},"content":`+content+`}`); rec.Code != http.StatusBadRequest {
-		t.Fatalf("roll of a missing row = %d, want 400", rec.Code)
+	if rec := do(t, me, http.MethodPut, base, `{"name":"A1","rolled":{"t1":[{"id":"r0","value":7}]},"content":`+content+`}`); rec.Code != http.StatusOK {
+		t.Fatalf("roll no row covers = %d, want 200 (the GM rolled it)", rec.Code)
 	}
-	rec := do(t, me, http.MethodPut, base, `{"name":"A1","rolled":{"t1":[{"id":"r1","value":5}]},"content":`+content+`}`)
-	if e := decodeJSON[model.Encounter](t, rec); rec.Code != http.StatusOK || len(e.Rolled["t1"]) != 1 {
+	// Carrying the uncovered roll back keeps it stored.
+	rec := do(t, me, http.MethodPut, base, `{"name":"A1","rolled":{"t1":[{"id":"r0","value":7},{"id":"r1","value":5}]},"content":`+content+`}`)
+	if e := decodeJSON[model.Encounter](t, rec); rec.Code != http.StatusOK || len(e.Rolled["t1"]) != 2 {
 		t.Fatalf("roll = %d %s", rec.Code, rec.Body)
 	}
 	if e := decodeJSON[model.Encounter](t, do(t, me, http.MethodGet, mod, "")); e.Rolled != nil {

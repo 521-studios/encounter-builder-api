@@ -14,8 +14,6 @@ func TestTables(t *testing.T) {
 	}
 
 	for i, bad := range []TableRow{
-		{Min: 3, Max: 2},
-		{Min: 2, Max: 4}, // overlaps 1–2
 		{Min: 3, Max: 3, Monster: gob, Treasure: gem},
 		{Min: 3, Max: 3, Treasure: &TreasureLine{Qty: 1, FromCreature: "m:1"}},
 		{Min: 3, Max: 3, Monster: &MonsterEntry{Count: -1}},
@@ -26,9 +24,18 @@ func TestTables(t *testing.T) {
 			t.Errorf("bad row %d passed", i)
 		}
 	}
-	ok := EncounterInput{Name: "x", Content: []ContentItem{table(TableRow{Min: 1, Max: 2}, TableRow{Min: 5, Max: 6})}} // a gap is fine
-	if err := ok.Validate(); err != nil {
-		t.Fatal(err)
+	// Gaps, overlaps and backwards rows save as typed (EB never refuses a GM's table).
+	for _, rows := range [][]TableRow{{{Min: 1, Max: 2}, {Min: 5, Max: 6}}, {{Min: 1, Max: 4}, {Min: 3, Max: 6}}, {{Min: 3, Max: 2}}} {
+		ok := EncounterInput{Name: "x", Content: []ContentItem{table(rows...)}}
+		if err := ok.Validate(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Overlap: a roll takes the first row that covers it; a backwards row covers nothing.
+	over := Encounter{Content: []ContentItem{table(TableRow{Min: 1, Max: 4, Monster: gob}, TableRow{Min: 3, Max: 6, Treasure: gem}, TableRow{Min: 9, Max: 7, Treasure: gem})},
+		Rolled: map[string][]Roll{"t": {{ID: "a", Value: 3}, {ID: "b", Value: 5}, {ID: "c", Value: 8}}}}
+	if got := over.WithRolls().Content; len(got) != 3 || got[1].Monster == nil || got[2].Treasure == nil {
+		t.Fatalf("overlap rolls = %+v", got)
 	}
 
 	e := Encounter{
@@ -83,10 +90,8 @@ func TestTables(t *testing.T) {
 
 	for i, bad := range []map[string][]Roll{
 		{"nope": {{ID: "a"}}},
-		{"t": {{ID: "a", Value: 7}}},
 		{"t": {{ID: "a", Value: 1}, {ID: "a", Value: 2}}},
 		{"t": {{Value: 1}}},
-		{"t": {{ID: "a", Value: -1}}},
 		{"t": {{ID: "a/b", Value: 1}}},
 		{"p": {{ID: "a"}}},           // not a table
 		{"t": {{ID: "x", Value: 1}}}, // t/x is an authored row's id
@@ -99,10 +104,10 @@ func TestTables(t *testing.T) {
 		}
 	}
 
-	// A value in a gap between rows is no roll.
+	// A value no row covers is kept (the GM rolled it) and expands to nothing.
 	gap := Encounter{Content: []ContentItem{table(TableRow{Min: 1, Max: 2}, TableRow{Min: 5, Max: 6, Monster: gob})}, Rolled: map[string][]Roll{"t": {{ID: "g", Value: 3}}}}
-	if gap.ValidateTags() == nil || len(gap.WithRolls().Content) != 1 {
-		t.Fatal("a gap value rolled a row")
+	if gap.ValidateTags() != nil || len(gap.WithRolls().Content) != 1 {
+		t.Fatal("a gap value rolled a row, or was refused")
 	}
 	gap.Rolled["t"][0].Value = 5
 	if gap.ValidateTags() != nil || len(gap.WithRolls().Content) != 2 {
@@ -127,12 +132,12 @@ func TestTables(t *testing.T) {
 		t.Fatalf("stale rolls = %v", got)
 	}
 
-	// A roll the author has since deleted is pruned when the save only carries it
-	// back; a new roll of a missing row stays for ValidateTags to refuse.
+	// A roll on a table the author has since deleted is pruned when the save only
+	// carries it back; one whose row is gone stays (the GM rolled it).
 	prev := Encounter{Rolled: map[string][]Roll{"t": {{ID: "a", Value: 2}}, "gone": {{ID: "x"}}}}
 	now := Encounter{Content: []ContentItem{table(TableRow{Min: 1, Max: 1})}, Rolled: map[string][]Roll{"t": {{ID: "a", Value: 2}, {ID: "n", Value: 5}}, "gone": {{ID: "x"}}}}
 	now.PruneStalePicks(prev)
-	if !reflect.DeepEqual(now.Rolled, map[string][]Roll{"t": {{ID: "n", Value: 5}}}) {
+	if !reflect.DeepEqual(now.Rolled, map[string][]Roll{"t": {{ID: "a", Value: 2}, {ID: "n", Value: 5}}}) {
 		t.Fatalf("pruned = %v", now.Rolled)
 	}
 

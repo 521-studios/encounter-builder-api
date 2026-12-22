@@ -801,7 +801,7 @@ components:
             die: { type: string, description: 'as printed: "d4", "2d6", "d%"' }
             rows:
               type: array
-              description: "min <= max; rows may leave gaps but never overlap"
+              description: "stored as typed: a roll takes the first row whose min..max holds it, so a backwards row (min > max) covers nothing; the SPA warns on overlaps"
               items:
                 type: object
                 required: [min, max]
@@ -905,7 +905,7 @@ components:
           description: "on a run: the clue rows found (play state); omit: unchanged"
         rolled:
           type: object
-          description: "on a run: rolls per table row id (play state); omit: unchanged. A roll no row covers is a 400; one whose row the author has since deleted is dropped"
+          description: "on a run: rolls per table row id (play state); omit: unchanged. A roll no row covers is kept and expands to nothing; one whose table the author has since deleted is dropped"
           additionalProperties:
             type: array
             items:

@@ -45,14 +45,8 @@ func validateTablePayload(t *Table, at string) error {
 	for i := range t.Rows {
 		r := &t.Rows[i]
 		rat := fmt.Sprintf("%s.table.rows[%d]", at, i)
-		if r.Min > r.Max {
-			return fmt.Errorf("%s: min must be <= max", rat)
-		}
-		for j := range i {
-			if o := t.Rows[j]; r.Min <= o.Max && o.Min <= r.Max {
-				return fmt.Errorf("%s: overlaps rows[%d]", rat, j)
-			}
-		}
+		// Ranges are stored as typed (EB never refuses a GM's table): a roll takes the
+		// first row that covers it, and a backwards row covers nothing. The SPA warns.
 		if r.Monster != nil && r.Treasure != nil {
 			return fmt.Errorf("%s: a row places a monster or releases treasure, not both", rat)
 		}
@@ -73,8 +67,9 @@ func validateTablePayload(t *Table, at string) error {
 	return nil
 }
 
-// validateRolls checks every roll names a table row, an existing printed row and
-// a unique id, and that no rolled item's id is already a content row's.
+// validateRolls checks every roll names a table row and a unique id, and that no
+// rolled item's id is already a content row's. A value no row covers is kept: the
+// GM rolled it, and readers skip it.
 func (e Encounter) validateRolls() error {
 	tables := e.tables()
 	ids := map[string]bool{}
@@ -82,8 +77,7 @@ func (e Encounter) validateRolls() error {
 		ids[c.ID] = true
 	}
 	for tid, rolls := range e.Rolled {
-		t, ok := tables[tid]
-		if !ok {
+		if _, ok := tables[tid]; !ok {
 			return fmt.Errorf("rolled: no table row %q", tid)
 		}
 		seen := map[string]bool{}
@@ -92,16 +86,13 @@ func (e Encounter) validateRolls() error {
 				return fmt.Errorf("rolled[%q]: each roll needs a unique id without %q", tid, RollSep)
 			}
 			seen[r.ID] = true
-			if t.rowOf(r.Value) < 0 {
-				return fmt.Errorf("rolled[%q]: no row covers %d", tid, r.Value)
-			}
 		}
 	}
 	return nil
 }
 
-// pruneRolls drops the rolls whose table or printed row the author has since
-// deleted, when the save only carries them back.
+// pruneRolls drops the rolls whose table the author has since deleted, when the
+// save only carries them back.
 func (e *Encounter) pruneRolls(prev Encounter) {
 	if len(e.Rolled) == 0 {
 		return
@@ -109,10 +100,9 @@ func (e *Encounter) pruneRolls(prev Encounter) {
 	tables := e.tables()
 	out := map[string][]Roll{}
 	for tid, rolls := range e.Rolled {
-		t, ok := tables[tid]
+		_, ok := tables[tid]
 		kept := slices.DeleteFunc(slices.Clone(rolls), func(r Roll) bool {
-			gone := !ok || t.rowOf(r.Value) < 0
-			return gone && slices.Contains(prev.Rolled[tid], r)
+			return !ok && slices.Contains(prev.Rolled[tid], r)
 		})
 		if len(kept) > 0 {
 			out[tid] = kept
@@ -124,7 +114,7 @@ func (e *Encounter) pruneRolls(prev Encounter) {
 	}
 }
 
-// rowOf is the index of the row whose range holds v, or -1.
+// rowOf is the index of the first row whose range holds v, or -1.
 func (t *Table) rowOf(v int) int {
 	for i, r := range t.Rows {
 		if v >= r.Min && v <= r.Max {
@@ -163,7 +153,7 @@ func (e Encounter) WithRolls() Encounter {
 			continue
 		}
 		for _, r := range e.Rolled[c.ID] {
-			// A stale row, or an id a later module save gave an authored row: skip.
+			// No row covers it, or a later module save gave its id to an authored row: skip.
 			i := c.Table.rowOf(r.Value)
 			if i < 0 || taken[c.ID+RollSep+r.ID] {
 				continue
