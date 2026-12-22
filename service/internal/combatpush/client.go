@@ -75,13 +75,18 @@ type KeptMonster struct {
 
 // MonstersFrom expands an encounter's monster content items into individual
 // creatures. Hazards and afflictions aren't initiative combatants in lets-roll
-// and are left out. legacy lists the content items still using the pre-template
+// and are left out, and so are custom creatures (a ref with no game_id or base,
+// gql1.7): lets-roll can't import one yet (giow), so the SPA names them to the GM.
+// legacy lists the content items still using the pre-template
 // `adjustment` field: their elite/weak can't travel in content_ref, so the caller
 // refuses the push until the GM re-applies it as a template.
 func MonstersFrom(enc model.Encounter) (out []Monster, legacy []string) {
 	for _, c := range enc.Content {
 		if c.Type != model.ContentMonster || c.Monster == nil {
 			continue
+		}
+		if c.Monster.Ref.GameID == "" && c.Monster.Ref.Base == nil {
+			continue // custom: see above
 		}
 		if a := c.Monster.Adjustment; a != "" && a != "none" {
 			legacy = append(legacy, c.ID)
