@@ -94,11 +94,11 @@ func (h *handler) listGameEncounters(w http.ResponseWriter, r *http.Request) {
 }
 
 // creatureCount is how many creatures the encounter puts in initiative, counted
-// as combatpush.MonstersFrom expands them.
+// as combatpush.MonstersFrom expands them (an incomplete custom creature stays out).
 func creatureCount(e model.Encounter) int {
 	n := 0
 	for _, c := range e.Active().Content {
-		if c.Type == model.ContentMonster && c.Monster != nil {
+		if c.Type == model.ContentMonster && c.Monster != nil && !c.Monster.Ref.CustomIncomplete() {
 			n += max(c.Monster.Count, 1)
 		}
 	}

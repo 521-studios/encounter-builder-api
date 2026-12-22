@@ -26,6 +26,8 @@ func TestMonstersFrom_ExpandsCountAndSkipsNonMonsters(t *testing.T) {
 		{ID: "h", Type: model.ContentHazard, Monster: &model.MonsterEntry{Ref: model.ContentRef{GameID: "trap"}, Count: 1}},
 		{ID: "b", Type: model.ContentMonster, Monster: &model.MonsterEntry{Ref: model.ContentRef{GameID: "wolf"}}}, // count 0 → 1
 		{ID: "m", Type: model.ContentMarkdown},
+		{ID: "c", Type: model.ContentMonster, Monster: &model.MonsterEntry{Ref: model.ContentRef{JSON: []byte(`{"name":"Bog Thing"}`)}}},                                                    // custom with no HP: lets-roll would refuse it
+		{ID: "d", Type: model.ContentMonster, Monster: &model.MonsterEntry{Ref: model.ContentRef{JSON: []byte(`{"name":"Mud Wight","stat_block":{"defense":{"hitpoints":[{"hp":30}]}}}`)}}}, // complete custom: pushed
 	}, Kills: map[string]model.Kill{"a:2": {Killed: true}, "b:1": {Killed: false}}}
 	got, legacy := MonstersFrom(enc)
 	if strings.Join(legacy, ",") != "old" {
@@ -35,7 +37,7 @@ func TestMonstersFrom_ExpandsCountAndSkipsNonMonsters(t *testing.T) {
 	for _, m := range got {
 		keys = append(keys, m.Key)
 	}
-	if strings.Join(keys, ",") != "a:1,a:2,b:1" {
+	if strings.Join(keys, ",") != "a:1,a:2,b:1,d:1" {
 		t.Fatalf("keys = %v", keys)
 	}
 	if got[0].Killed || !got[1].Killed || got[2].Killed {
