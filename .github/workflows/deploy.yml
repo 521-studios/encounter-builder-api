@@ -125,9 +125,11 @@ jobs:
       LETS_ROLL_URL: https://lets-roll.521studios.com
       SVC_OIDC_ISSUER: https://auth.521studios.com
       OIDC_AUDIENCE: encounter-builder-web-production
-      # Off until Devon decides, and prod auth-service registers
-      # encounter-builder-production with lr:eb-push.
-      LETS_ROLL_COMBAT_PUSH: "false"
+      # On (Devon, 2026-12-22). lets-roll prod verifies auth-service service tokens
+      # (aud lets-roll-production-svc, scope lr:eb-push). Needs prod auth-service to
+      # register encounter-builder-production with lr:eb-push; until its secret is
+      # readable, the push stays off.
+      LETS_ROLL_COMBAT_PUSH: "true"
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-go@v5
