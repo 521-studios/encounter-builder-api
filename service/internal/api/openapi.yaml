@@ -704,6 +704,7 @@ components:
         count: { type: integer, minimum: 1 }
         adjustment: { type: string, enum: [none, elite, weak] }
         nickname: { type: string }
+        no_xp: { type: boolean, description: "leave the row out of XP and threat (an ally, a bystander, a disease a creature delivers); absent when false" }
         loadout:
           type: array
           items:

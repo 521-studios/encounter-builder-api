@@ -117,6 +117,9 @@ type MonsterEntry struct {
 	Count      int        `json:"count"`
 	Adjustment Adjustment `json:"adjustment"`
 	Nickname   string     `json:"nickname,omitempty"`
+	// NoXP leaves the row out of XP and threat (f3vv): an ally or bystander statted
+	// in the encounter, or a disease a creature delivers. The row still shows.
+	NoXP bool `json:"no_xp,omitempty"`
 	// Loadout is the creature's carried equipment (0o77) — catalog or composed
 	// (runed) item refs, same shape as treasure/composed items, that the builder
 	// can send into the encounter loot. Opaque round-trip like treasure refs.
