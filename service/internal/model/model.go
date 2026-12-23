@@ -124,6 +124,10 @@ type MonsterEntry struct {
 	// (runed) item refs, same shape as treasure/composed items, that the builder
 	// can send into the encounter loot. Opaque round-trip like treasure refs.
 	Loadout []LoadoutItem `json:"loadout,omitempty"`
+	// LoadoutSeeded says Loadout was filled from the printed gear (5aq5), so the
+	// builder's stat block may unequip printed gear the loadout lacks. Before that
+	// an empty loadout means "not set", and only equips run.
+	LoadoutSeeded bool `json:"loadout_seeded,omitempty"`
 }
 
 // LoadoutItem is one piece of a creature's equipment: a catalog or composed item

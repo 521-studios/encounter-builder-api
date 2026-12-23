@@ -1380,6 +1380,24 @@ func TestCreate_PersistsMonsterLoadout(t *testing.T) {
 	}
 }
 
+// 5aq5: loadout_seeded round-trips through the content[] path and is absent when false.
+func TestPut_LoadoutSeededRoundTrips(t *testing.T) {
+	h, _ := newHandler(t, true, 0)
+	g := newGame(t, h)
+	rec := do(t, g.me, http.MethodPost, g.enc, `{"name":"Gauntlight"}`)
+	var enc model.Encounter
+	_ = json.Unmarshal(rec.Body.Bytes(), &enc)
+	put := `{"name":"Gauntlight","content":[{"id":"a","type":"monster","monster":{"count":1,"ref":{"game_id":"m:boggard"},"loadout_seeded":true}},
+		{"id":"b","type":"monster","monster":{"count":1,"ref":{"game_id":"m:wisp"}}}]}`
+	if rec = do(t, g.me, http.MethodPut, g.enc+"/"+enc.ID, put); rec.Code != http.StatusOK {
+		t.Fatalf("put = %d; body=%s", rec.Code, rec.Body)
+	}
+	rec = do(t, g.me, http.MethodGet, g.enc+"/"+enc.ID, "")
+	if n := strings.Count(rec.Body.String(), `"loadout_seeded":true`); n != 1 || strings.Contains(rec.Body.String(), `"loadout_seeded":false`) {
+		t.Fatalf("want exactly one loadout_seeded:true and no false, body=%s", rec.Body)
+	}
+}
+
 // f3vv: a monster, hazard or affliction row can be left out of XP; the flag
 // round-trips and is absent when false.
 func TestCreate_NoXPRoundTrips(t *testing.T) {
