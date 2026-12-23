@@ -91,15 +91,7 @@ func (h *handler) combatInput(w http.ResponseWriter, r *http.Request) (model.Enc
 		writeJSON(w, http.StatusConflict, errBody("only a prepared or executing encounter can be pushed to lets-roll"))
 		return model.Encounter{}, combatpush.Input{}, false
 	}
-	monsters, legacy := combatpush.MonstersFrom(enc.Active())
-	if len(legacy) > 0 {
-		// Pre-template elite/weak can't travel in content_ref; the GM re-applies it.
-		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{
-			"error":      "re-apply elite/weak as a template on these monsters before pushing",
-			"incomplete": legacy,
-		})
-		return model.Encounter{}, combatpush.Input{}, false
-	}
+	monsters := combatpush.MonstersFrom(enc.Active())
 	if len(monsters) == 0 {
 		writeJSON(w, http.StatusUnprocessableEntity, errBody("this encounter has no monsters to push (a custom creature needs a name and HP to go)"))
 		return model.Encounter{}, combatpush.Input{}, false

@@ -73,14 +73,22 @@ type KeptMonster struct {
 	Reason string `json:"reason"`
 }
 
+// Elite and Weak template game_ids (Monster Core). pfsrd2-data-api swaps a template
+// for the creature's own edition (resolveTemplateEntry), so a legacy creature gets
+// the Bestiary one; these two are enough for both.
+const (
+	EliteTemplateID = "8eee65a0f6f8c10e3d45d51b8e1843a0"
+	WeakTemplateID  = "1ac203c8b12b284e3082679d2a086dd0"
+)
+
 // MonstersFrom expands an encounter's monster content items into individual
 // creatures. Hazards and afflictions aren't initiative combatants in lets-roll
 // and are left out, and so is a custom creature with no name or HP, which
 // lets-roll would refuse (model.ContentRef.CustomIncomplete).
-// legacy lists the content items still using the pre-template
-// `adjustment` field: their elite/weak can't travel in content_ref, so the caller
-// refuses the push until the GM re-applies it as a template.
-func MonstersFrom(enc model.Encounter) (out []Monster, legacy []string) {
+// A pristine ref with adjustment elite/weak goes as a derived ref carrying the
+// Elite/Weak template Mod (content-ref.md, syys): lets-roll resolves it through
+// the data API. A derived ref's own Mods win, so there adjustment is ignored.
+func MonstersFrom(enc model.Encounter) (out []Monster) {
 	for _, c := range enc.Content {
 		if c.Type != model.ContentMonster || c.Monster == nil {
 			continue
@@ -88,10 +96,7 @@ func MonstersFrom(enc model.Encounter) (out []Monster, legacy []string) {
 		if c.Monster.Ref.CustomIncomplete() {
 			continue
 		}
-		if a := c.Monster.Adjustment; a != "" && a != "none" {
-			legacy = append(legacy, c.ID)
-			continue
-		}
+		ref := withAdjustment(c.Monster.Ref, c.Monster.Adjustment)
 		n := c.Monster.Count
 		if n < 1 {
 			n = 1
@@ -99,13 +104,33 @@ func MonstersFrom(enc model.Encounter) (out []Monster, legacy []string) {
 		for i := 1; i <= n; i++ {
 			out = append(out, Monster{
 				Key:      model.MonsterKey(c.ID, i),
-				Ref:      c.Monster.Ref,
+				Ref:      ref,
 				Nickname: c.Monster.Nickname,
 				Killed:   enc.Kills[model.MonsterKey(c.ID, i)].Killed,
 			})
 		}
 	}
-	return out, legacy
+	return out
+}
+
+// withAdjustment turns a pristine ref plus elite/weak into {base, modifications}
+// in lets-roll's legacy Mod shape. Anything else comes back unchanged.
+func withAdjustment(ref model.ContentRef, a model.Adjustment) model.ContentRef {
+	var mod string
+	switch a {
+	case model.AdjustmentElite:
+		mod = `{"template_game_id":"` + EliteTemplateID + `","template_name":"Elite"}`
+	case model.AdjustmentWeak:
+		mod = `{"template_game_id":"` + WeakTemplateID + `","template_name":"Weak"}`
+	default:
+		return ref
+	}
+	if ref.GameID == "" || ref.Base != nil || len(ref.Modifications) > 0 {
+		return ref // derived or custom: its own Mods (or block) win
+	}
+	// A pristine game_id is pristine even with a stray json snapshot: lets-roll reads
+	// name and HP from the resolved creature, so the snapshot is dropped.
+	return model.ContentRef{Base: &model.ContentRef{GameID: ref.GameID, Version: ref.Version}, Modifications: []json.RawMessage{json.RawMessage(mod)}}
 }
 
 type httpDoer interface {

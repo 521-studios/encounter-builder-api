@@ -231,6 +231,12 @@ func TestRuns_CombatPullMatchesThePush(t *testing.T) {
 	if rec := do(t, g.me, http.MethodPost, g.runEnc+"/"+enc.ID+"/push-combat", ""); rec.Code != http.StatusOK || pusher.in.RunID != main.RunID || !pusher.in.MainRun || len(pusher.in.Monsters) != len(main.Monsters) {
 		t.Fatalf("push = %d, sent %+v, pull %+v", rec.Code, pusher.in, main)
 	}
+	// syys: the pull, like the push, sends a weak row as the Weak template Mod (was a 422).
+	weak := decodeJSON[model.Encounter](t, do(t, g.me, http.MethodPost, g.enc, `{"name":"C23","content":[{"id":"f","type":"monster","monster":{"ref":{"game_id":"fungi"},"count":2,"adjustment":"weak"}}]}`))
+	pulled := decodeJSON[combatpush.Input](t, do(t, g.me, http.MethodGet, g.runEnc+"/"+weak.ID+"/combat", ""))
+	if len(pulled.Monsters) != 2 || pulled.Monsters[1].Ref.Base == nil || !strings.Contains(string(pulled.Monsters[1].Ref.Modifications[0]), combatpush.WeakTemplateID) {
+		t.Fatalf("weak pull = %+v", pulled)
+	}
 }
 
 // gql1.8: in a run the SPA saves the module, then the run with the module's content

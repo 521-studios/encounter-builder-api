@@ -29,22 +29,50 @@ func TestMonstersFrom_ExpandsCountAndSkipsNonMonsters(t *testing.T) {
 		{ID: "c", Type: model.ContentMonster, Monster: &model.MonsterEntry{Ref: model.ContentRef{JSON: []byte(`{"name":"Bog Thing"}`)}}},                                                    // custom with no HP: lets-roll would refuse it
 		{ID: "d", Type: model.ContentMonster, Monster: &model.MonsterEntry{Ref: model.ContentRef{JSON: []byte(`{"name":"Mud Wight","stat_block":{"defense":{"hitpoints":[{"hp":30}]}}}`)}}}, // complete custom: pushed
 	}, Kills: map[string]model.Kill{"a:2": {Killed: true}, "b:1": {Killed: false}}}
-	got, legacy := MonstersFrom(enc)
-	if strings.Join(legacy, ",") != "old" {
-		t.Fatalf("legacy = %v, want [old] (elite via the old adjustment field)", legacy)
-	}
+	got := MonstersFrom(enc)
 	keys := []string{}
 	for _, m := range got {
 		keys = append(keys, m.Key)
 	}
-	if strings.Join(keys, ",") != "a:1,a:2,b:1,d:1" {
+	if strings.Join(keys, ",") != "a:1,a:2,old:1,b:1,d:1" {
 		t.Fatalf("keys = %v", keys)
 	}
-	if got[0].Killed || !got[1].Killed || got[2].Killed {
+	if got[0].Killed || !got[1].Killed || got[3].Killed {
 		t.Fatalf("killed flags: %+v", got)
 	}
 	if got[0].Nickname != "Boss" || got[0].Ref.GameID != "gob" {
 		t.Fatalf("fields: %+v", got[0])
+	}
+}
+
+// syys: elite/weak on a pristine ref goes as the Elite/Weak template Mod (legacy
+// shape, no json); a derived ref keeps its own Mods and ignores adjustment.
+func TestMonstersFrom_AdjustmentBecomesTemplateMod(t *testing.T) {
+	derived := model.ContentRef{Base: &model.ContentRef{GameID: "ogre"}, Modifications: []json.RawMessage{json.RawMessage(`{"template_game_id":"fire"}`)}, JSON: json.RawMessage(`{"name":"Fire Ogre"}`)}
+	enc := model.Encounter{Content: []model.ContentItem{
+		{ID: "e", Type: model.ContentMonster, Monster: &model.MonsterEntry{Ref: model.ContentRef{GameID: "ogre", Version: "1.4"}, Count: 1, Adjustment: model.AdjustmentElite}},
+		{ID: "w", Type: model.ContentMonster, Monster: &model.MonsterEntry{Ref: model.ContentRef{GameID: "fungi"}, Count: 2, Adjustment: model.AdjustmentWeak}},
+		{ID: "d", Type: model.ContentMonster, Monster: &model.MonsterEntry{Ref: derived, Count: 1, Adjustment: model.AdjustmentElite}},
+		{ID: "n", Type: model.ContentMonster, Monster: &model.MonsterEntry{Ref: model.ContentRef{GameID: "gob"}, Count: 1, Adjustment: model.AdjustmentNone}},
+		{ID: "j", Type: model.ContentMonster, Monster: &model.MonsterEntry{Ref: model.ContentRef{GameID: "ogre", JSON: json.RawMessage(`{"name":"Ogre"}`)}, Count: 1, Adjustment: model.AdjustmentElite}},
+	}}
+	got := MonstersFrom(enc)
+	js := func(r model.ContentRef) string { b, _ := json.Marshal(r); return string(b) }
+	want := map[int]string{
+		0: `{"base":{"game_id":"ogre","version":"1.4"},"modifications":[{"template_game_id":"` + EliteTemplateID + `","template_name":"Elite"}]}`,
+		1: `{"base":{"game_id":"fungi"},"modifications":[{"template_game_id":"` + WeakTemplateID + `","template_name":"Weak"}]}`,
+		2: `{"base":{"game_id":"fungi"},"modifications":[{"template_game_id":"` + WeakTemplateID + `","template_name":"Weak"}]}`,
+		3: js(derived),
+		4: `{"game_id":"gob"}`,
+		5: `{"base":{"game_id":"ogre"},"modifications":[{"template_game_id":"` + EliteTemplateID + `","template_name":"Elite"}]}`, // stray json dropped
+	}
+	if len(got) != 6 {
+		t.Fatalf("got %d monsters, want 6", len(got))
+	}
+	for i, w := range want {
+		if g := js(got[i].Ref); g != w {
+			t.Errorf("monster %d ref = %s, want %s", i, g, w)
+		}
 	}
 }
 
