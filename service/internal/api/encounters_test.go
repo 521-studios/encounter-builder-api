@@ -1399,6 +1399,19 @@ func TestCreate_NoXPRoundTrips(t *testing.T) {
 	if n := strings.Count(rec.Body.String(), `"no_xp":true`); n != 3 || strings.Contains(rec.Body.String(), `"no_xp":false`) {
 		t.Fatalf("want exactly 3 no_xp:true and no no_xp:false, body=%s", rec.Body)
 	}
+	// The live content[] path, through a PUT, keeps it too.
+	put := `{"name":"Otari's Doom","content":[{"id":"o","type":"monster","monster":{"count":1,"ref":{"game_id":"m:ghost"},"no_xp":true}},
+		{"id":"t","type":"affliction","monster":{"count":1,"ref":{"game_id":"a:tetanus"},"no_xp":true}}]}`
+	rec = do(t, g.me, http.MethodPut, g.enc+"/"+enc.ID, put)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("put = %d; body=%s", rec.Code, rec.Body)
+	}
+	rec = do(t, g.me, http.MethodGet, g.enc+"/"+enc.ID, "")
+	var got model.Encounter
+	_ = json.Unmarshal(rec.Body.Bytes(), &got)
+	if c := got.Content; len(c) != 2 || !c[0].Monster.NoXP || !c[1].Monster.NoXP {
+		t.Fatalf("content no_xp not kept: %s", rec.Body)
+	}
 }
 
 func TestCreate_V2FieldsAndTemplatedMonster(t *testing.T) {
