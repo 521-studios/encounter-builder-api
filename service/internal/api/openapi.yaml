@@ -719,6 +719,7 @@ components:
               ref: { $ref: "#/components/schemas/ContentRef" }
               qty: { type: integer }
               variant: { type: string }
+        loadout_seeded: { type: boolean, description: "the loadout was filled from the printed gear, so the builder's stat block unequips printed gear it lacks; absent when false" }
     Gate:
       type: object
       properties: { skill: { type: string }, dc: { type: integer } }
