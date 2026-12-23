@@ -54,6 +54,7 @@ func TestMonstersFrom_AdjustmentBecomesTemplateMod(t *testing.T) {
 		{ID: "w", Type: model.ContentMonster, Monster: &model.MonsterEntry{Ref: model.ContentRef{GameID: "fungi"}, Count: 2, Adjustment: model.AdjustmentWeak}},
 		{ID: "d", Type: model.ContentMonster, Monster: &model.MonsterEntry{Ref: derived, Count: 1, Adjustment: model.AdjustmentElite}},
 		{ID: "n", Type: model.ContentMonster, Monster: &model.MonsterEntry{Ref: model.ContentRef{GameID: "gob"}, Count: 1, Adjustment: model.AdjustmentNone}},
+		{ID: "j", Type: model.ContentMonster, Monster: &model.MonsterEntry{Ref: model.ContentRef{GameID: "ogre", JSON: json.RawMessage(`{"name":"Ogre"}`)}, Count: 1, Adjustment: model.AdjustmentElite}},
 	}}
 	got := MonstersFrom(enc)
 	js := func(r model.ContentRef) string { b, _ := json.Marshal(r); return string(b) }
@@ -63,9 +64,10 @@ func TestMonstersFrom_AdjustmentBecomesTemplateMod(t *testing.T) {
 		2: `{"base":{"game_id":"fungi"},"modifications":[{"template_game_id":"` + WeakTemplateID + `","template_name":"Weak"}]}`,
 		3: js(derived),
 		4: `{"game_id":"gob"}`,
+		5: `{"base":{"game_id":"ogre"},"modifications":[{"template_game_id":"` + EliteTemplateID + `","template_name":"Elite"}]}`, // stray json dropped
 	}
-	if len(got) != 5 {
-		t.Fatalf("got %d monsters, want 5", len(got))
+	if len(got) != 6 {
+		t.Fatalf("got %d monsters, want 6", len(got))
 	}
 	for i, w := range want {
 		if g := js(got[i].Ref); g != w {

@@ -125,9 +125,11 @@ func withAdjustment(ref model.ContentRef, a model.Adjustment) model.ContentRef {
 	default:
 		return ref
 	}
-	if ref.GameID == "" || ref.Base != nil || len(ref.Modifications) > 0 || len(ref.JSON) > 0 {
+	if ref.GameID == "" || ref.Base != nil || len(ref.Modifications) > 0 {
 		return ref // derived or custom: its own Mods (or block) win
 	}
+	// A pristine game_id is pristine even with a stray json snapshot: lets-roll reads
+	// name and HP from the resolved creature, so the snapshot is dropped.
 	return model.ContentRef{Base: &model.ContentRef{GameID: ref.GameID, Version: ref.Version}, Modifications: []json.RawMessage{json.RawMessage(mod)}}
 }
 
