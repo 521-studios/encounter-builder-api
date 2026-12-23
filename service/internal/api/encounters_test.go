@@ -1380,6 +1380,27 @@ func TestCreate_PersistsMonsterLoadout(t *testing.T) {
 	}
 }
 
+// f3vv: a monster, hazard or affliction row can be left out of XP; the flag
+// round-trips and is absent when false.
+func TestCreate_NoXPRoundTrips(t *testing.T) {
+	h, _ := newHandler(t, true, 0)
+	g := newGame(t, h)
+	body := `{"name":"Otari's Doom","monsters":[{"count":1,"ref":{"game_id":"m:ghost"},"no_xp":true},{"count":2,"ref":{"game_id":"m:wisp"}}],
+		"hazards":[{"count":1,"ref":{"game_id":"h:pit"},"no_xp":true}],"afflictions":[{"count":1,"ref":{"game_id":"a:tetanus"},"no_xp":true}]}`
+	rec := do(t, g.me, http.MethodPost, g.enc, body)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create = %d, want 201; body=%s", rec.Code, rec.Body)
+	}
+	var enc model.Encounter
+	_ = json.Unmarshal(rec.Body.Bytes(), &enc)
+	if !enc.Monsters[0].NoXP || enc.Monsters[1].NoXP || !enc.Hazards[0].NoXP || !enc.Afflictions[0].NoXP {
+		t.Fatalf("no_xp not round-tripped: %+v %+v %+v", enc.Monsters, enc.Hazards, enc.Afflictions)
+	}
+	if n := strings.Count(rec.Body.String(), `"no_xp":true`); n != 3 || strings.Contains(rec.Body.String(), `"no_xp":false`) {
+		t.Fatalf("want exactly 3 no_xp:true and no no_xp:false, body=%s", rec.Body)
+	}
+}
+
 func TestCreate_V2FieldsAndTemplatedMonster(t *testing.T) {
 	h, _ := newHandler(t, true, 0)
 	g := newGame(t, h)
