@@ -702,7 +702,13 @@ components:
       properties:
         ref: { $ref: "#/components/schemas/ContentRef" }
         count: { type: integer, minimum: 1 }
-        adjustment: { type: string, enum: [none, elite, weak] }
+        adjustment:
+          type: string
+          enum: [none, elite, weak]
+          description: |
+            Elite or Weak on a pristine ref (`game_id`): XP and threat count it, and the push to
+            Let's Roll sends it as the Elite/Weak template. On a derived ref (`base` +
+            `modifications`) it is ignored: the ref's own template Mods win.
         nickname: { type: string }
         loadout:
           type: array

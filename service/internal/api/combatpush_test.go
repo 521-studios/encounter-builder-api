@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/521studios/encounter-builder-api/internal/combatpush"
@@ -65,11 +66,15 @@ func TestPushCombat(t *testing.T) {
 	if rec := do(t, router, http.MethodPost, base+"/push-combat", ""); rec.Code != http.StatusConflict {
 		t.Fatalf("push complete = %d, want 409", rec.Code)
 	}
-	// Legacy elite/weak and empty rooms are refused before calling lets-roll.
-	legacy := create(`{"name":"Old","content":[{"id":"x","type":"monster","monster":{"ref":{"game_id":"ogre"},"count":1,"adjustment":"elite"}}]}`)
-	if rec := do(t, router, http.MethodPost, legacy+"/push-combat", ""); rec.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("legacy = %d, want 422", rec.Code)
+	// syys: elite/weak via adjustment pushes, as the Elite template Mod.
+	elite := create(`{"name":"Old","content":[{"id":"x","type":"monster","monster":{"ref":{"game_id":"ogre"},"count":1,"adjustment":"elite"}}]}`)
+	if rec := do(t, router, http.MethodPost, elite+"/push-combat", ""); rec.Code != http.StatusOK {
+		t.Fatalf("elite push = %d, want 200", rec.Code)
 	}
+	if r := pusher.in.Monsters[0].Ref; r.Base == nil || r.Base.GameID != "ogre" || len(r.Modifications) != 1 || !strings.Contains(string(r.Modifications[0]), combatpush.EliteTemplateID) {
+		t.Fatalf("elite pushed as %+v", r)
+	}
+	// An empty room is refused before calling lets-roll.
 	if rec := do(t, router, http.MethodPost, create(`{"name":"Empty"}`)+"/push-combat", ""); rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("empty = %d, want 422", rec.Code)
 	}
