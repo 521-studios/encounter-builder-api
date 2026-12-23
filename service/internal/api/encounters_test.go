@@ -60,6 +60,8 @@ func (m *memDynamo) TransactWriteItems(_ context.Context, in *dynamodb.TransactW
 			k, cond = it.Put.Item, it.Put.ConditionExpression
 		case it.ConditionCheck != nil:
 			k, cond = it.ConditionCheck.Key, it.ConditionCheck.ConditionExpression
+		case it.Delete != nil:
+			k, cond = it.Delete.Key, it.Delete.ConditionExpression
 		}
 		code := "None"
 		var cur map[string]types.AttributeValue

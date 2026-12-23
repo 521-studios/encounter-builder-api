@@ -100,11 +100,11 @@ func (c *Compat) List(ctx context.Context, sc Scope) ([]model.Encounter, error) 
 	return authored, nil
 }
 
-// Delete removes a module encounter (and, with a run in scope, that run's progress
-// for it). Refused with ErrInUse while any other run of the module has released it,
-// so a receipt never loses its encounter: the delete is one transaction with a
-// condition check on every other run's progress, so a release racing it can't slip
-// between the check and the delete.
+// Delete removes a module encounter and every run's progress for it (raol: other
+// runs' PROGRESS# items no longer pile up as orphans). Refused with ErrInUse while
+// any other run of the module has released it, so a receipt never loses its
+// encounter: the delete is one transaction, each other run's progress deleted only
+// if unreleased, so a release racing it can't slip between the check and the delete.
 func (c *Compat) Delete(ctx context.Context, sc Scope, id string) error {
 	runs, err := c.ListModuleRuns(ctx, sc.Module)
 	if err != nil {
@@ -120,7 +120,7 @@ func (c *Compat) Delete(ctx context.Context, sc Scope, id string) error {
 			continue
 		}
 		others = append(others, run)
-		tx = append(tx, types.TransactWriteItem{ConditionCheck: &types.ConditionCheck{
+		tx = append(tx, types.TransactWriteItem{Delete: &types.Delete{
 			TableName:                aws.String(c.table),
 			Key:                      key(runPK(run), progressSK+id),
 			ConditionExpression:      aws.String("attribute_not_exists(#released)"),
