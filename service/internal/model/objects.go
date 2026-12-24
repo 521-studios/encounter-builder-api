@@ -1,0 +1,27 @@
+package model
+
+import "fmt"
+
+// Objects (28se): a `object` content row for a stated interactive object that
+// isn't a creature, hazard or affliction, e.g. a throne with AC 10, Hardness 2,
+// HP 3 that collapses when broken. Recorded only: no XP, never released or
+// pushed to lets-roll.
+
+// Object is the payload of an `object` content row. Zero stats are unset.
+type Object struct {
+	Name     string `json:"name"`
+	AC       int    `json:"ac,omitempty"`
+	Hardness int    `json:"hardness,omitempty"`
+	HP       int    `json:"hp,omitempty"`
+	BT       int    `json:"bt,omitempty"`   // Broken Threshold
+	Text     string `json:"text,omitempty"` // markdown: what it is, what breaking it does
+}
+
+func validateObjectPayload(o *Object, at string) error {
+	for _, v := range []int{o.AC, o.Hardness, o.HP, o.BT} {
+		if v < 0 {
+			return fmt.Errorf("%s: object stats must be >= 0", at)
+		}
+	}
+	return nil
+}

@@ -542,6 +542,7 @@ const (
 	ContentClue       ContentType = "clue"        // an investigation clue (gql1.10, clues.go)
 	ContentTable      ContentType = "table"       // a rollable table (gql1.5, tables.go)
 	ContentSubsystem  ContentType = "subsystem"   // a point-based subsystem (gql1.6, subsystems.go)
+	ContentObject     ContentType = "object"      // a stated interactive object (28se, objects.go)
 )
 
 // ImageBlock is the payload of an `image` content item: an image the GM uploaded
@@ -598,6 +599,7 @@ type ContentItem struct {
 	Clue       *Clue         `json:"clue,omitempty"`
 	Table      *Table        `json:"table,omitempty"`
 	Subsystem  *Subsystem    `json:"subsystem,omitempty"`
+	Object     *Object       `json:"object,omitempty"`
 	// OnlyIn names the encounter variants the item appears in; empty = all (gql1.4).
 	OnlyIn []string `json:"only_in,omitempty"`
 	// IfResolved names the resolution rows a reward row is earned under; empty =
@@ -973,7 +975,7 @@ var validContentTypes = map[ContentType]bool{
 	ContentMarkdown: true, ContentBoxText: true, ContentMonster: true, ContentHazard: true,
 	ContentAffliction: true, ContentSkillCheck: true, ContentPool: true, ContentTreasure: true,
 	ContentCoin: true, ContentXPAward: true, ContentReward: true, ContentImage: true,
-	ContentResolution: true, ContentClue: true, ContentTable: true, ContentSubsystem: true,
+	ContentResolution: true, ContentClue: true, ContentTable: true, ContentSubsystem: true, ContentObject: true,
 }
 
 // Per-payload validators, shared by the `content` list. Messages use a content[i]
@@ -1151,6 +1153,10 @@ func IncompleteContent(items []ContentItem) []ContentGap {
 			}
 		case ContentSubsystem:
 			if c.Subsystem == nil || blank(c.Subsystem.Name) {
+				m = append(m, "name")
+			}
+		case ContentObject:
+			if c.Object == nil || blank(c.Object.Name) {
 				m = append(m, "name")
 			}
 		case ContentReward:
@@ -1542,6 +1548,13 @@ func (in *EncounterInput) Validate() error {
 				if err := validateSkillCheckPayload(c.Clue.Check, at+".clue.check"); err != nil {
 					return err
 				}
+			}
+		case ContentObject:
+			if c.Object == nil {
+				return fmt.Errorf("%s: object requires an object payload", at)
+			}
+			if err := validateObjectPayload(c.Object, at); err != nil {
+				return err
 			}
 		case ContentSubsystem:
 			if c.Subsystem == nil {

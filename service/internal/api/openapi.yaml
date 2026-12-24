@@ -787,7 +787,7 @@ components:
       required: [id, type]
       properties:
         id: { type: string, description: "stable; play state and kills key on it" }
-        type: { type: string, enum: [markdown, box_text, monster, hazard, affliction, skill_check, pool, treasure, coin, xp_award, reward, image, resolution, clue, table, subsystem] }
+        type: { type: string, enum: [markdown, box_text, monster, hazard, affliction, skill_check, pool, treasure, coin, xp_award, reward, image, resolution, clue, table, subsystem, object] }
         source: { $ref: "#/components/schemas/Source", description: "the page this row is printed on; a full-replace PUT drops it unless sent back" }
         only_in:
           type: array
@@ -814,6 +814,17 @@ components:
             text: { type: string, description: "what it reveals, and where it leads" }
             check: { $ref: "#/components/schemas/SkillCheck", description: "set when it's found by a roll" }
             after: { type: array, items: { type: string }, description: "encounter ids that must happen first (soft, never blocks; the clue's own scene is ignored)" }
+        object:
+          type: object
+          description: "a stated interactive object that isn't a creature or hazard (28se), e.g. a throne with AC 10, Hardness 2, HP 3. Recorded only: no XP, never released or pushed"
+          required: [name]
+          properties:
+            name: { type: string }
+            ac: { type: integer, minimum: 0, description: "0: unset" }
+            hardness: { type: integer, minimum: 0, description: "0: unset" }
+            hp: { type: integer, minimum: 0, description: "0: unset" }
+            bt: { type: integer, minimum: 0, description: "Broken Threshold; 0: unset" }
+            text: { type: string, description: "markdown: what it is, what breaking it does" }
         subsystem:
           type: object
           description: "a point-based subsystem (gql1.6: chase, victory points, influence, research...) as printed. Recorded, never run: a run keeps a display-only tally (points), and what a threshold earns is a reward row with if_resolved. Never pushed or released itself"
