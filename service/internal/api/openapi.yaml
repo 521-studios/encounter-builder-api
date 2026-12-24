@@ -142,6 +142,7 @@ paths:
       responses:
         "201": { $ref: "#/components/responses/EncounterCreated" }
         "400": { $ref: "#/components/responses/BadRequest" }
+        "422": { $ref: "#/components/responses/LabAdjustment" }
         "404": { $ref: "#/components/responses/NotFound" }
   /api/app/modules/{moduleID}/encounters/{encounterID}:
     parameters: [{ $ref: "#/components/parameters/moduleID" }, { $ref: "#/components/parameters/encounterID" }]
@@ -166,6 +167,7 @@ paths:
       responses:
         "200": { $ref: "#/components/responses/Encounter" }
         "400": { $ref: "#/components/responses/BadRequest" }
+        "422": { $ref: "#/components/responses/LabAdjustment" }
         "404": { $ref: "#/components/responses/NotFound" }
     delete:
       tags: [modules]
@@ -515,6 +517,7 @@ components:
               url: { type: string }
               fields: { type: object, additionalProperties: { type: string } }
     BadRequest: { description: Invalid input, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    LabAdjustment: { description: "Elite or weak on a Monster Lab creature (its level already counts its templates; add them in Monster Lab)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
     Unauthorized: { description: "Missing or invalid token (error = invalid_token)", content: { application/json: { schema: { $ref: "#/components/schemas/AuthError" } } } }
     InsufficientScope: { description: "An API token without the scope this needs (error = insufficient_scope)", content: { application/json: { schema: { $ref: "#/components/schemas/AuthError" } } } }
     Forbidden: { description: Not your game, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
@@ -709,6 +712,8 @@ components:
             Elite or Weak on a pristine ref (`game_id`): XP and threat count it, and the push to
             Let's Roll sends it as the Elite/Weak template. On a derived ref (`base` +
             `modifications`) it is ignored: the ref's own template Mods win.
+            On a Monster Lab creature (`json.lab`, or a Mod with a string `kind`) anything but
+            `none` is a 422: its level already counts its templates.
         nickname: { type: string }
         no_xp: { type: boolean, description: "leave the row out of XP and threat (an ally, a bystander, a disease a creature delivers); absent when false" }
         loadout:

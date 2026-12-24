@@ -7,6 +7,7 @@ package model
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"strings"
@@ -40,6 +41,32 @@ type ContentRef struct {
 func (r ContentRef) isEmpty() bool {
 	baseEmpty := r.Base == nil || r.Base.isEmpty()
 	return r.GameID == "" && baseEmpty && len(r.Modifications) == 0 && len(r.JSON) == 0
+}
+
+// ErrLabAdjustment: elite/weak on a Monster Lab creature. The Lab's block level
+// already counts its templates, so XP would count them twice (h1hn.36). 422.
+var ErrLabAdjustment = errors.New("elite/weak can't go on a Monster Lab creature: add templates in Monster Lab")
+
+// FromMonsterLab reports whether the ref came from Monster Lab: json.lab is set, or a
+// Mod has a string `kind` (the Lab's Mod shape). Same test as EB-web's fromMonsterLab.
+func (r ContentRef) FromMonsterLab() bool {
+	var j struct {
+		Lab json.RawMessage `json:"lab"`
+	}
+	if json.Unmarshal(r.JSON, &j) == nil && len(j.Lab) > 0 && string(j.Lab) != "null" {
+		return true
+	}
+	for _, m := range r.Modifications {
+		var mod struct {
+			Kind any `json:"kind"`
+		}
+		if json.Unmarshal(m, &mod) == nil {
+			if _, ok := mod.Kind.(string); ok {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // IsEmpty reports whether the ref names no content — the exported form of isEmpty
@@ -909,6 +936,9 @@ func validateMonsterPayload(m *MonsterEntry, allowAdjustment bool, at string) er
 		} else if !validAdjustments[m.Adjustment] {
 			return fmt.Errorf("%s: invalid adjustment %q", at, m.Adjustment)
 		}
+		if m.Adjustment != AdjustmentNone && m.Ref.FromMonsterLab() {
+			return fmt.Errorf("%s: %w", at, ErrLabAdjustment)
+		}
 	} else {
 		m.Adjustment = AdjustmentNone
 	}
@@ -1171,6 +1201,9 @@ func (in *EncounterInput) Validate() error {
 			m.Adjustment = AdjustmentNone
 		} else if !validAdjustments[m.Adjustment] {
 			return fmt.Errorf("monster[%d]: invalid adjustment %q", i, m.Adjustment)
+		}
+		if m.Adjustment != AdjustmentNone && m.Ref.FromMonsterLab() {
+			return fmt.Errorf("monster[%d]: %w", i, ErrLabAdjustment)
 		}
 		for j := range m.Loadout {
 			l := &m.Loadout[j]

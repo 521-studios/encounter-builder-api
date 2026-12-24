@@ -1693,3 +1693,32 @@ func TestGet_PresentsLegacyStatus(t *testing.T) {
 		}
 	}
 }
+
+// h1hn.36: elite/weak on a Monster Lab creature is a 422. The Lab's block level already
+// counts its templates, so XP would count them twice. A catalog row (even a derived one
+// with EB's own Mods) and a Lab row with no adjustment still save.
+func TestCreate_LabCreatureRefusesEliteWeak(t *testing.T) {
+	h, _ := newHandler(t, true, 0)
+	g := newGame(t, h)
+	row := func(ref, adj string) string {
+		return `{"name":"x","content":[{"id":"1","type":"monster","monster":{"ref":` + ref + `,"count":1,"adjustment":"` + adj + `"}}]}`
+	}
+	labMods := `{"base":{"game_id":"M:1"},"modifications":[{"kind":"template","id":"01L","v":1,"params":{"game_id":"T:1"}}],"json":{"name":"Altered"}}`
+	labJSON := `{"json":{"name":"Scratch","lab":{"id":"c1"}}}`
+	ebMods := `{"base":{"game_id":"M:1"},"modifications":[{"template_game_id":"T:1"}],"json":{"name":"Elite M"}}`
+	for _, c := range []struct {
+		body string
+		want int
+	}{
+		{row(labMods, "elite"), http.StatusUnprocessableEntity},
+		{row(labJSON, "weak"), http.StatusUnprocessableEntity},
+		{`{"name":"x","monsters":[{"ref":` + labMods + `,"count":1,"adjustment":"weak"}]}`, http.StatusUnprocessableEntity},
+		{row(labMods, "none"), http.StatusCreated},
+		{row(ebMods, "elite"), http.StatusCreated},
+		{row(`{"game_id":"M:1"}`, "elite"), http.StatusCreated},
+	} {
+		if rec := do(t, g.me, http.MethodPost, g.enc, c.body); rec.Code != c.want {
+			t.Fatalf("%s: want %d, got %d (%s)", c.body, c.want, rec.Code, rec.Body)
+		}
+	}
+}

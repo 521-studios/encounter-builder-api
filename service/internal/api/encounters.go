@@ -22,7 +22,7 @@ func (h *handler) createEncounter(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := in.Validate(); err != nil {
-		writeJSON(w, http.StatusBadRequest, errBody(err.Error()))
+		writeJSON(w, validateStatus(err), errBody(err.Error()))
 		return
 	}
 	now := time.Now().UTC()
@@ -135,7 +135,7 @@ func (h *handler) updateEncounter(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := in.Validate(); err != nil {
-		writeJSON(w, http.StatusBadRequest, errBody(err.Error()))
+		writeJSON(w, validateStatus(err), errBody(err.Error()))
 		return
 	}
 	// Update may move freely among prepared/executing/complete/skipped (latest change
@@ -438,4 +438,12 @@ func requireParty(w http.ResponseWriter, r *http.Request) bool {
 		return false
 	}
 	return true
+}
+
+// validateStatus: 422 for elite/weak on a Monster Lab creature, else 400.
+func validateStatus(err error) int {
+	if errors.Is(err, model.ErrLabAdjustment) {
+		return http.StatusUnprocessableEntity
+	}
+	return http.StatusBadRequest
 }
