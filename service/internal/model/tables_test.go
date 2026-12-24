@@ -147,3 +147,47 @@ func TestTables(t *testing.T) {
 		t.Fatal("rolled isn't play state")
 	}
 }
+
+// o2ec: a rolled creature's loadout becomes gear lines per carrying creature, right
+// after it; they move only when that creature is killed, and undoing the roll drops them.
+func TestRolledCreatureGear(t *testing.T) {
+	club := LoadoutItem{Ref: ContentRef{GameID: "club"}, Qty: 1, Variant: "+1"}
+	ogres := &MonsterEntry{Count: 2, Loadout: []LoadoutItem{club, {Qty: 1}}} // a blank loadout row adds nothing
+	e := Encounter{
+		Content: []ContentItem{{ID: "t", Type: ContentTable, Table: &Table{Name: "Ogres", Die: "d6", Rows: []TableRow{{Min: 1, Max: 6, Monster: ogres}}}}},
+		Rolled:  map[string][]Roll{"t": {{ID: "a", Value: 2}}},
+	}
+	a := e.Active()
+	var got []string
+	for _, c := range a.Content {
+		got = append(got, c.ID)
+	}
+	if want := []string{"t", "t/a", "t/a/gear1.0", "t/a/gear2.0"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("active = %v, want %v", got, want)
+	}
+	g := a.Content[3].Treasure
+	if g.FromCreature != "t/a:2" || g.Ref.GameID != "club" || g.Variant != "+1" || g.LineID != "t/a/gear2.0" {
+		t.Fatalf("gear line = %+v", g)
+	}
+	if a.Moving(*g) != 0 {
+		t.Fatal("an unkilled ogre's club moved")
+	}
+	a.Kills = map[string]Kill{"t/a:2": {Killed: true}}
+	if a.Moving(*g) != 1 {
+		t.Fatal("a killed ogre's club stayed behind")
+	}
+	// A table inside a pool: its gear still goes to the default pool, as authored gear does.
+	pooled := e
+	pooled.Content = append([]ContentItem{{ID: "lead", Type: ContentCoin, Coin: &CoinDrop{}}, {ID: "p", Type: ContentPool, Pool: &PoolHeader{Name: "Cache"}}}, e.Content...)
+	got = nil
+	for _, c := range pooled.Active().Content {
+		got = append(got, c.ID)
+	}
+	if want := []string{"lead", "t/a/gear1.0", "t/a/gear2.0", "p", "t", "t/a"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("pooled = %v, want %v", got, want)
+	}
+	e.Rolled = nil
+	if n := len(e.Active().Content); n != 1 {
+		t.Fatalf("undone roll left %d items", n)
+	}
+}
