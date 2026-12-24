@@ -47,6 +47,43 @@ func (r ContentRef) isEmpty() bool {
 // already counts its templates, so XP would count them twice (h1hn.36). 422.
 var ErrLabAdjustment = errors.New("elite/weak can't go on a Monster Lab creature: add templates in Monster Lab")
 
+// LabAdjustment returns ErrLabAdjustment when any monster row of the validated input
+// (legacy monsters/challenges, content, content tables) is a Monster Lab creature
+// with elite/weak. Only an authored (module) write runs it: a run's save echoes the
+// stored authored rows, and play state must never be stuck on one (show, don't block).
+func (in *EncounterInput) LabAdjustment() error {
+	lab := func(m *MonsterEntry, at string) error {
+		if m != nil && m.Adjustment != "" && m.Adjustment != AdjustmentNone && m.Ref.FromMonsterLab() {
+			return fmt.Errorf("%s: %w", at, ErrLabAdjustment)
+		}
+		return nil
+	}
+	for i := range in.Monsters {
+		if err := lab(&in.Monsters[i], fmt.Sprintf("monster[%d]", i)); err != nil {
+			return err
+		}
+	}
+	for i, c := range in.Challenges {
+		if err := lab(c.Monster, fmt.Sprintf("challenge[%d]", i)); err != nil {
+			return err
+		}
+	}
+	for i, c := range in.Content {
+		at := fmt.Sprintf("content[%d]", i)
+		if err := lab(c.Monster, at); err != nil {
+			return err
+		}
+		if c.Table != nil {
+			for j := range c.Table.Rows {
+				if err := lab(c.Table.Rows[j].Monster, fmt.Sprintf("%s.table.rows[%d]", at, j)); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
 // FromMonsterLab reports whether the ref came from Monster Lab: json.lab is set, or a
 // Mod has a string `kind` (the Lab's Mod shape). Same test as EB-web's fromMonsterLab.
 func (r ContentRef) FromMonsterLab() bool {
@@ -936,9 +973,6 @@ func validateMonsterPayload(m *MonsterEntry, allowAdjustment bool, at string) er
 		} else if !validAdjustments[m.Adjustment] {
 			return fmt.Errorf("%s: invalid adjustment %q", at, m.Adjustment)
 		}
-		if m.Adjustment != AdjustmentNone && m.Ref.FromMonsterLab() {
-			return fmt.Errorf("%s: %w", at, ErrLabAdjustment)
-		}
 	} else {
 		m.Adjustment = AdjustmentNone
 	}
@@ -1201,9 +1235,6 @@ func (in *EncounterInput) Validate() error {
 			m.Adjustment = AdjustmentNone
 		} else if !validAdjustments[m.Adjustment] {
 			return fmt.Errorf("monster[%d]: invalid adjustment %q", i, m.Adjustment)
-		}
-		if m.Adjustment != AdjustmentNone && m.Ref.FromMonsterLab() {
-			return fmt.Errorf("monster[%d]: %w", i, ErrLabAdjustment)
 		}
 		for j := range m.Loadout {
 			l := &m.Loadout[j]
