@@ -820,10 +820,10 @@ components:
           required: [name]
           properties:
             name: { type: string }
-            ac: { type: integer, minimum: 0, description: "0: unset" }
-            hardness: { type: integer, minimum: 0, description: "0: unset" }
-            hp: { type: integer, minimum: 0, description: "0: unset" }
-            bt: { type: integer, minimum: 0, description: "Broken Threshold; 0: unset" }
+            ac: { type: integer, minimum: 0, description: "omitted: unset; 0 is a printed value" }
+            hardness: { type: integer, minimum: 0, description: "omitted: unset; 0 is a printed value" }
+            hp: { type: integer, minimum: 0, description: "omitted: unset; 0 is a printed value" }
+            bt: { type: integer, minimum: 0, description: "Broken Threshold; omitted: unset; 0 is a printed value" }
             text: { type: string, description: "markdown: what it is, what breaking it does" }
         subsystem:
           type: object
