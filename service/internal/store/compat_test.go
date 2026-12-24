@@ -139,6 +139,21 @@ func TestCompatDeleteGuards(t *testing.T) {
 		t.Fatalf("compat delete: %v", err)
 	}
 
+	// raol: an unreleased encounter's delete sweeps every run's progress for it,
+	// not just the run in scope.
+	_ = putBoth(ctx, c, game, model.Encounter{ID: "e2", Status: model.StatusComplete})
+	other := Scope{Module: game.Module, Run: "r2"}
+	_ = c.PutProgress(ctx, "r2", model.Progress{EncounterID: "e2", Status: model.StatusExecuting})
+	_ = c.PutRun(ctx, model.Run{ID: "r2", ModuleID: game.Module, GMSub: "u7", Name: "Tuesday"})
+	if err := c.Delete(ctx, Scope{Module: game.Module, Mode: Authored}, "e2"); err != nil {
+		t.Fatalf("module delete of an unreleased encounter: %v", err)
+	}
+	for _, run := range []string{game.Run, other.Run} {
+		if ps, _ := c.ListProgress(ctx, run); len(ps) != 0 {
+			t.Fatalf("run %s kept progress for a deleted encounter: %+v", run, ps)
+		}
+	}
+
 	// A module with no runs deletes cleanly, with its owner pointer.
 	_ = c.PutModule(ctx, model.Module{ID: "solo", OwnerSub: "u7", Name: "Solo"})
 	solo := Scope{Module: "solo", Mode: Authored}
