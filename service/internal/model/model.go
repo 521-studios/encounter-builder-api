@@ -399,7 +399,22 @@ type Exit struct {
 	// DC 18 to spot a secret door, Athletics DC 15 to climb). Also per-direction.
 	Skill string `json:"skill,omitempty"`
 	DC    int    `json:"dc,omitempty"`
+	// Kind is how the passage works (vwum): empty is an ordinary open way. Orthogonal
+	// to Secret, so a hidden locked door is {kind: locked, secret: true}. One-way says
+	// there's no way back, which a missing reverse exit alone can't say.
+	Kind ExitKind `json:"kind,omitempty"`
 }
+
+// ExitKind is an Exit's passage type; empty is an ordinary open way.
+type ExitKind string
+
+const (
+	ExitLocked   ExitKind = "locked"
+	ExitStuck    ExitKind = "stuck"
+	ExitOneWay   ExitKind = "one_way"
+	ExitStairs   ExitKind = "stairs"
+	ExitTeleport ExitKind = "teleport"
+)
 
 // Precondition gates running an encounter on another one (d886): A25's
 // Vampiric Mist appears only once the A11 haunt is defeated. AfterEncounterID
@@ -944,6 +959,9 @@ var validRoomTypes = map[RoomType]bool{
 	RoomCombat: true, RoomHazard: true, RoomHaunt: true, RoomExploration: true,
 	RoomSocial: true, RoomKnowledge: true, RoomEmpty: true,
 }
+var validExitKinds = map[ExitKind]bool{
+	"": true, ExitLocked: true, ExitStuck: true, ExitOneWay: true, ExitStairs: true, ExitTeleport: true,
+}
 var validRewardKinds = map[RewardKind]bool{
 	RewardInformation: true, RewardRitual: true, RewardAlly: true, RewardItem: true,
 }
@@ -1331,6 +1349,11 @@ func (in *EncounterInput) Validate() error {
 	for i := range in.XPAwards {
 		if in.XPAwards[i].Amount < 1 {
 			return fmt.Errorf("xp_award[%d]: amount must be >= 1", i)
+		}
+	}
+	for i, e := range in.Exits {
+		if !validExitKinds[e.Kind] {
+			return fmt.Errorf("exit[%d]: invalid kind %q", i, e.Kind)
 		}
 	}
 	if in.RoomType == "" {

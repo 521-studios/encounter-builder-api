@@ -929,6 +929,10 @@ components:
               secret: { type: boolean }
               skill: { type: string }
               dc: { type: integer }
+              kind:
+                type: string
+                enum: ["", locked, stuck, one_way, stairs, teleport]
+                description: "how the passage works; empty is an ordinary open way. Independent of secret."
         preconditions:
           type: array
           items:
