@@ -176,6 +176,16 @@ func TestRolledCreatureGear(t *testing.T) {
 	if a.Moving(*g) != 1 {
 		t.Fatal("a killed ogre's club stayed behind")
 	}
+	// A table inside a pool: its gear still goes to the default pool, as authored gear does.
+	pooled := e
+	pooled.Content = append([]ContentItem{{ID: "lead", Type: ContentCoin, Coin: &CoinDrop{}}, {ID: "p", Type: ContentPool, Pool: &PoolHeader{Name: "Cache"}}}, e.Content...)
+	got = nil
+	for _, c := range pooled.Active().Content {
+		got = append(got, c.ID)
+	}
+	if want := []string{"lead", "t/a/gear1.0", "t/a/gear2.0", "p", "t", "t/a"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("pooled = %v, want %v", got, want)
+	}
 	e.Rolled = nil
 	if n := len(e.Active().Content); n != 1 {
 		t.Fatalf("undone roll left %d items", n)

@@ -147,6 +147,7 @@ func (e Encounter) WithRolls() Encounter {
 	}
 	out := e
 	out.Content = make([]ContentItem, 0, len(e.Content))
+	var gear []ContentItem
 	for _, c := range e.Content {
 		out.Content = append(out.Content, c)
 		if c.Type != ContentTable || c.Table == nil {
@@ -173,15 +174,22 @@ func (e Encounter) WithRolls() Encounter {
 			}
 			out.Content = append(out.Content, item)
 			if item.Monster != nil {
-				out.Content = append(out.Content, rolledGear(item, taken)...)
+				gear = append(gear, rolledGear(item, taken)...)
 			}
 		}
 	}
+	// Like AddGearLines' lines, gear goes before the first pool header (the default
+	// pool), so a pool not found at close-out can't drop a killed creature's gear.
+	at := slices.IndexFunc(out.Content, func(c ContentItem) bool { return c.Type == ContentPool })
+	if at < 0 {
+		at = len(out.Content)
+	}
+	out.Content = slices.Insert(out.Content, at, gear...)
 	return out
 }
 
 // rolledGear (o2ec): a rolled creature's loadout as gear lines, one per carrying
-// creature, as AddGearLines makes for an authored one. Derived on read like the roll
+// creature, as AddGearLines makes for an authored one (WithRolls places them). Derived on read like the roll
 // itself, so undoing the roll drops them. They follow the creature's if_resolved
 // (variants follow the carrier already) and, like rolled treasure, keep no outcome.
 func rolledGear(item ContentItem, taken map[string]bool) []ContentItem {
