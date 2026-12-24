@@ -172,6 +172,29 @@ func (e Encounter) WithRolls() Encounter {
 				continue
 			}
 			out.Content = append(out.Content, item)
+			if item.Monster != nil {
+				out.Content = append(out.Content, rolledGear(item, taken)...)
+			}
+		}
+	}
+	return out
+}
+
+// rolledGear (o2ec): a rolled creature's loadout as gear lines, one per carrying
+// creature, as AddGearLines makes for an authored one. Derived on read like the roll
+// itself, so undoing the roll drops them. They follow the creature's if_resolved
+// (variants follow the carrier already) and, like rolled treasure, keep no outcome.
+func rolledGear(item ContentItem, taken map[string]bool) []ContentItem {
+	var out []ContentItem
+	for n := 1; n <= max(1, item.Monster.Count); n++ {
+		for j, li := range item.Monster.Loadout {
+			id := fmt.Sprintf("%s%sgear%d.%d", item.ID, RollSep, n, j)
+			if li.Ref.isEmpty() || li.Qty < 1 || taken[id] {
+				continue
+			}
+			out = append(out, ContentItem{ID: id, Type: ContentTreasure, IfResolved: item.IfResolved, Source: item.Source, Treasure: &TreasureLine{
+				LineID: id, Ref: li.Ref, Qty: li.Qty, Variant: li.Variant, FromCreature: MonsterKey(item.ID, n), SaleClass: SaleNormal,
+			}})
 		}
 	}
 	return out
