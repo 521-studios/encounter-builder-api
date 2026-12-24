@@ -25,6 +25,10 @@ func (h *handler) createEncounter(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, errBody(err.Error()))
 		return
 	}
+	if err := in.LabAdjustment(); err != nil {
+		writeJSON(w, http.StatusUnprocessableEntity, errBody(err.Error()))
+		return
+	}
 	now := time.Now().UTC()
 	enc := model.Encounter{
 		ID:              newID(),
@@ -136,6 +140,11 @@ func (h *handler) updateEncounter(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := in.Validate(); err != nil {
 		writeJSON(w, http.StatusBadRequest, errBody(err.Error()))
+		return
+	}
+	// h1hn.36: only an authored write is judged; a run echoes the stored rows.
+	if err := in.LabAdjustment(); err != nil && scopeOf(r).Mode == store.Authored {
+		writeJSON(w, http.StatusUnprocessableEntity, errBody(err.Error()))
 		return
 	}
 	// Update may move freely among prepared/executing/complete/skipped (latest change

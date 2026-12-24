@@ -7,6 +7,7 @@ package model
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"strings"
@@ -40,6 +41,69 @@ type ContentRef struct {
 func (r ContentRef) isEmpty() bool {
 	baseEmpty := r.Base == nil || r.Base.isEmpty()
 	return r.GameID == "" && baseEmpty && len(r.Modifications) == 0 && len(r.JSON) == 0
+}
+
+// ErrLabAdjustment: elite/weak on a Monster Lab creature. The Lab's block level
+// already counts its templates, so XP would count them twice (h1hn.36). 422.
+var ErrLabAdjustment = errors.New("elite/weak can't go on a Monster Lab creature: add templates in Monster Lab")
+
+// LabAdjustment returns ErrLabAdjustment when any monster row of the validated input
+// (legacy monsters/challenges, content, content tables) is a Monster Lab creature
+// with elite/weak. Only an authored (module) write runs it: a run's save echoes the
+// stored authored rows, and play state must never be stuck on one (show, don't block).
+func (in *EncounterInput) LabAdjustment() error {
+	lab := func(m *MonsterEntry, at string) error {
+		if m != nil && m.Adjustment != "" && m.Adjustment != AdjustmentNone && m.Ref.FromMonsterLab() {
+			return fmt.Errorf("%s: %w", at, ErrLabAdjustment)
+		}
+		return nil
+	}
+	for i := range in.Monsters {
+		if err := lab(&in.Monsters[i], fmt.Sprintf("monster[%d]", i)); err != nil {
+			return err
+		}
+	}
+	for i, c := range in.Challenges {
+		if err := lab(c.Monster, fmt.Sprintf("challenge[%d]", i)); err != nil {
+			return err
+		}
+	}
+	for i, c := range in.Content {
+		at := fmt.Sprintf("content[%d]", i)
+		if err := lab(c.Monster, at); err != nil {
+			return err
+		}
+		if c.Table != nil {
+			for j := range c.Table.Rows {
+				if err := lab(c.Table.Rows[j].Monster, fmt.Sprintf("%s.table.rows[%d]", at, j)); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// FromMonsterLab reports whether the ref came from Monster Lab: json.lab is set, or a
+// Mod has a string `kind` (the Lab's Mod shape). Same test as EB-web's fromMonsterLab.
+func (r ContentRef) FromMonsterLab() bool {
+	var j struct {
+		Lab json.RawMessage `json:"lab"`
+	}
+	if json.Unmarshal(r.JSON, &j) == nil && len(j.Lab) > 0 && string(j.Lab) != "null" {
+		return true
+	}
+	for _, m := range r.Modifications {
+		var mod struct {
+			Kind any `json:"kind"`
+		}
+		if json.Unmarshal(m, &mod) == nil {
+			if _, ok := mod.Kind.(string); ok {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // IsEmpty reports whether the ref names no content — the exported form of isEmpty

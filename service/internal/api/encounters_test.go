@@ -1693,3 +1693,57 @@ func TestGet_PresentsLegacyStatus(t *testing.T) {
 		}
 	}
 }
+
+// h1hn.36: elite/weak on a Monster Lab creature is a 422. The Lab's block level already
+// counts its templates, so XP would count them twice. A catalog row (even a derived one
+// with EB's own Mods) and a Lab row with no adjustment still save.
+func TestCreate_LabCreatureRefusesEliteWeak(t *testing.T) {
+	h, _ := newHandler(t, true, 0)
+	g := newGame(t, h)
+	row := func(ref, adj string) string {
+		return `{"name":"x","content":[{"id":"1","type":"monster","monster":{"ref":` + ref + `,"count":1,"adjustment":"` + adj + `"}}]}`
+	}
+	labMods := `{"base":{"game_id":"M:1"},"modifications":[{"kind":"template","id":"01L","v":1,"params":{"game_id":"T:1"}}],"json":{"name":"Altered"}}`
+	labJSON := `{"json":{"name":"Scratch","lab":{"id":"c1"}}}`
+	ebMods := `{"base":{"game_id":"M:1"},"modifications":[{"template_game_id":"T:1"}],"json":{"name":"Elite M"}}`
+	for _, c := range []struct {
+		body string
+		want int
+	}{
+		{row(labMods, "elite"), http.StatusUnprocessableEntity},
+		{row(labJSON, "weak"), http.StatusUnprocessableEntity},
+		{`{"name":"x","monsters":[{"ref":` + labMods + `,"count":1,"adjustment":"weak"}]}`, http.StatusUnprocessableEntity},
+		{`{"name":"x","challenges":[{"id":"1","type":"monster","monster":{"ref":` + labMods + `,"count":1,"adjustment":"elite"}}]}`, http.StatusUnprocessableEntity},
+		{row(labMods, "none"), http.StatusCreated},
+		{row(ebMods, "elite"), http.StatusCreated},
+		{row(`{"game_id":"M:1"}`, "elite"), http.StatusCreated},
+	} {
+		if rec := do(t, g.me, http.MethodPost, g.enc, c.body); rec.Code != c.want {
+			t.Fatalf("%s: want %d, got %d (%s)", c.body, c.want, rec.Code, rec.Body)
+		}
+	}
+}
+
+// h1hn.36: a run's save echoes the stored authored rows, so a Lab row stored with
+// elite (legal before the 422) never blocks play state. The module route still 422s it.
+func TestUpdate_RunSaveNotBlockedByStoredLabEliteRow(t *testing.T) {
+	h, _ := newHandler(t, true, 0)
+	g := newGame(t, h)
+	lab := `{"base":{"game_id":"M:1"},"modifications":[{"kind":"bonus","id":"01B","v":1,"params":{}}],"json":{"name":"Altered"}}`
+	body := func(adj, status string) string {
+		return `{"name":"x","status":"` + status + `","content":[{"id":"1","type":"monster","monster":{"ref":` + lab + `,"count":1,"adjustment":"` + adj + `"}}]}`
+	}
+	enc := decodeJSON[model.Encounter](t, do(t, g.me, http.MethodPost, g.enc, body("none", "prepared")))
+	stored := enc
+	stored.Content[0].Monster.Adjustment = model.AdjustmentElite
+	sc := g1(t, h)
+	if err := h.cfg.Store.Put(context.Background(), store.Scope{Module: sc.Module, Mode: store.Authored}, stored); err != nil {
+		t.Fatal(err)
+	}
+	if rec := do(t, g.me, http.MethodPut, g.runEnc+"/"+enc.ID, body("elite", "executing")); rec.Code != http.StatusOK {
+		t.Fatalf("run save = %d (%s), want 200", rec.Code, rec.Body)
+	}
+	if rec := do(t, g.me, http.MethodPut, g.enc+"/"+enc.ID, body("elite", "prepared")); rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("module save = %d (%s), want 422", rec.Code, rec.Body)
+	}
+}
