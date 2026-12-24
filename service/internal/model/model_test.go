@@ -122,6 +122,8 @@ func TestEncounterInput_Validate(t *testing.T) {
 		"exit empty ok":     {EncounterInput{Name: "x", Exits: []Exit{{}}}, false}, // blank placeholder rows persist
 		"exit to target ok": {EncounterInput{Name: "x", Exits: []Exit{{ToEncounterID: "enc-a2"}}}, false},
 		"exit external ok":  {EncounterInput{Name: "x", Exits: []Exit{{Label: "Exterior"}}}, false},
+		"exit kind ok":      {EncounterInput{Name: "x", Exits: []Exit{{ToEncounterID: "enc-a2", Kind: ExitLocked, Secret: true}}}, false},
+		"exit kind bad":     {EncounterInput{Name: "x", Exits: []Exit{{ToEncounterID: "enc-a2", Kind: "portcullis"}}}, true},
 	}
 	for name, tc := range cases {
 		in := tc.in
