@@ -385,7 +385,6 @@ func TestHungProvider(t *testing.T) {
 	t.Parallel()
 	stall := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-stall }))
-	t.Cleanup(func() { close(stall); srv.Close() })
 	within := func(t *testing.T, limit time.Duration, f func()) {
 		t.Helper()
 		done := make(chan struct{})
@@ -398,12 +397,42 @@ func TestHungProvider(t *testing.T) {
 	}
 	t.Run("a key fetch times out by itself", func(t *testing.T) {
 		t.Parallel()
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		defer cancel()
+		v, err := NewVerifier(ctx, Config{Issuer: srv.URL, JWKSURL: srv.URL})
+		if err != nil {
+			t.Fatal(err)
+		}
 		within(t, fetchTimeout, func() {
-			if _, err := NewVerifier(context.Background(), Config{Issuer: srv.URL, JWKSURL: srv.URL}); err != nil {
-				t.Errorf("NewVerifier: %v", err)
+			if _, err := v.cache.Refresh(context.Background(), srv.URL); err == nil {
+				t.Error("Refresh got keys from a hung provider")
 			}
 		})
 	})
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/keys" {
+			<-stall
+			return
+		}
+		time.Sleep(startupTimeout * 3 / 4)
+		_ = json.NewEncoder(w).Encode(map[string]string{"jwks_uri": "http://" + r.Host + "/keys"})
+	}))
+	t.Cleanup(func() { close(stall); srv.Close(); slow.Close() })
+	for name, issuer := range map[string]string{
+		"startup gives up on discovery":                srv.URL,
+		"slow discovery and hung keys share one limit": slow.URL,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			start := time.Now()
+			if _, err := NewVerifier(context.Background(), Config{Issuer: issuer}); err != nil {
+				t.Errorf("NewVerifier: %v", err)
+			}
+			if d := time.Since(start); d > startupTimeout+500*time.Millisecond {
+				t.Errorf("startup waited %v, want at most %v", d, startupTimeout)
+			}
+		})
+	}
 	t.Run("a request's retries stop together", func(t *testing.T) {
 		t.Parallel()
 		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
