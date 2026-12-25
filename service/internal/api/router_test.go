@@ -138,7 +138,12 @@ func TestNewRouter_MountsMapImageUploadRoutes(t *testing.T) {
 func TestRouter_KillReportsDispatchOnServiceToken(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	v, err := auth.NewVerifier(ctx, auth.Config{Issuer: "https://issuer.test", JWKSURL: "http://127.0.0.1:1/jwks"})
+	// Reachable keys: without them a bad token is a 503 (jwje), like lrident's.
+	keys := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"keys":[]}`))
+	}))
+	defer keys.Close()
+	v, err := auth.NewVerifier(ctx, auth.Config{Issuer: "https://issuer.test", JWKSURL: keys.URL})
 	if err != nil {
 		t.Fatalf("NewVerifier: %v", err)
 	}
