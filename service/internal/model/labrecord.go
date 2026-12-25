@@ -49,7 +49,9 @@ func (in *EncounterInput) checkLabRecords() error {
 }
 
 // DropStaleLabRecords clears a record the save left alone while changing the row's
-// ref: reopening it would bring back the steps of the old creature.
+// ref: reopening it would bring back the steps of the old creature. The GM's pronouns,
+// initiative note and alignment sit in ref too (instance_overrides), but the record never
+// holds those, so a change to them alone keeps it.
 func DropStaleLabRecords(prev, next *Encounter) {
 	was := map[string]*MonsterEntry{}
 	for _, c := range prev.Content {
@@ -61,10 +63,30 @@ func DropStaleLabRecords(prev, next *Encounter) {
 		if c.Monster == nil || len(c.Monster.LabRecord) == 0 {
 			continue
 		}
-		if p := was[c.ID]; p != nil && refKey(p.Ref) != refKey(c.Monster.Ref) && sameJSON(p.LabRecord, c.Monster.LabRecord) {
+		if p := was[c.ID]; p != nil && madeKey(p.Ref) != madeKey(c.Monster.Ref) && sameJSON(p.LabRecord, c.Monster.LabRecord) {
 			c.Monster.LabRecord = nil
 		}
 	}
+}
+
+// madeKey is refKey for what the record makes: r without the GM's instance_overrides. The
+// first of those turns a published creature's ref into {base, modifications, json}, so with
+// no other modification it's that creature again.
+func madeKey(r ContentRef) string {
+	var mods []json.RawMessage
+	for _, m := range r.Modifications {
+		var o struct {
+			Overrides json.RawMessage `json:"instance_overrides"`
+		}
+		if json.Unmarshal(m, &o) != nil || len(o.Overrides) == 0 {
+			mods = append(mods, m)
+		}
+	}
+	if len(mods) == 0 && r.Base != nil {
+		return refKey(*r.Base)
+	}
+	r.Modifications = mods
+	return refKey(r)
 }
 
 // sameJSON compares parsed values, so spacing, escapes and key order don't count.
