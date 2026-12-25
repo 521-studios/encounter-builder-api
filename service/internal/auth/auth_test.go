@@ -368,6 +368,13 @@ func TestMiddleware_KeyFetchRefused(t *testing.T) {
 			if rec.Code != c.want || !strings.Contains(rec.Body.String(), c.body) {
 				t.Fatalf("got %d %s, want %d %q", rec.Code, rec.Body, c.want, c.body)
 			}
+			// Once it has keys it keeps them.
+			tp.refuseKeys.Store(1000)
+			rec = httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != c.want {
+				t.Fatalf("second request: got %d, want %d", rec.Code, c.want)
+			}
 		})
 	}
 }

@@ -57,7 +57,7 @@ type Config struct {
 // via OIDC discovery and may be empty until the first authed request if the
 // provider was unreachable at startup (see NewVerifier).
 //
-// sem is a 1-slot channel: holding the slot is what owns jwksURL. A channel, not
+// sem is a 1-slot channel: holding the slot is what owns jwksURL and interim. A channel, not
 // a Mutex, so a request queued behind a slow discovery gives up on its OWN ctx
 // rather than waiting out the holder's fetch (and sync.Once can't retry).
 type Verifier struct {
@@ -69,6 +69,7 @@ type Verifier struct {
 	cache       *jwk.Cache
 	sem         chan struct{}
 	jwksURL     string
+	interim     jwk.Set // held by sem; used while cache is empty (fetchKeys)
 }
 
 // NewVerifier returns a Verifier for the issuer. With Config.JWKSURL set it
@@ -223,8 +224,40 @@ func (v *Verifier) fetchKeys(ctx context.Context) (jwk.Set, error) {
 		return set, nil
 	}
 	// Get never fetches again after a failed first fetch; it stays empty until the
-	// background refresh, at least 15 minutes later. Refresh does.
-	return v.cache.Refresh(ctx, jwksURL)
+	// background refresh, at least 15 minutes later. Fetch our own set to use until
+	// then. Not cache.Refresh: each failed one adds another background refresh for good.
+	select {
+	case v.sem <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	defer func() { <-v.sem }()
+	if v.interim == nil {
+		set, err := fetchJWKS(ctx, v.httpClient, jwksURL)
+		if err != nil {
+			return nil, err
+		}
+		v.interim = set
+	}
+	return v.interim, nil
+}
+
+func fetchJWKS(ctx context.Context, client *http.Client, url string) (jwk.Set, error) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("auth: jwks %s: %w", url, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("auth: jwks %s: status %d", url, resp.StatusCode)
+	}
+	return jwk.ParseReader(resp.Body)
 }
 
 // Verify parses and validates a raw bearer token, enforcing signature (against
