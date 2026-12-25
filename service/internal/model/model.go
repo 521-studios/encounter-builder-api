@@ -982,8 +982,6 @@ var validContentTypes = map[ContentType]bool{
 	ContentResolution: true, ContentClue: true, ContentTable: true, ContentSubsystem: true, ContentObject: true,
 }
 
-// Per-payload validators, shared by the `content` list. Messages use a content[i]
-// prefix supplied by the caller. Adjustment normalization mutates through the pointer.
 // checkComplexity validates a hazard row's complexity, and clears it on any other
 // row so a stray value can't persist (as adjustment does on a hazard).
 func (m *MonsterEntry) checkComplexity(hazard bool, at string) error {
@@ -997,6 +995,8 @@ func (m *MonsterEntry) checkComplexity(hazard bool, at string) error {
 	return fmt.Errorf("%s: complexity must be simple or complex, not %q", at, m.Complexity)
 }
 
+// Per-payload validators, shared by the `content` list. Messages use a content[i]
+// prefix supplied by the caller. Adjustment normalization mutates through the pointer.
 func validateMonsterPayload(m *MonsterEntry, allowAdjustment bool, at string) error {
 	// Content items save in-progress work — completeness is NOT required (ref/skill/label
 	// may be blank while the GM is still filling a row in). Validation is structural only:
@@ -1441,6 +1441,9 @@ func (in *EncounterInput) Validate() error {
 			}
 			if m.Ref.isEmpty() {
 				return fmt.Errorf("challenge[%d]: ref must reference content (game_id, base, or json)", i)
+			}
+			if err := m.checkComplexity(c.Type == ChallengeHazard, fmt.Sprintf("challenge[%d]", i)); err != nil {
+				return err
 			}
 			// Only a monster can be elite/weak; a hazard/affliction normalizes to none.
 			if c.Type == ChallengeMonster {
