@@ -51,6 +51,7 @@ func validateTablePayload(t *Table, at string) error {
 			return fmt.Errorf("%s: a row places a monster or releases treasure, not both", rat)
 		}
 		if r.Monster != nil {
+			r.Monster.Complexity = "" // a hazard row's field
 			if err := validateMonsterPayload(r.Monster, true, rat); err != nil {
 				return err
 			}

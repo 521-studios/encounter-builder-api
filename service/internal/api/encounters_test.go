@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"github.com/lestrrat-go/jwx/v2/jwt"
 	"net/http"
 	"net/http/httptest"
@@ -1397,6 +1398,33 @@ func TestPut_LoadoutSeededRoundTrips(t *testing.T) {
 	rec = do(t, g.me, http.MethodGet, g.enc+"/"+enc.ID, "")
 	if n := strings.Count(rec.Body.String(), `"loadout_seeded":true`); n != 1 || strings.Contains(rec.Body.String(), `"loadout_seeded":false`) {
 		t.Fatalf("want exactly one loadout_seeded:true and no false, body=%s", rec.Body)
+	}
+}
+
+// 3qik: a hazard row keeps the GM's complexity, a bad value is a 400, and other rows drop it.
+func TestPut_HazardComplexity(t *testing.T) {
+	h, _ := newHandler(t, true, 0)
+	g := newGame(t, h)
+	rec := do(t, g.me, http.MethodPost, g.enc, `{"name":"Frozen Den","hazards":[{"count":1,"ref":{"game_id":"h:ice"},"complexity":"complex"}],
+		"monsters":[{"count":1,"ref":{"game_id":"m:wyrm"},"complexity":"simple"}]}`)
+	var enc model.Encounter
+	_ = json.Unmarshal(rec.Body.Bytes(), &enc)
+	if rec.Code != http.StatusCreated || enc.Hazards[0].Complexity != "complex" || enc.Monsters[0].Complexity != "" {
+		t.Fatalf("create = %d; body=%s", rec.Code, rec.Body)
+	}
+	row := `{"name":"Frozen Den","content":[{"id":"h","type":"hazard","monster":{"count":2,"ref":{"game_id":"h:ice"},"complexity":"%s"}},
+		{"id":"a","type":"affliction","monster":{"count":1,"ref":{"game_id":"a:rot"},"complexity":"simple"}}]}`
+	if rec = do(t, g.me, http.MethodPut, g.enc+"/"+enc.ID, fmt.Sprintf(row, "tricky")); rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad complexity = %d, want 400", rec.Code)
+	}
+	if rec = do(t, g.me, http.MethodPut, g.enc+"/"+enc.ID, fmt.Sprintf(row, "simple")); rec.Code != http.StatusOK {
+		t.Fatalf("put = %d; body=%s", rec.Code, rec.Body)
+	}
+	rec = do(t, g.me, http.MethodGet, g.enc+"/"+enc.ID, "")
+	var got model.Encounter
+	_ = json.Unmarshal(rec.Body.Bytes(), &got)
+	if c := got.Content; len(c) != 2 || c[0].Monster.Complexity != "simple" || c[1].Monster.Complexity != "" {
+		t.Fatalf("complexity not kept on the hazard only: %s", rec.Body)
 	}
 }
 
