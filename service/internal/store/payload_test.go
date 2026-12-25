@@ -60,9 +60,20 @@ func TestOversizedPayloadIsGzipped(t *testing.T) {
 func TestPayloadTooLargeEvenGzipped(t *testing.T) {
 	random := make([]byte, maxPayload)
 	_, _ = rand.Read(random)
-	err := New(newFake(), "t").PutModuleEncounter(context.Background(), "m", model.Encounter{ID: "e", Name: base64.StdEncoding.EncodeToString(random)})
-	if !errors.Is(err, ErrTooLarge) {
-		t.Fatalf("err = %v, want ErrTooLarge", err)
+	big := base64.StdEncoding.EncodeToString(random)
+	ctx, f := context.Background(), newFake()
+	st := New(f, "t")
+	for name, err := range map[string]error{
+		"encounter":        st.Put(ctx, model.Encounter{CampaignID: "c", ID: "e", Name: big}),
+		"module encounter": st.PutModuleEncounter(ctx, "m", model.Encounter{ID: "e", Name: big}),
+		"progress":         st.PutProgress(ctx, "r", model.Progress{EncounterID: "e", CloseoutNotes: big}),
+	} {
+		if !errors.Is(err, ErrTooLarge) {
+			t.Errorf("%s: err = %v, want ErrTooLarge", name, err)
+		}
+	}
+	if len(f.items) != 0 {
+		t.Errorf("a refused save wrote %d items", len(f.items))
 	}
 }
 

@@ -319,7 +319,7 @@ func (h *handler) releaseEncounter(w http.ResponseWriter, r *http.Request) {
 	enc.ReleasedAt = &now
 	enc.UpdatedAt = now
 	if err := h.cfg.Store.Put(r.Context(), scopeOf(r).Scope, enc); err != nil {
-		writeJSON(w, http.StatusInternalServerError, errBody("could not release encounter"))
+		writeSaveError(w, err)
 		return
 	}
 	// Release is committed. Best-effort push the loot to party-treasure (§5b) and
@@ -421,8 +421,8 @@ func decodeBody(w http.ResponseWriter, r *http.Request, v any) bool {
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
 		var over *http.MaxBytesError
-		if errors.As(err, &over) { // only an encounter gets this big
-			writeSaveError(w, store.ErrTooLarge)
+		if errors.As(err, &over) {
+			writeJSON(w, http.StatusRequestEntityTooLarge, errBody("this is too big to save; in an encounter, customised creatures take the most room, so remove one or move it to another encounter"))
 			return false
 		}
 		writeJSON(w, http.StatusBadRequest, errBody("invalid JSON body: "+err.Error()))
