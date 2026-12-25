@@ -58,7 +58,7 @@ func TestDropStaleLabRecords(t *testing.T) {
 		kept       bool
 	}{
 		"nothing changed":           {enc("a", `{"steps":[1]}`), enc("a", `{"steps":[1]}`), true},
-		"ref changed, record left":  {enc("a", `{"name":"<b>","steps":[1]}`), enc("b", `{ "name": "<b>", "steps": [1] }`), false},
+		"ref changed, record left":  {enc("a", `{"name":"<é/>","steps":[1]}`), enc("b", `{ "steps": [1], "name": "\u003c\u00e9\/>" }`), false},
 		"both changed":              {enc("a", `{"steps":[1]}`), enc("b", `{"steps":[2]}`), true},
 		"only a switched-off step":  {enc("a", `{"steps":[1]}`), enc("a", `{"steps":[2]}`), true},
 		"first record, ref with it": {enc("a", ""), enc("b", `{"steps":[1]}`), true},

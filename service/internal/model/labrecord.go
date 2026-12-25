@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"reflect"
 )
 
 // MaxLabRecord caps one creature's LabRecord, in bytes. monster-lab measured 67 KB for
@@ -66,9 +67,8 @@ func DropStaleLabRecords(prev, next *Encounter) {
 	}
 }
 
-// sameJSON compares as Marshal writes them, so spacing and escapes don't count.
+// sameJSON compares parsed values, so spacing, escapes and key order don't count.
 func sameJSON(a, b json.RawMessage) bool {
-	ja, _ := json.Marshal(a)
-	jb, _ := json.Marshal(b)
-	return bytes.Equal(ja, jb)
+	var va, vb any
+	return json.Unmarshal(a, &va) == nil && json.Unmarshal(b, &vb) == nil && reflect.DeepEqual(va, vb)
 }
