@@ -94,7 +94,7 @@ func (h *handler) createEncounter(w http.ResponseWriter, r *http.Request) {
 		model.AddGearLines(&model.Encounter{}, &enc, newID) // gql1.8: creature gear is treasure
 	}
 	if err := h.cfg.Store.Put(r.Context(), sc.Scope, enc); err != nil {
-		writeJSON(w, http.StatusInternalServerError, errBody("could not save encounter"))
+		writeSaveError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, sc.encounter(enc))
@@ -255,6 +255,7 @@ func (h *handler) updateEncounter(w http.ResponseWriter, r *http.Request) {
 		// gql1.8: gear for loadout items added or creatures added since the last save.
 		// The answer carries the new lines; a full-replace client must send them back.
 		model.AddGearLines(&orig, &existing, newID)
+		model.DropStaleLabRecords(&orig, &existing)
 	}
 	if err := h.cfg.Store.Put(r.Context(), sc.Scope, existing); err != nil {
 		writeSaveError(w, err)
@@ -387,10 +388,14 @@ func (h *handler) pushRelease(r *http.Request, enc *model.Encounter) {
 }
 
 // writeSaveError answers a failed encounter Put: 409 when a concurrent /release
-// committed after this request loaded the row (554x), else 500.
+// committed after this request loaded the row (554x), 413 when it's too big, else 500.
 func writeSaveError(w http.ResponseWriter, err error) {
 	if errors.Is(err, store.ErrReleased) {
 		writeJSON(w, http.StatusConflict, errBody("encounter was released meanwhile and can no longer be edited"))
+		return
+	}
+	if errors.Is(err, store.ErrTooLarge) {
+		writeJSON(w, http.StatusRequestEntityTooLarge, errBody("this encounter is too big to save; customised creatures take the most room, so remove one or move it to another encounter"))
 		return
 	}
 	writeJSON(w, http.StatusInternalServerError, errBody("could not save encounter"))

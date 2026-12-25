@@ -26,6 +26,12 @@ var ErrNotFound = errors.New("encounter not found")
 // concurrent /release committed.
 var ErrReleased = errors.New("encounter is released")
 
+// ErrTooLarge is returned for a payload over maxPayload.
+var ErrTooLarge = errors.New("too large to save")
+
+// maxPayload is DynamoDB's 400 KB item limit less room for the item's other attributes.
+const maxPayload = 399 << 10
+
 // DynamoAPI is the subset of the DynamoDB client the store uses, so tests can
 // inject a fake.
 type DynamoAPI interface {
@@ -75,6 +81,9 @@ func (s *Store) putPayload(ctx context.Context, key map[string]types.AttributeVa
 	payload, err := json.Marshal(v)
 	if err != nil {
 		return fmt.Errorf("store: marshal payload: %w", err)
+	}
+	if len(payload) > maxPayload {
+		return ErrTooLarge
 	}
 	key["payload"] = &types.AttributeValueMemberS{Value: string(payload)}
 	_, err = s.db.PutItem(ctx, &dynamodb.PutItemInput{
