@@ -319,7 +319,7 @@ func (h *handler) releaseEncounter(w http.ResponseWriter, r *http.Request) {
 	enc.ReleasedAt = &now
 	enc.UpdatedAt = now
 	if err := h.cfg.Store.Put(r.Context(), scopeOf(r).Scope, enc); err != nil {
-		writeSaveError(w, err)
+		writeJSON(w, http.StatusInternalServerError, errBody("could not release encounter"))
 		return
 	}
 	// Release is committed. Best-effort push the loot to party-treasure (§5b) and
