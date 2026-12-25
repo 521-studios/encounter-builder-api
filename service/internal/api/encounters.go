@@ -420,6 +420,11 @@ func decodeBody(w http.ResponseWriter, r *http.Request, v any) bool {
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)) // 1 MiB cap
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
+		var over *http.MaxBytesError
+		if errors.As(err, &over) { // only an encounter gets this big
+			writeSaveError(w, store.ErrTooLarge)
+			return false
+		}
 		writeJSON(w, http.StatusBadRequest, errBody("invalid JSON body: "+err.Error()))
 		return false
 	}

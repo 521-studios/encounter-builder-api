@@ -1,15 +1,18 @@
 // Package store persists Encounter aggregates in a DynamoDB single table,
 // keyed pk=CAMPAIGN#<game_id> / sk=ENCOUNTER#<id>. The whole aggregate is a
 // JSON payload on the item — the service stores and passes contentRefs, it
-// doesn't index into them. (DynamoDB's 400KB item ceiling is ample for an
-// encounter; spill to S3 only if that's ever hit — noted, not built.)
+// doesn't index into them. A payload too big for DynamoDB's 400 KB item limit is
+// stored gzipped, as a binary attribute (hm8b).
 package store
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"sort"
 
 	"github.com/521studios/encounter-builder-api/internal/model"
@@ -26,11 +29,38 @@ var ErrNotFound = errors.New("encounter not found")
 // concurrent /release committed.
 var ErrReleased = errors.New("encounter is released")
 
-// ErrTooLarge is returned for a payload over maxPayload.
+// ErrTooLarge is returned for a payload over maxPayload even when gzipped.
 var ErrTooLarge = errors.New("too large to save")
 
 // maxPayload is DynamoDB's 400 KB item limit less room for the item's other attributes.
 const maxPayload = 399 << 10
+
+// maxDecoded bounds what a gzipped payload may expand to on read; a request body is at
+// most 1 MiB, so nothing the API saved comes near it.
+const maxDecoded = 16 << 20
+
+// encodePayload is v's JSON as a payload attribute: plain when it fits, else gzipped.
+func encodePayload(v any) (types.AttributeValue, error) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return nil, fmt.Errorf("store: marshal payload: %w", err)
+	}
+	if len(b) <= maxPayload {
+		return &types.AttributeValueMemberS{Value: string(b)}, nil
+	}
+	var buf bytes.Buffer
+	zw := gzip.NewWriter(&buf)
+	if _, err := zw.Write(b); err != nil {
+		return nil, fmt.Errorf("store: gzip payload: %w", err)
+	}
+	if err := zw.Close(); err != nil {
+		return nil, fmt.Errorf("store: gzip payload: %w", err)
+	}
+	if buf.Len() > maxPayload {
+		return nil, ErrTooLarge
+	}
+	return &types.AttributeValueMemberB{Value: buf.Bytes()}, nil
+}
 
 // DynamoAPI is the subset of the DynamoDB client the store uses, so tests can
 // inject a fake.
@@ -74,18 +104,15 @@ func (s *Store) chapterKey(campaignID, id string) map[string]types.AttributeValu
 	}
 }
 
-// putPayload marshals v to JSON and writes it as the item's payload attribute.
+// putPayload writes v as the item's payload attribute.
 // Shared by every aggregate on this table (encounters, chapters) — they differ
 // only in their key, not in how the body is stored.
 func (s *Store) putPayload(ctx context.Context, key map[string]types.AttributeValue, v any) error {
-	payload, err := json.Marshal(v)
+	payload, err := encodePayload(v)
 	if err != nil {
-		return fmt.Errorf("store: marshal payload: %w", err)
+		return err
 	}
-	if len(payload) > maxPayload {
-		return ErrTooLarge
-	}
-	key["payload"] = &types.AttributeValueMemberS{Value: string(payload)}
+	key["payload"] = payload
 	_, err = s.db.PutItem(ctx, &dynamodb.PutItemInput{
 		TableName: aws.String(s.table),
 		Item:      key,
@@ -96,11 +123,23 @@ func (s *Store) putPayload(ctx context.Context, key map[string]types.AttributeVa
 // decodePayload unmarshals an item's payload attribute into T.
 func decodePayload[T any](item map[string]types.AttributeValue) (T, error) {
 	var v T
-	payload, ok := item["payload"].(*types.AttributeValueMemberS)
-	if !ok {
+	var b []byte
+	switch payload := item["payload"].(type) {
+	case *types.AttributeValueMemberS:
+		b = []byte(payload.Value)
+	case *types.AttributeValueMemberB:
+		zr, err := gzip.NewReader(bytes.NewReader(payload.Value))
+		if err != nil {
+			return v, fmt.Errorf("store: gunzip payload: %w", err)
+		}
+		// Cut off at maxDecoded, the JSON no longer parses.
+		if b, err = io.ReadAll(io.LimitReader(zr, maxDecoded)); err != nil {
+			return v, fmt.Errorf("store: gunzip payload: %w", err)
+		}
+	default:
 		return v, fmt.Errorf("store: item missing payload attribute")
 	}
-	if err := json.Unmarshal([]byte(payload.Value), &v); err != nil {
+	if err := json.Unmarshal(b, &v); err != nil {
 		return v, fmt.Errorf("store: unmarshal payload: %w", err)
 	}
 	return v, nil
@@ -113,12 +152,12 @@ func decodePayload[T any](item map[string]types.AttributeValue) (T, error) {
 // but they fail every handler's load-time status check, and the race only
 // opens for a release that commits after deploy, which sets the attribute.
 func (s *Store) Put(ctx context.Context, enc model.Encounter) error {
-	payload, err := json.Marshal(enc)
+	payload, err := encodePayload(enc)
 	if err != nil {
-		return fmt.Errorf("store: marshal payload: %w", err)
+		return err
 	}
 	in := &dynamodb.PutItemInput{TableName: aws.String(s.table), Item: s.key(enc.CampaignID, enc.ID)}
-	in.Item["payload"] = &types.AttributeValueMemberS{Value: string(payload)}
+	in.Item["payload"] = payload
 	if enc.Status == model.StatusReleased {
 		in.Item["released"] = &types.AttributeValueMemberBOOL{Value: true}
 	} else {

@@ -1,6 +1,8 @@
 package api
 
 import (
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -51,9 +53,17 @@ func TestLabRecord(t *testing.T) {
 	}
 
 	// Too big to store: a 413 the GM can act on, and what was saved stays.
-	big := strings.Replace(body("Big", "goblin", rec), `"game_id":"goblin"}`, `"json":{"x":"`+strings.Repeat("a", 400<<10)+`"}}`, 1)
-	if code, got := put(big); code != http.StatusRequestEntityTooLarge || !strings.Contains(got, "too big to save") {
-		t.Fatalf("too big = %d %.200s", code, got)
+	// Random text barely compresses; "a"s do, so they are refused only by the 1 MiB request cap.
+	random := make([]byte, 450<<10)
+	_, _ = rand.Read(random)
+	with := func(x string) string {
+		return strings.Replace(body("Big", "goblin", rec), `"game_id":"goblin"}`, `"json":{"x":"`+x+`"}}`, 1)
+	}
+	big := with(base64.StdEncoding.EncodeToString(random))
+	for _, b := range []string{big, with(strings.Repeat("a", 1<<20))} {
+		if code, got := put(b); code != http.StatusRequestEntityTooLarge || !strings.Contains(got, "too big to save") {
+			t.Fatalf("too big = %d %.200s", code, got)
+		}
 	}
 	if r := do(t, g.me, http.MethodPost, g.enc, big); r.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("too big on create = %d %.200s", r.Code, r.Body)
@@ -65,5 +75,14 @@ func TestLabRecord(t *testing.T) {
 	// Another creature under the old record: the record goes.
 	if code, got := put(body("Den 2", "ogre", rec)); code != http.StatusOK || strings.Contains(got, "lab_record") {
 		t.Fatalf("changed ref = %d %s", code, got)
+	}
+
+	// Over DynamoDB's 400 KB as plain JSON, but not gzipped (hm8b): saved, and listed whole.
+	roomy := strings.Repeat("a", 900<<10)
+	if code, got := put(with(roomy)); code != http.StatusOK || !strings.Contains(got, roomy) {
+		t.Fatalf("roomy = %d %.200s", code, got)
+	}
+	if got := do(t, g.me, http.MethodGet, g.enc, "").Body.String(); !strings.Contains(got, roomy) {
+		t.Fatalf("list after a roomy save: %.200s", got)
 	}
 }

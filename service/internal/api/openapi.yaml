@@ -521,7 +521,7 @@ components:
               url: { type: string }
               fields: { type: object, additionalProperties: { type: string } }
     BadRequest: { description: Invalid input, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
-    TooLarge: { description: "The encounter is over about 400 KB as stored; the error says so", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    TooLarge: { description: "The encounter is over 1 MiB, or over about 400 KB as stored (gzipped); the error says so", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
     LabAdjustment: { description: "Elite or weak on a Monster Lab creature (its level already counts its templates; add them in Monster Lab)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
     Unauthorized: { description: "Missing or invalid token (error = invalid_token)", content: { application/json: { schema: { $ref: "#/components/schemas/AuthError" } } } }
     InsufficientScope: { description: "An API token without the scope this needs (error = insufficient_scope)", content: { application/json: { schema: { $ref: "#/components/schemas/AuthError" } } } }
