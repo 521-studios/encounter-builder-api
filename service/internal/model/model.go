@@ -196,6 +196,12 @@ type MonsterEntry struct {
 	// builder's stat block may unequip printed gear the loadout lacks. Before that
 	// an empty loadout means "not set", and only equips run.
 	LoadoutSeeded bool `json:"loadout_seeded,omitempty"`
+	// LabRecord is what reopens Monster Lab's editor on this creature (94yz;
+	// 521-architect labs.md section 4): {name, base, steps} with every step, including
+	// the switched-off ones Ref leaves out. Opaque, and the GM's working copy: nothing
+	// but the editor reads it, and it isn't sent to lets-roll or Party Treasure.
+	// Creature rows in Content only.
+	LabRecord json.RawMessage `json:"lab_record,omitempty"`
 }
 
 // LoadoutItem is one piece of a creature's equipment: a catalog or composed item
@@ -1263,6 +1269,9 @@ type EncounterInput struct {
 func (in *EncounterInput) Validate() error {
 	if in.Name == "" {
 		return fmt.Errorf("name is required")
+	}
+	if err := in.checkLabRecords(); err != nil {
+		return err
 	}
 	for i := range in.Monsters {
 		m := &in.Monsters[i]

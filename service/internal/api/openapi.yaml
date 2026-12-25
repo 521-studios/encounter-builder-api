@@ -144,6 +144,7 @@ paths:
       responses:
         "201": { $ref: "#/components/responses/EncounterCreated" }
         "400": { $ref: "#/components/responses/BadRequest" }
+        "413": { $ref: "#/components/responses/TooLarge" }
         "422": { $ref: "#/components/responses/LabAdjustment" }
         "404": { $ref: "#/components/responses/NotFound" }
   /api/app/modules/{moduleID}/encounters/{encounterID}:
@@ -169,6 +170,7 @@ paths:
       responses:
         "200": { $ref: "#/components/responses/Encounter" }
         "400": { $ref: "#/components/responses/BadRequest" }
+        "413": { $ref: "#/components/responses/TooLarge" }
         "422": { $ref: "#/components/responses/LabAdjustment" }
         "404": { $ref: "#/components/responses/NotFound" }
     delete:
@@ -519,6 +521,7 @@ components:
               url: { type: string }
               fields: { type: object, additionalProperties: { type: string } }
     BadRequest: { description: Invalid input, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    TooLarge: { description: "The encounter is over about 400 KB as stored; the error says so", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
     LabAdjustment: { description: "Elite or weak on a Monster Lab creature (its level already counts its templates; add them in Monster Lab)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
     Unauthorized: { description: "Missing or invalid token (error = invalid_token)", content: { application/json: { schema: { $ref: "#/components/schemas/AuthError" } } } }
     InsufficientScope: { description: "An API token without the scope this needs (error = insufficient_scope)", content: { application/json: { schema: { $ref: "#/components/schemas/AuthError" } } } }
@@ -728,6 +731,13 @@ components:
               qty: { type: integer }
               variant: { type: string }
         loadout_seeded: { type: boolean, description: "the loadout was filled from the printed gear, so the builder's stat block unequips printed gear it lacks; absent when false" }
+        lab_record:
+          type: object
+          description: |
+            Creature rows in `content` only (dropped elsewhere): what reopens Monster Lab's editor on
+            this creature, `{name, base, steps}` with every step, including switched-off ones. Opaque
+            to this API, at most 96 KB. Leave out the finished `json`: `ref` has it. Send it with the
+            `ref` it made: a save that changes `ref` but not `lab_record` drops `lab_record`.
     Gate:
       type: object
       properties: { skill: { type: string }, dc: { type: integer } }
