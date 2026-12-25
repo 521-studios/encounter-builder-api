@@ -49,9 +49,17 @@ type Config struct {
 	APIScope string
 	// JWKSURL overrides discovery (mainly for tests). Empty = discover from Issuer.
 	JWKSURL string
-	// HTTPClient is used for discovery + JWKS fetch. nil = http.DefaultClient.
+	// HTTPClient is used for discovery + JWKS fetch. nil = a client with fetchTimeout.
 	HTTPClient *http.Client
 }
+
+// fetchTimeout bounds every fetch from the provider. The cache's background refresh
+// has no other deadline, and while it hangs, cache.Get waits for it whatever the
+// request's ctx says (p21g).
+const fetchTimeout = 3 * time.Second
+
+// keysTimeout bounds a request's whole wait for the keys, discovery and retries included.
+const keysTimeout = 5 * time.Second
 
 // Verifier validates bearer tokens against a cached JWKS. jwksURL is resolved
 // via OIDC discovery and may be empty until the first authed request if the
@@ -94,7 +102,7 @@ func NewVerifier(ctx context.Context, cfg Config) (*Verifier, error) {
 	}
 	httpClient := cfg.HTTPClient
 	if httpClient == nil {
-		httpClient = http.DefaultClient
+		httpClient = &http.Client{Timeout: fetchTimeout}
 	}
 	// The JWKS cache's background refresh goroutine lives for the ctx passed to
 	// NewCache. Callers hand us a short startup-timeout ctx, which would kill that
@@ -202,6 +210,8 @@ var errNoKeys = errors.New("auth: jwks unavailable")
 // keys returns the provider's keys. It retries for about a second, because the
 // auth service answers a burst with 429 (jwje).
 func (v *Verifier) keys(ctx context.Context) (jwk.Set, error) {
+	ctx, cancel := context.WithTimeout(ctx, keysTimeout)
+	defer cancel()
 	for wait := 100 * time.Millisecond; ; wait *= 3 {
 		set, err := v.fetchKeys(ctx)
 		if err == nil || wait > time.Second {
@@ -243,8 +253,6 @@ func (v *Verifier) fetchKeys(ctx context.Context) (jwk.Set, error) {
 }
 
 func fetchJWKS(ctx context.Context, client *http.Client, url string) (jwk.Set, error) {
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err

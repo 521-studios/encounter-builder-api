@@ -379,6 +379,47 @@ func TestMiddleware_KeyFetchRefused(t *testing.T) {
 	}
 }
 
+// p21g: a provider that accepts the connection and never answers. No caller here sets
+// a deadline, as the cache's background refresh doesn't.
+func TestHungProvider(t *testing.T) {
+	t.Parallel()
+	stall := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-stall }))
+	t.Cleanup(func() { close(stall); srv.Close() })
+	within := func(t *testing.T, limit time.Duration, f func()) {
+		t.Helper()
+		done := make(chan struct{})
+		go func() { f(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(limit + 2*time.Second):
+			t.Errorf("still waiting after %v", limit+2*time.Second)
+		}
+	}
+	t.Run("a key fetch times out by itself", func(t *testing.T) {
+		t.Parallel()
+		within(t, fetchTimeout, func() {
+			if _, err := NewVerifier(context.Background(), Config{Issuer: srv.URL, JWKSURL: srv.URL}); err != nil {
+				t.Errorf("NewVerifier: %v", err)
+			}
+		})
+	})
+	t.Run("a request's retries stop together", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		defer cancel()
+		v, err := NewVerifier(ctx, Config{Issuer: srv.URL})
+		if err != nil {
+			t.Fatal(err)
+		}
+		within(t, keysTimeout, func() {
+			if _, err := v.Verify(context.Background(), "x.y.z"); !errors.Is(err, errNoKeys) {
+				t.Errorf("Verify err = %v, want errNoKeys", err)
+			}
+		})
+	})
+}
+
 func TestVerify_ConcurrentFirstUseDiscoversOnce(t *testing.T) {
 	tp := newTestProvider(t)
 	defer tp.close()
