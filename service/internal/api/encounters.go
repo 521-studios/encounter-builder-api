@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -440,14 +441,15 @@ func newID() string {
 }
 
 // authoredChanged reports whether an edit touched an encounter's authored part
-// (anything but play state), ignoring the timestamp.
+// (anything but play state), ignoring the timestamp and entry ids: a page opened
+// before the backfill (quck) sends refs without them.
 func authoredChanged(before, after model.Encounter) bool {
 	a, _ := model.SplitEncounter(before)
 	b, _ := model.SplitEncounter(after)
 	a.UpdatedAt, b.UpdatedAt = time.Time{}, time.Time{}
 	ja, _ := json.Marshal(a)
 	jb, _ := json.Marshal(b)
-	return string(ja) != string(jb)
+	return !bytes.Equal(ja, jb) && !model.SameJSON(ja, jb)
 }
 
 // requireParty answers 409 (returning false) on a run with no party to release to.

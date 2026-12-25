@@ -16,13 +16,16 @@ import (
 
 // ContentRef references a monster or item in one of three shapes (see
 // 521-architect encounter-treasure-cluster.md §4):
-//   - pristine:  {game_id, version?}
-//   - derived:   {base:{game_id,version?}, modifications:[…], json:{…resolved}}
+//   - pristine:  {entry_id?, game_id, version?}
+//   - derived:   {base:{entry_id?,game_id,version?}, modifications:[…], json:{…resolved}}
 //   - custom:    {json:{…}}
 //
 // Derived keeps base+modifications as provenance so a future builder can
 // re-open it rather than treating the snapshot as opaque.
 type ContentRef struct {
+	// EntryID is the entry's permanent id; two entries can share a GameID (quck).
+	// Older refs have none.
+	EntryID       string            `json:"entry_id,omitempty"`
 	GameID        string            `json:"game_id,omitempty"`
 	Version       string            `json:"version,omitempty"`
 	Base          *ContentRef       `json:"base,omitempty"`
@@ -35,13 +38,16 @@ type ContentRef struct {
 	PriceCp *int `json:"price_cp,omitempty"`
 }
 
-// isEmpty reports whether a ref names nothing — no pristine game_id, no custom
+// isEmpty reports whether a ref names nothing — no pristine entry_id or game_id, no custom
 // json, and no derived base that itself references content. A non-nil but empty
 // base ({"base":{}}) still points at nothing, so the check recurses.
 func (r ContentRef) isEmpty() bool {
 	baseEmpty := r.Base == nil || r.Base.isEmpty()
-	return r.GameID == "" && baseEmpty && len(r.Modifications) == 0 && len(r.JSON) == 0
+	return !r.pristine() && baseEmpty && len(r.Modifications) == 0 && len(r.JSON) == 0
 }
+
+// pristine reports a ref that names a dataset entry itself.
+func (r ContentRef) pristine() bool { return r.EntryID != "" || r.GameID != "" }
 
 // ErrLabAdjustment: elite/weak on a Monster Lab creature. The Lab's block level
 // already counts its templates, so XP would count them twice (h1hn.36). 422.
@@ -112,8 +118,8 @@ func (r ContentRef) FromMonsterLab() bool {
 func (r ContentRef) IsEmpty() bool { return r.isEmpty() }
 
 // IsCustom reports a GM-written block (gql1.7, content-ref.md "Fully custom
-// blocks"): json with no game_id or base.
-func (r ContentRef) IsCustom() bool { return r.GameID == "" && r.Base == nil }
+// blocks"): json with no entry_id, game_id or base.
+func (r ContentRef) IsCustom() bool { return !r.pristine() && r.Base == nil }
 
 // CustomIncomplete reports a custom creature lets-roll would refuse (giow,
 // lets-roll #288): it takes name and max HP from the block, needs both, and
@@ -1280,7 +1286,7 @@ func (in *EncounterInput) Validate() error {
 			return fmt.Errorf("monster[%d]: count must be >= 1", i)
 		}
 		if m.Ref.isEmpty() {
-			return fmt.Errorf("monster[%d]: ref must reference content (game_id, base, or json)", i)
+			return fmt.Errorf("monster[%d]: ref must reference content (entry_id, game_id, base, or json)", i)
 		}
 		if m.Adjustment == "" {
 			m.Adjustment = AdjustmentNone
@@ -1305,7 +1311,7 @@ func (in *EncounterInput) Validate() error {
 			return fmt.Errorf("hazard[%d]: count must be >= 1", i)
 		}
 		if h.Ref.isEmpty() {
-			return fmt.Errorf("hazard[%d]: ref must reference content (game_id, base, or json)", i)
+			return fmt.Errorf("hazard[%d]: ref must reference content (entry_id, game_id, base, or json)", i)
 		}
 		// A hazard has no elite/weak — force none so a stray adjustment can't persist.
 		h.Adjustment = AdjustmentNone
@@ -1321,7 +1327,7 @@ func (in *EncounterInput) Validate() error {
 			return fmt.Errorf("affliction[%d]: count must be >= 1", i)
 		}
 		if a.Ref.isEmpty() {
-			return fmt.Errorf("affliction[%d]: ref must reference content (game_id, base, or json)", i)
+			return fmt.Errorf("affliction[%d]: ref must reference content (entry_id, game_id, base, or json)", i)
 		}
 		a.Adjustment = AdjustmentNone
 		a.Complexity = ""
@@ -1332,7 +1338,7 @@ func (in *EncounterInput) Validate() error {
 			return fmt.Errorf("treasure[%d]: qty must be >= 1", i)
 		}
 		if t.Ref.isEmpty() {
-			return fmt.Errorf("treasure[%d]: ref must reference content (game_id, base, or json)", i)
+			return fmt.Errorf("treasure[%d]: ref must reference content (entry_id, game_id, base, or json)", i)
 		}
 		if t.SaleClass == "" {
 			t.SaleClass = SaleNormal
@@ -1449,7 +1455,7 @@ func (in *EncounterInput) Validate() error {
 				return fmt.Errorf("challenge[%d]: count must be >= 1", i)
 			}
 			if m.Ref.isEmpty() {
-				return fmt.Errorf("challenge[%d]: ref must reference content (game_id, base, or json)", i)
+				return fmt.Errorf("challenge[%d]: ref must reference content (entry_id, game_id, base, or json)", i)
 			}
 			if err := m.checkComplexity(c.Type == ChallengeHazard, fmt.Sprintf("challenge[%d]", i)); err != nil {
 				return err

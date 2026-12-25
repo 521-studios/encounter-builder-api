@@ -79,6 +79,8 @@ type KeptMonster struct {
 const (
 	EliteTemplateID = "8eee65a0f6f8c10e3d45d51b8e1843a0"
 	WeakTemplateID  = "1ac203c8b12b284e3082679d2a086dd0"
+	eliteEntryID    = "a5a2a3d3-5a91-4fc2-9e03-44f2c03c80a4"
+	weakEntryID     = "229915ec-26a8-4cd0-b5b1-950ed8d15996"
 )
 
 // MonstersFrom expands an encounter's monster content items into individual
@@ -119,18 +121,18 @@ func withAdjustment(ref model.ContentRef, a model.Adjustment) model.ContentRef {
 	var mod string
 	switch a {
 	case model.AdjustmentElite:
-		mod = `{"template_game_id":"` + EliteTemplateID + `","template_name":"Elite"}`
+		mod = `{"template_entry_id":"` + eliteEntryID + `","template_game_id":"` + EliteTemplateID + `","template_name":"Elite"}`
 	case model.AdjustmentWeak:
-		mod = `{"template_game_id":"` + WeakTemplateID + `","template_name":"Weak"}`
+		mod = `{"template_entry_id":"` + weakEntryID + `","template_game_id":"` + WeakTemplateID + `","template_name":"Weak"}`
 	default:
 		return ref
 	}
-	if ref.GameID == "" || ref.Base != nil || len(ref.Modifications) > 0 {
+	if ref.IsCustom() || ref.Base != nil || len(ref.Modifications) > 0 {
 		return ref // derived or custom: its own Mods (or block) win
 	}
-	// A pristine game_id is pristine even with a stray json snapshot: lets-roll reads
+	// A pristine ref is pristine even with a stray json snapshot: lets-roll reads
 	// name and HP from the resolved creature, so the snapshot is dropped.
-	return model.ContentRef{Base: &model.ContentRef{GameID: ref.GameID, Version: ref.Version}, Modifications: []json.RawMessage{json.RawMessage(mod)}}
+	return model.ContentRef{Base: &model.ContentRef{EntryID: ref.EntryID, GameID: ref.GameID, Version: ref.Version}, Modifications: []json.RawMessage{json.RawMessage(mod)}}
 }
 
 type httpDoer interface {

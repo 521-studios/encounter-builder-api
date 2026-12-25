@@ -63,7 +63,7 @@ func DropStaleLabRecords(prev, next *Encounter) {
 		if c.Monster == nil || len(c.Monster.LabRecord) == 0 {
 			continue
 		}
-		if p := was[c.ID]; p != nil && madeKey(p.Ref) != madeKey(c.Monster.Ref) && sameJSON(p.LabRecord, c.Monster.LabRecord) {
+		if p := was[c.ID]; p != nil && madeKey(p.Ref) != madeKey(c.Monster.Ref) && SameJSON(p.LabRecord, c.Monster.LabRecord) {
 			c.Monster.LabRecord = nil
 		}
 	}
@@ -89,8 +89,9 @@ func madeKey(r ContentRef) string {
 	return refKey(r)
 }
 
-// sameJSON compares parsed values, so spacing, escapes and key order don't count.
-func sameJSON(a, b json.RawMessage) bool {
+// SameJSON compares parsed values, so spacing, escapes, key order and added entry ids
+// don't count.
+func SameJSON(a, b json.RawMessage) bool {
 	var va, vb any
-	return json.Unmarshal(a, &va) == nil && json.Unmarshal(b, &vb) == nil && reflect.DeepEqual(va, vb)
+	return json.Unmarshal(a, &va) == nil && json.Unmarshal(b, &vb) == nil && reflect.DeepEqual(dropEntryIDs(va), dropEntryIDs(vb))
 }

@@ -126,6 +126,8 @@ paths:
     get:
       tags: [modules]
       summary: List a module's encounters (authored content only)
+      description: |
+        Send `Accept-Encoding: gzip`: a list over 6 MB sent without it answers 502.
       x-scopes: [eb.read]
       responses:
         "200": { $ref: "#/components/responses/EncounterList" }
@@ -336,6 +338,8 @@ paths:
     get:
       tags: [runs]
       summary: List the run's encounters (content + this run's play state)
+      description: |
+        Send `Accept-Encoding: gzip`: a list over 6 MB sent without it answers 502.
       x-scopes: [eb.read]
       responses:
         "200": { $ref: "#/components/responses/EncounterList" }
@@ -694,10 +698,12 @@ components:
     ContentRef:
       type: object
       description: |
-        Points at pfsrd2 content: `game_id` (its content-addressed id; see the pfsrd2-data
-        API), optionally `version`; or `base` + `modifications` for a modified copy; or
-        inline `json` for homebrew.
+        Points at pfsrd2 content: `entry_id` and `game_id` (see the pfsrd2-data API),
+        optionally `version`; or `base` + `modifications` for a modified copy; or
+        inline `json` for homebrew. Send both ids; read `entry_id` first, since two
+        entries can share a `game_id`.
       properties:
+        entry_id: { type: string, description: "The entry's permanent id. Absent on older refs." }
         game_id: { type: string }
         version: { type: string }
         base: { $ref: "#/components/schemas/ContentRef" }
@@ -714,7 +720,7 @@ components:
           type: string
           enum: [none, elite, weak]
           description: |
-            Elite or Weak on a pristine ref (`game_id`): XP and threat count it, and the push to
+            Elite or Weak on a pristine ref (`entry_id` or `game_id`): XP and threat count it, and the push to
             Let's Roll sends it as the Elite/Weak template. On a derived ref (`base` +
             `modifications`) it is ignored: the ref's own template Mods win.
             On a Monster Lab creature (`json.lab`, or a Mod with a string `kind`) anything but

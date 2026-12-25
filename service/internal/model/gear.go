@@ -1,6 +1,9 @@
 package model
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strings"
+)
 
 // gql1.8 (contract: 521-architect encounter-lifecycle-bridge.md, "Creature gear in
 // the package"): a creature's loadout reaches the outbound treasure as treasure
@@ -10,9 +13,54 @@ import "encoding/json"
 
 type gearKey struct{ creature, ref, variant string }
 
+// refKey is equal for two refs to the same content. Clients are adding entry ids to
+// refs that had only game_ids (quck), and that alone mustn't make a ref look new.
+// ponytail: so two entries that share a game_id compare equal; only 4 equipment and
+// weapon pairs could meet that here. Compare the ids pairwise if that ever matters.
 func refKey(r ContentRef) string {
-	b, _ := json.Marshal(r)
+	b, _ := json.Marshal(r.withoutEntryIDs())
 	return string(b)
+}
+
+// withoutEntryIDs drops each entry id that has its game_id beside it. One alone is
+// what names the entry, so it stays. The json snapshot is left as it is.
+func (r ContentRef) withoutEntryIDs() ContentRef {
+	if r.GameID != "" {
+		r.EntryID = ""
+	}
+	if r.Base != nil {
+		b := r.Base.withoutEntryIDs()
+		r.Base = &b
+	}
+	mods := make([]json.RawMessage, len(r.Modifications))
+	for i, m := range r.Modifications {
+		mods[i] = m
+		var v any
+		if json.Unmarshal(m, &v) == nil {
+			mods[i], _ = json.Marshal(dropEntryIDs(v))
+		}
+	}
+	r.Modifications = mods
+	return r
+}
+
+// dropEntryIDs removes, at every level of a parsed JSON value, each key ending in
+// entry_id (template_entry_id, effect_entry_id…) that has its game_id twin.
+func dropEntryIDs(v any) any {
+	switch v := v.(type) {
+	case []any:
+		for _, x := range v {
+			dropEntryIDs(x)
+		}
+	case map[string]any:
+		for k, x := range v {
+			dropEntryIDs(x)
+			if p, ok := strings.CutSuffix(k, "entry_id"); ok && v[p+"game_id"] != nil {
+				delete(v, k)
+			}
+		}
+	}
+	return v
 }
 
 // carried lists every (creature, item) pair e's monster loadouts imply.
