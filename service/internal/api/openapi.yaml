@@ -718,6 +718,7 @@ components:
             `none` is a 422: its level already counts its templates.
         nickname: { type: string }
         no_xp: { type: boolean, description: "leave the row out of XP and threat (an ally, a bystander, a disease a creature delivers); absent when false" }
+        complexity: { type: string, enum: [simple, complex], description: "hazard rows only: the GM's call when the catalog entry has no complexity (a simple hazard is worth a fifth of a complex one's XP); absent until chosen, dropped on other rows" }
         loadout:
           type: array
           items:

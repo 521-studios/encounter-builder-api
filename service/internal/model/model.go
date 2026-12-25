@@ -184,6 +184,10 @@ type MonsterEntry struct {
 	// NoXP leaves the row out of XP and threat (f3vv): an ally or bystander statted
 	// in the encounter, or a disease a creature delivers. The row still shows.
 	NoXP bool `json:"no_xp,omitempty"`
+	// Complexity is the GM's simple/complex call on a hazard whose catalog entry
+	// doesn't say (3qik): a simple hazard is worth a fifth of a complex one's XP.
+	// Hazard rows only; empty means not chosen.
+	Complexity string `json:"complexity,omitempty"`
 	// Loadout is the creature's carried equipment (0o77) — catalog or composed
 	// (runed) item refs, same shape as treasure/composed items, that the builder
 	// can send into the encounter loot. Opaque round-trip like treasure refs.
@@ -980,6 +984,19 @@ var validContentTypes = map[ContentType]bool{
 
 // Per-payload validators, shared by the `content` list. Messages use a content[i]
 // prefix supplied by the caller. Adjustment normalization mutates through the pointer.
+// checkComplexity validates a hazard row's complexity, and clears it on any other
+// row so a stray value can't persist (as adjustment does on a hazard).
+func (m *MonsterEntry) checkComplexity(hazard bool, at string) error {
+	if !hazard {
+		m.Complexity = ""
+	}
+	switch m.Complexity {
+	case "", "simple", "complex":
+		return nil
+	}
+	return fmt.Errorf("%s: complexity must be simple or complex, not %q", at, m.Complexity)
+}
+
 func validateMonsterPayload(m *MonsterEntry, allowAdjustment bool, at string) error {
 	// Content items save in-progress work — completeness is NOT required (ref/skill/label
 	// may be blank while the GM is still filling a row in). Validation is structural only:
@@ -1249,6 +1266,7 @@ func (in *EncounterInput) Validate() error {
 	}
 	for i := range in.Monsters {
 		m := &in.Monsters[i]
+		m.Complexity = ""
 		if m.Count < 1 {
 			return fmt.Errorf("monster[%d]: count must be >= 1", i)
 		}
@@ -1282,6 +1300,9 @@ func (in *EncounterInput) Validate() error {
 		}
 		// A hazard has no elite/weak — force none so a stray adjustment can't persist.
 		h.Adjustment = AdjustmentNone
+		if err := h.checkComplexity(true, fmt.Sprintf("hazard[%d]", i)); err != nil {
+			return err
+		}
 	}
 	// Afflictions (curses/diseases) reuse MonsterEntry the same way — ref + count, no
 	// elite/weak.
@@ -1294,6 +1315,7 @@ func (in *EncounterInput) Validate() error {
 			return fmt.Errorf("affliction[%d]: ref must reference content (game_id, base, or json)", i)
 		}
 		a.Adjustment = AdjustmentNone
+		a.Complexity = ""
 	}
 	for i := range in.Treasure {
 		t := &in.Treasure[i]
@@ -1489,6 +1511,9 @@ func (in *EncounterInput) Validate() error {
 				return fmt.Errorf("%s: %s requires a monster payload", at, c.Type)
 			}
 			if err := validateMonsterPayload(c.Monster, c.Type == ContentMonster, at); err != nil {
+				return err
+			}
+			if err := c.Monster.checkComplexity(c.Type == ContentHazard, at); err != nil {
 				return err
 			}
 		case ContentImage:
