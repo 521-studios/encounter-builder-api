@@ -14,7 +14,9 @@ info:
       scope is a 403. Read auth failures from the body (`AuthError`): `error` is
       `invalid_token` on a 401 and `insufficient_scope` on a 403, which also names
       the `scope` needed. A `WWW-Authenticate` header is sent too, but it may
-      arrive renamed as `x-amzn-remapped-www-authenticate`.
+      arrive renamed as `x-amzn-remapped-www-authenticate`. If the issuer can't be
+      reached to check a token, the answer is a 503 with `error`
+      `temporarily_unavailable`: keep the token and try again.
 
     A scope never grants more than the user has: the role checks (GM of the
     Let's Roll game, owner of the module, GM of the run) apply to both kinds.
@@ -556,7 +558,7 @@ components:
       type: object
       required: [error, error_description]
       properties:
-        error: { type: string, enum: [invalid_token, insufficient_scope], description: the RFC 6750 error code }
+        error: { type: string, enum: [invalid_token, insufficient_scope, temporarily_unavailable], description: "an RFC 6750 error code, or temporarily_unavailable on a 503" }
         error_description: { type: string, description: human-readable reason }
         scope: { type: string, description: "the scope needed; only on insufficient_scope" }
     Module:

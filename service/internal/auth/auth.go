@@ -122,7 +122,7 @@ func NewVerifier(ctx context.Context, cfg Config) (*Verifier, error) {
 
 	// Best-effort warm when the jwks url is known, so a healthy boot serves the
 	// first authed request without a fetch stall. A blip is fine — the first
-	// authed request triggers the fetch; a persistent failure is a 401 there.
+	// authed request triggers the fetch; a persistent failure is a 503 there.
 	if jwksURL != "" {
 		if _, err := v.cache.Refresh(ctx, jwksURL); err != nil {
 			slog.Warn("auth: initial JWKS fetch failed; will retry on first request",
@@ -195,6 +195,38 @@ func discoverJWKS(ctx context.Context, client *http.Client, issuer string) (stri
 	return doc.JWKSURI, nil
 }
 
+// errNoKeys: the provider's keys can't be had, so the token was never judged.
+var errNoKeys = errors.New("auth: jwks unavailable")
+
+// keys returns the provider's keys. It retries for about a second, because the
+// auth service answers a burst with 429 (jwje).
+func (v *Verifier) keys(ctx context.Context) (jwk.Set, error) {
+	for wait := 100 * time.Millisecond; ; wait *= 3 {
+		set, err := v.fetchKeys(ctx)
+		if err == nil || wait > time.Second {
+			return set, err
+		}
+		select {
+		case <-time.After(wait):
+		case <-ctx.Done():
+			return nil, err
+		}
+	}
+}
+
+func (v *Verifier) fetchKeys(ctx context.Context) (jwk.Set, error) {
+	jwksURL, err := v.resolve(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if set, err := v.cache.Get(ctx, jwksURL); err == nil {
+		return set, nil
+	}
+	// Get never fetches again after a failed first fetch; it stays empty until the
+	// background refresh, at least 15 minutes later. Refresh does.
+	return v.cache.Refresh(ctx, jwksURL)
+}
+
 // Verify parses and validates a raw bearer token, enforcing signature (against
 // the current JWKS), issuer, expiry, and — when configured — audience.
 func (v *Verifier) Verify(ctx context.Context, raw string) (jwt.Token, error) {
@@ -205,15 +237,9 @@ func (v *Verifier) Verify(ctx context.Context, raw string) (jwt.Token, error) {
 // cache) serves both the GM audience and the service audience when they share
 // an issuer.
 func (v *Verifier) verify(ctx context.Context, raw, audience string) (jwt.Token, error) {
-	// Resolve the jwks url on first use if startup discovery was deferred (the
-	// provider was down at boot); a persistent failure surfaces here as a 401.
-	jwksURL, err := v.resolve(ctx)
+	set, err := v.keys(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("auth: jwks unavailable: %w", err)
-	}
-	set, err := v.cache.Get(ctx, jwksURL)
-	if err != nil {
-		return nil, fmt.Errorf("auth: jwks unavailable: %w", err)
+		return nil, fmt.Errorf("%w: %w", errNoKeys, err)
 	}
 	opts := []jwt.ParseOption{
 		jwt.WithKeySet(set),
@@ -239,7 +265,7 @@ const maxServiceTTL = 5*time.Minute + 30*time.Second
 // ServiceMiddleware admits only a service token from X-Service-Token whose aud is
 // audience (encounter-builder-<env>-svc, never a SPA client id) and whose scope
 // includes scope. A longer-lived token is refused, so a stolen one is good for
-// one kind of call for at most a few minutes. Fails closed with a 401. The
+// one kind of call for at most a few minutes. Fails closed. The
 // verified token is on the context (Token); its sub is a client id, not a user,
 // so Subject() stays "" here: never read Token().Subject() as a GM on these routes.
 func (v *Verifier) ServiceMiddleware(audience, scope string) func(http.Handler) http.Handler {
@@ -266,7 +292,7 @@ func (v *Verifier) ServiceMiddleware(audience, scope string) func(http.Handler) 
 			}
 			if err != nil {
 				slog.Warn("auth: service token rejected", "err", err)
-				writeUnauthorized(w, "invalid service token")
+				writeRejected(w, err, "invalid service token")
 				return
 			}
 			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), tokenKey, tok)))
@@ -282,7 +308,7 @@ func hasScope(tok jwt.Token, want string) bool {
 
 // Middleware requires a valid bearer token on every wrapped request and stashes
 // the verified subject + token on the request context. It fails closed: any
-// missing/invalid token is a 401.
+// missing/invalid token is a 401, and a 503 if the provider's keys can't be had.
 func (v *Verifier) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw := bearerToken(r)
@@ -296,7 +322,7 @@ func (v *Verifier) Middleware(next http.Handler) http.Handler {
 		}
 		if err != nil {
 			slog.Warn("auth: token rejected", "err", err)
-			writeUnauthorized(w, "invalid token")
+			writeRejected(w, err, "invalid token")
 			return
 		}
 		if need := v.missingScope(tok, r.Method); need != "" {
@@ -369,6 +395,16 @@ func bearerToken(r *http.Request) string {
 		return t
 	}
 	return ""
+}
+
+// writeRejected answers a token that failed verify: a 401, or a 503 when there
+// were no keys to judge it by, as signing in again wouldn't help.
+func writeRejected(w http.ResponseWriter, err error, msg string) {
+	if errors.Is(err, errNoKeys) {
+		writeAuthError(w, http.StatusServiceUnavailable, "temporarily_unavailable", "couldn't check your sign-in; try again in a moment", "")
+		return
+	}
+	writeUnauthorized(w, msg)
 }
 
 func writeUnauthorized(w http.ResponseWriter, msg string) {
