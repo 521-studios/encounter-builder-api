@@ -61,6 +61,10 @@ const fetchTimeout = 3 * time.Second
 // keysTimeout bounds a request's whole wait for the keys, discovery and retries included.
 const keysTimeout = 5 * time.Second
 
+// startupTimeout bounds NewVerifier's fetches together. Lambda kills an init at 10s, and
+// api.BuildConfig makes up to two Verifiers in a row before its other startup work (fk0w).
+const startupTimeout = 2 * time.Second
+
 // Verifier validates bearer tokens against a cached JWKS. jwksURL is resolved
 // via OIDC discovery and may be empty until the first authed request if the
 // provider was unreachable at startup (see NewVerifier).
@@ -107,7 +111,7 @@ func NewVerifier(ctx context.Context, cfg Config) (*Verifier, error) {
 	// The JWKS cache's background refresh goroutine lives for the ctx passed to
 	// NewCache. Callers hand us a short startup-timeout ctx, which would kill that
 	// goroutine ~30s after boot and freeze key rotation — so detach it (keep
-	// values, drop the deadline). The passed ctx still bounds the startup fetches.
+	// values, drop the deadline). The startup fetches keep a deadline (startupTimeout).
 	v := &Verifier{
 		issuer:      cfg.Issuer,
 		audience:    cfg.Audience,
@@ -118,6 +122,8 @@ func NewVerifier(ctx context.Context, cfg Config) (*Verifier, error) {
 		sem:         make(chan struct{}, 1),
 	}
 
+	ctx, cancel := context.WithTimeout(ctx, startupTimeout)
+	defer cancel()
 	var err error
 	jwksURL := cfg.JWKSURL
 	if jwksURL != "" {

@@ -398,12 +398,34 @@ func TestHungProvider(t *testing.T) {
 	}
 	t.Run("a key fetch times out by itself", func(t *testing.T) {
 		t.Parallel()
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		defer cancel()
+		v, err := NewVerifier(ctx, Config{Issuer: srv.URL, JWKSURL: srv.URL})
+		if err != nil {
+			t.Fatal(err)
+		}
 		within(t, fetchTimeout, func() {
-			if _, err := NewVerifier(context.Background(), Config{Issuer: srv.URL, JWKSURL: srv.URL}); err != nil {
-				t.Errorf("NewVerifier: %v", err)
+			if _, err := v.cache.Refresh(context.Background(), srv.URL); err == nil {
+				t.Error("Refresh got keys from a hung provider")
 			}
 		})
 	})
+	// fk0w: Lambda's init has 10s for everything.
+	for name, cfg := range map[string]Config{
+		"startup gives up on discovery": {Issuer: srv.URL},
+		"startup gives up on the keys":  {Issuer: srv.URL, JWKSURL: srv.URL},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			start := time.Now()
+			if _, err := NewVerifier(context.Background(), cfg); err != nil {
+				t.Errorf("NewVerifier: %v", err)
+			}
+			if d := time.Since(start); d > startupTimeout+500*time.Millisecond {
+				t.Errorf("startup waited %v, want at most %v", d, startupTimeout)
+			}
+		})
+	}
 	t.Run("a request's retries stop together", func(t *testing.T) {
 		t.Parallel()
 		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
