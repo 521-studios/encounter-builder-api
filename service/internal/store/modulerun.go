@@ -12,9 +12,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
-	"fmt"
 
 	"github.com/521studios/encounter-builder-api/internal/model"
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -48,14 +46,14 @@ func key(pk, sk string) map[string]types.AttributeValue {
 	}
 }
 
-// item is key(pk, sk) plus v's JSON as the payload attribute.
+// item is key(pk, sk) plus v as the payload attribute.
 func item(pk, sk string, v any) (map[string]types.AttributeValue, error) {
-	b, err := json.Marshal(v)
+	payload, err := encodePayload(v)
 	if err != nil {
-		return nil, fmt.Errorf("store: marshal payload: %w", err)
+		return nil, err
 	}
 	it := key(pk, sk)
-	it["payload"] = &types.AttributeValueMemberS{Value: string(b)}
+	it["payload"] = payload
 	return it, nil
 }
 

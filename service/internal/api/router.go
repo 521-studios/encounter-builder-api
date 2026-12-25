@@ -4,6 +4,7 @@
 package api
 
 import (
+	"compress/gzip"
 	"context"
 	_ "embed"
 	"log/slog"
@@ -17,6 +18,7 @@ import (
 	"github.com/521studios/encounter-builder-api/internal/partytreasure"
 	"github.com/521studios/encounter-builder-api/internal/store"
 	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
 )
 
 // Config injects the service's dependencies into the router.
@@ -64,6 +66,8 @@ func NewRouter(cfg Config) *chi.Mux {
 
 	r := chi.NewRouter()
 	r.Use(requestLogger)
+	// A Lambda answer is capped at 6 MB, and a list returns every encounter in full (hm8b).
+	r.Use(middleware.Compress(gzip.DefaultCompression, "application/json"))
 
 	// Public: liveness/readiness, no auth (also CloudFront/ALB health if wired).
 	r.Get("/api/app/healthz", h.health)

@@ -72,6 +72,10 @@ in `X-Service-Token` and the GM's token in `X-Access-Token`, instead of the STS
 identity. If that secret can't be read, the push stays off.
 
 ## Storage (oxgu.1)
+A payload over DynamoDB's 400 KB item limit is stored gzipped as a binary attribute (hm8b;
+`encodePayload`/`decodePayload`). JSON answers are gzipped too: Lambda caps one at 6 MB, and a
+list returns every encounter in full. A save over the 1 MiB request cap is a 413.
+
 One DynamoDB table. Authored content lives in `MODULE#<id>` (META, ENCOUNTER#,
 CHAPTER#, SETTINGS) and play state in `RUN#<id>` (META, PROGRESS#<eid>). `store.Compat`
 splits or merges each encounter (`model.SplitEncounter`/`MergeEncounter`) by the
