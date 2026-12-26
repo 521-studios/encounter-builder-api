@@ -55,19 +55,23 @@ func TestMonstersFrom_AdjustmentBecomesTemplateMod(t *testing.T) {
 		{ID: "d", Type: model.ContentMonster, Monster: &model.MonsterEntry{Ref: derived, Count: 1, Adjustment: model.AdjustmentElite}},
 		{ID: "n", Type: model.ContentMonster, Monster: &model.MonsterEntry{Ref: model.ContentRef{GameID: "gob"}, Count: 1, Adjustment: model.AdjustmentNone}},
 		{ID: "j", Type: model.ContentMonster, Monster: &model.MonsterEntry{Ref: model.ContentRef{GameID: "ogre", JSON: json.RawMessage(`{"name":"Ogre"}`)}, Count: 1, Adjustment: model.AdjustmentElite}},
+		{ID: "i", Type: model.ContentMonster, Monster: &model.MonsterEntry{Ref: model.ContentRef{EntryID: "e-ogre", GameID: "ogre"}, Count: 1, Adjustment: model.AdjustmentElite}},
+		{ID: "o", Type: model.ContentMonster, Monster: &model.MonsterEntry{Ref: model.ContentRef{EntryID: "e-gob"}, Count: 1, Adjustment: model.AdjustmentWeak}},
 	}}
 	got := MonstersFrom(enc)
 	js := func(r model.ContentRef) string { b, _ := json.Marshal(r); return string(b) }
 	want := map[int]string{
-		0: `{"base":{"game_id":"ogre","version":"1.4"},"modifications":[{"template_game_id":"` + EliteTemplateID + `","template_name":"Elite"}]}`,
-		1: `{"base":{"game_id":"fungi"},"modifications":[{"template_game_id":"` + WeakTemplateID + `","template_name":"Weak"}]}`,
-		2: `{"base":{"game_id":"fungi"},"modifications":[{"template_game_id":"` + WeakTemplateID + `","template_name":"Weak"}]}`,
+		0: `{"base":{"game_id":"ogre","version":"1.4"},"modifications":[{"template_entry_id":"` + eliteEntryID + `","template_game_id":"` + EliteTemplateID + `","template_name":"Elite"}]}`,
+		1: `{"base":{"game_id":"fungi"},"modifications":[{"template_entry_id":"` + weakEntryID + `","template_game_id":"` + WeakTemplateID + `","template_name":"Weak"}]}`,
+		2: `{"base":{"game_id":"fungi"},"modifications":[{"template_entry_id":"` + weakEntryID + `","template_game_id":"` + WeakTemplateID + `","template_name":"Weak"}]}`,
 		3: js(derived),
 		4: `{"game_id":"gob"}`,
-		5: `{"base":{"game_id":"ogre"},"modifications":[{"template_game_id":"` + EliteTemplateID + `","template_name":"Elite"}]}`, // stray json dropped
+		5: `{"base":{"game_id":"ogre"},"modifications":[{"template_entry_id":"` + eliteEntryID + `","template_game_id":"` + EliteTemplateID + `","template_name":"Elite"}]}`, // stray json dropped
+		6: `{"base":{"entry_id":"e-ogre","game_id":"ogre"},"modifications":[{"template_entry_id":"` + eliteEntryID + `","template_game_id":"` + EliteTemplateID + `","template_name":"Elite"}]}`,
+		7: `{"base":{"entry_id":"e-gob"},"modifications":[{"template_entry_id":"` + weakEntryID + `","template_game_id":"` + WeakTemplateID + `","template_name":"Weak"}]}`,
 	}
-	if len(got) != 6 {
-		t.Fatalf("got %d monsters, want 6", len(got))
+	if len(got) != len(want) {
+		t.Fatalf("got %d monsters, want %d", len(got), len(want))
 	}
 	for i, w := range want {
 		if g := js(got[i].Ref); g != w {
