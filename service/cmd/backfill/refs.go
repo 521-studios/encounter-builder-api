@@ -18,7 +18,7 @@ const (
 // The entry types that each place in an encounter can name.
 var (
 	creatureTypes   = []string{"monsters", "npcs"}
-	hazardTypes     = []string{"hazards"}
+	hazardTypes     = []string{"hazards", "weatherhazards"}
 	afflictionTypes = []string{"curses", "diseases", "equipment"} // a poison is equipment
 	itemTypes       = []string{"equipment", "weapons", "armor", "shields"}
 	effectTypes     = slices.Concat(itemTypes, []string{"spells"}) // a rune or material, or a scroll's spell
@@ -82,20 +82,24 @@ func (r *result) walk(v any, path string, types []string, answers map[string]ans
 			r.walk(e, fmt.Sprintf("%s[%d]", path, i), types, answers)
 		}
 	case map[string]any:
-		if kind, ok := v["kind"].(string); ok {
-			types = kindTypes[kind]
+		r.walkObject(v, path, types, answers)
+	}
+}
+
+func (r *result) walkObject(obj map[string]any, path string, types []string, answers map[string]answer) {
+	if kind, ok := obj["kind"].(string); ok {
+		types = kindTypes[kind]
+	}
+	for _, k := range slices.Sorted(maps.Keys(obj)) { // sorted: the same report every run
+		if slices.Contains(snapshots, k) {
+			continue
 		}
-		for _, k := range slices.Sorted(maps.Keys(v)) { // sorted: the same report every run
-			if slices.Contains(snapshots, k) {
-				continue
-			}
-			at := strings.TrimPrefix(path+"."+k, ".")
-			if s, ok := v[k].(string); ok {
-				r.fillID(v, k, s, at, types, answers)
-				continue
-			}
-			r.walk(v[k], at, typesUnder(v, k, types), answers)
+		at := strings.TrimPrefix(path+"."+k, ".")
+		if s, ok := obj[k].(string); ok {
+			r.fillID(obj, k, s, at, types, answers)
+			continue
 		}
+		r.walk(obj[k], at, typesUnder(obj, k, types), answers)
 	}
 }
 

@@ -28,18 +28,28 @@ func monster(typ, inner string) string { return `{"monster":{` + inner + `},"typ
 // all is an id that an entry of every type here shares, except where a test needs fewer.
 var answers = map[string]answer{
 	"a": one("E-a"), "gone": {Gone: true},
-	"all":    several(cand("curses"), cand("hazards"), cand("monsters"), cand("monster_templates"), cand("spells"), cand("weapons")),
-	"pair":   several(cand("equipment"), cand("weapons")),
-	"trio":   several(cand("equipment"), cand("weapons"), cand("armor")),
-	"people": several(cand("monsters"), cand("npcs")),
-	"plain":  several(cand("feats"), cand("spells")),
+	"all":      several(cand("curses"), cand("hazards"), cand("monsters"), cand("monster_templates"), cand("spells"), cand("weapons")),
+	"pair":     several(cand("equipment"), cand("weapons")),
+	"trio":     several(cand("equipment"), cand("weapons"), cand("armor")),
+	"people-1": several(cand("npcs"), cand("spells")),
+	"people":   several(cand("monsters"), cand("npcs")),
+	"plain":    several(cand("feats"), cand("spells")),
+	"weather":  several(cand("weatherhazards"), cand("spells")), "storm": several(cand("weatherhazards"), cand("hazards")),
+	"disease": several(cand("diseases"), cand("spells")), "poison": several(cand("equipment"), cand("spells")),
 }
 
 func TestFill(t *testing.T) {
 	for name, tc := range map[string]struct{ in, want, left string }{
-		"a creature row":      {monster("monster", `"ref":{"game_id":"all"}`), monster("monster", `"ref":{"entry_id":"E-monsters","game_id":"all"}`), ""},
-		"a hazard row":        {monster("hazard", `"ref":{"game_id":"all"}`), monster("hazard", `"ref":{"entry_id":"E-hazards","game_id":"all"}`), ""},
-		"an affliction row":   {monster("affliction", `"ref":{"game_id":"all"}`), monster("affliction", `"ref":{"entry_id":"E-curses","game_id":"all"}`), ""},
+		"a creature row":    {monster("monster", `"ref":{"game_id":"all"}`), monster("monster", `"ref":{"entry_id":"E-monsters","game_id":"all"}`), ""},
+		"a hazard row":      {monster("hazard", `"ref":{"game_id":"all"}`), monster("hazard", `"ref":{"entry_id":"E-hazards","game_id":"all"}`), ""},
+		"an affliction row": {monster("affliction", `"ref":{"game_id":"all"}`), monster("affliction", `"ref":{"entry_id":"E-curses","game_id":"all"}`), ""},
+		"a weather hazard":  {monster("hazard", `"ref":{"game_id":"weather"}`), monster("hazard", `"ref":{"entry_id":"E-weatherhazards","game_id":"weather"}`), ""},
+		"two hazards":       {monster("hazard", `"ref":{"game_id":"storm"}`), monster("hazard", `"ref":{"game_id":"storm"}`), "monster.ref.game_id:ambiguous"},
+		"a disease row":     {monster("affliction", `"ref":{"game_id":"disease"}`), monster("affliction", `"ref":{"entry_id":"E-diseases","game_id":"disease"}`), ""},
+		"a poison row":      {monster("affliction", `"ref":{"game_id":"poison"}`), monster("affliction", `"ref":{"entry_id":"E-equipment","game_id":"poison"}`), ""},
+		"what an add step borrows from": {
+			monster("monster", `"ref":{"modifications":[{"kind":"add","params":{"from":{"game_id":"people-1"}}},{"kind":"add","params":{"from":{"game_id":"poison"}}}]}`),
+			monster("monster", `"ref":{"modifications":[{"kind":"add","params":{"from":{"entry_id":"E-npcs","game_id":"people-1"}}},{"kind":"add","params":{"from":{"entry_id":"E-equipment","game_id":"poison"}}}]}`), ""},
 		"a treasure row":      {`{"treasure":{"ref":{"game_id":"all"}},"type":"treasure"}`, `{"treasure":{"ref":{"entry_id":"E-weapons","game_id":"all"}},"type":"treasure"}`, ""},
 		"equipment or weapon": {`{"treasure":{"ref":{"game_id":"pair"}}}`, `{"treasure":{"ref":{"entry_id":"E-weapons","game_id":"pair"}}}`, ""},
 		"a hazard's loadout is still items": {
@@ -206,13 +216,13 @@ func TestRun(t *testing.T) {
 	})
 	t.Run("failures are listed and fail the run; a deleted encounter doesn't", func(t *testing.T) {
 		rows, st := setup()
-		rows = append(rows, row{moduleID: "m", id: "bad", err: errors.New("unreadable")})
+		rows = append(rows, row{moduleID: "m", id: "bad", err: errors.New("unreadable")}, row{moduleID: "m", id: "cut", payload: json.RawMessage(`{"name":`)})
 		st.errs["m/fill"], st.errs["m/again"] = store.ErrNotFound, store.ErrConflict
 		var out bytes.Buffer
 		if err := run(ctx, &out, rows, resolve, st, true); err == nil {
 			t.Error("no error")
 		}
-		check(t, out.String(), "FAILED module m encounter again: changed while saving", "FAILED module m encounter bad: unreadable", "0 written", "1 deleted since the scan, 2 failed")
+		check(t, out.String(), "FAILED module m encounter again: changed while saving", "FAILED module m encounter bad: unreadable", "FAILED module m encounter cut: unexpected EOF", "0 written", "1 deleted since the scan, 3 failed")
 	})
 	t.Run("nothing is written when the ids can't be resolved", func(t *testing.T) {
 		rows, st := setup()
@@ -230,6 +240,11 @@ func TestParseArgs(t *testing.T) {
 	}
 	if _, write, err := parseArgs([]string{"-env", "production", "-write"}); err != nil || !write {
 		t.Errorf("%v %v", write, err)
+	}
+	for env, url := range resolveURLs { // a table is never filled from the other environment's index
+		if strings.Contains(url, ".staging.") != (env == "staging") {
+			t.Errorf("%s resolves at %s", env, url)
+		}
 	}
 	for _, args := range [][]string{{}, {"-env", "dev"}, {"-env", "staging", "write"}, {"-bogus"}} {
 		if _, _, err := parseArgs(args); err == nil {
@@ -279,6 +294,18 @@ func TestResolve(t *testing.T) {
 	}
 }
 
+func TestResolveUnreadable(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "<html>") }))
+	res := &resolver{url: srv.URL, http: srv.Client()}
+	if _, err := res.resolve(context.Background(), []string{"a"}); err == nil || !strings.Contains(err.Error(), "decode answers") {
+		t.Errorf("a page, not JSON: err = %v", err)
+	}
+	srv.Close()
+	if _, err := res.resolve(context.Background(), []string{"a"}); err == nil {
+		t.Error("a server that's down: no error")
+	}
+}
+
 func TestResolveRefused(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "no entry ids yet", http.StatusServiceUnavailable)
@@ -297,6 +324,9 @@ type fakeScan struct {
 
 func (f *fakeScan) Scan(_ context.Context, in *dynamodb.ScanInput, _ ...func(*dynamodb.Options)) (*dynamodb.ScanOutput, error) {
 	f.in = append(f.in, in)
+	if len(f.in) > len(f.pages) {
+		return nil, errors.New("throttled")
+	}
 	return f.pages[len(f.in)-1], nil
 }
 
@@ -319,5 +349,12 @@ func TestScan(t *testing.T) {
 	v := f.in[0].ExpressionAttributeValues
 	if v[":pk"].(*types.AttributeValueMemberS).Value != "MODULE#" || v[":sk"].(*types.AttributeValueMemberS).Value != "ENCOUNTER#" {
 		t.Errorf("scanned %v", v)
+	}
+	if c := f.in[0].ConsistentRead; c == nil || !*c {
+		t.Error("the scan can miss a save made just before it")
+	}
+	short := &fakeScan{pages: f.pages[:1]} // its second page fails
+	if _, err := scan(context.Background(), short, "t"); err == nil {
+		t.Error("part of the table was taken for all of it")
 	}
 }

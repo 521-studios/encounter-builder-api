@@ -24,35 +24,42 @@ func PayloadJSON(item map[string]types.AttributeValue) (json.RawMessage, error) 
 // only if no one has saved the encounter since it was read; else it reads and edits again.
 // Unlike a Get and Put, it keeps fields that model.Encounter doesn't know.
 func (s *Store) EditModuleEncounter(ctx context.Context, moduleID, id string, edit func(json.RawMessage) (json.RawMessage, error)) error {
-	for range editTries {
-		out, err := s.db.GetItem(ctx, &dynamodb.GetItemInput{TableName: aws.String(s.table), Key: key(modulePK(moduleID), encounterSK(id)), ConsistentRead: aws.Bool(true)})
-		if err != nil {
-			return err
-		}
-		if out.Item == nil {
-			return ErrNotFound
-		}
-		b, err := PayloadJSON(out.Item)
-		if err != nil {
-			return err
-		}
-		if b, err = edit(b); err != nil {
-			return err
-		}
-		was := out.Item["payload"]
-		if out.Item["payload"], err = encodePayload(b); err != nil {
-			return err
-		}
-		_, err = s.db.PutItem(ctx, &dynamodb.PutItemInput{
-			TableName:                 aws.String(s.table),
-			Item:                      out.Item,
-			ConditionExpression:       aws.String("payload = :was"),
-			ExpressionAttributeValues: map[string]types.AttributeValue{":was": was},
-		})
-		var changed *types.ConditionalCheckFailedException
-		if !errors.As(err, &changed) {
-			return err
-		}
+	err := ErrConflict
+	for i := 0; i < editTries && errors.Is(err, ErrConflict); i++ {
+		err = s.editOnce(ctx, key(modulePK(moduleID), encounterSK(id)), edit)
 	}
-	return ErrConflict
+	return err
+}
+
+// editOnce is one read, edit and save. ErrConflict says someone saved in between.
+func (s *Store) editOnce(ctx context.Context, key map[string]types.AttributeValue, edit func(json.RawMessage) (json.RawMessage, error)) error {
+	out, err := s.db.GetItem(ctx, &dynamodb.GetItemInput{TableName: aws.String(s.table), Key: key, ConsistentRead: aws.Bool(true)})
+	if err != nil {
+		return err
+	}
+	if out.Item == nil {
+		return ErrNotFound
+	}
+	b, err := PayloadJSON(out.Item)
+	if err != nil {
+		return err
+	}
+	if b, err = edit(b); err != nil {
+		return err
+	}
+	was := out.Item["payload"]
+	if out.Item["payload"], err = encodePayload(b); err != nil {
+		return err
+	}
+	_, err = s.db.PutItem(ctx, &dynamodb.PutItemInput{
+		TableName:                 aws.String(s.table),
+		Item:                      out.Item,
+		ConditionExpression:       aws.String("payload = :was"),
+		ExpressionAttributeValues: map[string]types.AttributeValue{":was": was},
+	})
+	var changed *types.ConditionalCheckFailedException
+	if errors.As(err, &changed) {
+		return ErrConflict
+	}
+	return err
 }

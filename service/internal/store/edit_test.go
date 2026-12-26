@@ -2,13 +2,36 @@ package store
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
 
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 )
+
+// failing is a fakeDynamo whose reads or saves fail.
+type failing struct {
+	*fakeDynamo
+	get, put   error
+	consistent bool
+	gets       int
+}
+
+func (f *failing) GetItem(ctx context.Context, in *dynamodb.GetItemInput, o ...func(*dynamodb.Options)) (*dynamodb.GetItemOutput, error) {
+	f.gets++
+	f.consistent = in.ConsistentRead != nil && *in.ConsistentRead
+	if f.get != nil {
+		return nil, f.get
+	}
+	return f.fakeDynamo.GetItem(ctx, in, o...)
+}
+
+func (f *failing) PutItem(context.Context, *dynamodb.PutItemInput, ...func(*dynamodb.Options)) (*dynamodb.PutItemOutput, error) {
+	return nil, f.put
+}
 
 func TestEditModuleEncounter(t *testing.T) {
 	ctx := context.Background()
@@ -104,6 +127,32 @@ func TestEditModuleEncounter(t *testing.T) {
 		}
 		if got := stored(t, f); got != `{"v":1}` {
 			t.Errorf("stored %s", got)
+		}
+	})
+	t.Run("a failed read or save is returned, not tried again", func(t *testing.T) {
+		down := errors.New("throttled")
+		for _, db := range []*failing{{get: down}, {put: down}} {
+			db.fakeDynamo, _ = setup(t, `{"v":1}`)
+			if err := New(db, "t").EditModuleEncounter(ctx, "m", "e", addX); !errors.Is(err, down) || db.gets != 1 {
+				t.Errorf("err = %v after %d reads", err, db.gets)
+			}
+			if !db.consistent {
+				t.Error("the read can miss a save made just before it")
+			}
+		}
+	})
+	t.Run("an unreadable payload, or one grown too large, is left alone", func(t *testing.T) {
+		f, st := setup(t, `{"v":1}`)
+		f.items["MODULE#m\x00ENCOUNTER#e"]["payload"] = &types.AttributeValueMemberS{Value: `{"v":`}
+		if err := st.EditModuleEncounter(ctx, "m", "e", addX); err == nil {
+			t.Error("unreadable: no error")
+		}
+		f, st = setup(t, `{"v":1}`)
+		noise := make([]byte, maxPayload)
+		_, _ = rand.Read(noise)
+		err := st.EditModuleEncounter(ctx, "m", "e", func(json.RawMessage) (json.RawMessage, error) { return json.Marshal(noise) })
+		if !errors.Is(err, ErrTooLarge) || stored(t, f) != `{"v":1}` {
+			t.Errorf("too large: err = %v, stored %.40s", err, stored(t, f))
 		}
 	})
 }
