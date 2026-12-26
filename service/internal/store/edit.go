@@ -1,0 +1,58 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
+)
+
+// ErrConflict is returned when an item kept changing while it was being edited.
+var ErrConflict = errors.New("changed while saving")
+
+const editTries = 3
+
+// PayloadJSON is an item's payload as it is stored, unzipped.
+func PayloadJSON(item map[string]types.AttributeValue) (json.RawMessage, error) {
+	return decodePayload[json.RawMessage](item)
+}
+
+// EditModuleEncounter runs edit on a module encounter's stored JSON and saves the result
+// only if no one has saved the encounter since it was read; else it reads and edits again.
+// Unlike a Get and Put, it keeps fields that model.Encounter doesn't know.
+func (s *Store) EditModuleEncounter(ctx context.Context, moduleID, id string, edit func(json.RawMessage) (json.RawMessage, error)) error {
+	for range editTries {
+		out, err := s.db.GetItem(ctx, &dynamodb.GetItemInput{TableName: aws.String(s.table), Key: key(modulePK(moduleID), encounterSK(id)), ConsistentRead: aws.Bool(true)})
+		if err != nil {
+			return err
+		}
+		if out.Item == nil {
+			return ErrNotFound
+		}
+		b, err := PayloadJSON(out.Item)
+		if err != nil {
+			return err
+		}
+		if b, err = edit(b); err != nil {
+			return err
+		}
+		was := out.Item["payload"]
+		if out.Item["payload"], err = encodePayload(b); err != nil {
+			return err
+		}
+		_, err = s.db.PutItem(ctx, &dynamodb.PutItemInput{
+			TableName:                 aws.String(s.table),
+			Item:                      out.Item,
+			ConditionExpression:       aws.String("payload = :was"),
+			ExpressionAttributeValues: map[string]types.AttributeValue{":was": was},
+		})
+		var changed *types.ConditionalCheckFailedException
+		if !errors.As(err, &changed) {
+			return err
+		}
+	}
+	return ErrConflict
+}
