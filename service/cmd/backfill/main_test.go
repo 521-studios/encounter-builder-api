@@ -36,6 +36,7 @@ var answers = map[string]answer{
 	"plain":    several(cand("feats"), cand("spells")),
 	"weather":  several(cand("weatherhazards"), cand("spells")), "storm": several(cand("weatherhazards"), cand("hazards")),
 	"disease": several(cand("diseases"), cand("spells")), "poison": several(cand("equipment"), cand("spells")),
+	"shield": several(cand("shields"), cand("spells")), "armor": several(cand("armor"), cand("spells")),
 }
 
 func TestFill(t *testing.T) {
@@ -47,6 +48,9 @@ func TestFill(t *testing.T) {
 		"two hazards":       {monster("hazard", `"ref":{"game_id":"storm"}`), monster("hazard", `"ref":{"game_id":"storm"}`), "monster.ref.game_id:ambiguous"},
 		"a disease row":     {monster("affliction", `"ref":{"game_id":"disease"}`), monster("affliction", `"ref":{"entry_id":"E-diseases","game_id":"disease"}`), ""},
 		"a poison row":      {monster("affliction", `"ref":{"game_id":"poison"}`), monster("affliction", `"ref":{"entry_id":"E-equipment","game_id":"poison"}`), ""},
+		"a shield, armor, and a scroll's spell": {
+			`{"treasure":{"ref":{"game_id":"shield"}}},{"treasure":{"ref":{"game_id":"armor","modifications":[{"effect_game_id":"plain"}]}}}`,
+			`{"treasure":{"ref":{"entry_id":"E-shields","game_id":"shield"}}},{"treasure":{"ref":{"entry_id":"E-armor","game_id":"armor","modifications":[{"effect_entry_id":"E-spells","effect_game_id":"plain"}]}}}`, ""},
 		"what an add step borrows from": {
 			monster("monster", `"ref":{"modifications":[{"kind":"add","params":{"from":{"game_id":"people-1"}}},{"kind":"add","params":{"from":{"game_id":"poison"}}}]}`),
 			monster("monster", `"ref":{"modifications":[{"kind":"add","params":{"from":{"entry_id":"E-npcs","game_id":"people-1"}}},{"kind":"add","params":{"from":{"entry_id":"E-equipment","game_id":"poison"}}}]}`), ""},
@@ -146,10 +150,10 @@ type fakeEditor struct {
 func (f *fakeEditor) EditModuleEncounter(_ context.Context, moduleID, id string, edit func(json.RawMessage) (json.RawMessage, error)) error {
 	f.calls++
 	k := moduleID + "/" + id
-	if f.errs[k] != nil {
+	b, err := edit(json.RawMessage(f.now[k]))
+	if f.errs[k] != nil { // like the real store, a save fails after edit has run
 		return f.errs[k]
 	}
-	b, err := edit(json.RawMessage(f.now[k]))
 	if err == nil {
 		f.now[k] = string(b)
 	}
@@ -162,7 +166,7 @@ func TestRun(t *testing.T) {
 	setup := func() ([]row, *fakeEditor) {
 		rows := []row{
 			{moduleID: "m", id: "fill", payload: json.RawMessage(treasure(`{"game_id":"a"}`))},
-			{moduleID: "m", id: "ambiguous", payload: json.RawMessage(treasure(`{"game_id":"trio"}`))},
+			{moduleID: "m", id: "ambiguous", payload: json.RawMessage(treasure(`{"modifications":[{"effect_game_id":"trio","effect_name":"Runed"}]}`))},
 			{moduleID: "m", id: "done", payload: json.RawMessage(treasure(`{"entry_id":"k","game_id":"a"}`))},
 			{moduleID: "m", id: "again", payload: json.RawMessage(treasure(`{"game_id":"a"}`))},
 		}
@@ -195,7 +199,7 @@ func TestRun(t *testing.T) {
 			t.Errorf("err %v, %d edits", err, st.calls)
 		}
 		check(t, out.String(),
-			`LEFT module m encounter ambiguous "Room" content[0].treasure.ref.game_id "" trio: ambiguous; equipment "X" E-equipment; weapons "X" E-weapons; armor "X" E-armor`,
+			`LEFT module m encounter ambiguous "Room" content[0].treasure.ref.modifications[0].effect_game_id "Runed" trio: ambiguous; equipment "X" E-equipment; weapons "X" E-weapons; armor "X" E-armor`,
 			"4 encounters, 2 distinct", "1 already done, 2 come to one entry, 0 written", "1 ambiguous, 0 gone, 0 no match")
 	})
 	t.Run("a write fills each encounter as it is now", func(t *testing.T) {
@@ -349,6 +353,9 @@ func TestScan(t *testing.T) {
 	v := f.in[0].ExpressionAttributeValues
 	if v[":pk"].(*types.AttributeValueMemberS).Value != "MODULE#" || v[":sk"].(*types.AttributeValueMemberS).Value != "ENCOUNTER#" {
 		t.Errorf("scanned %v", v)
+	}
+	if got := *f.in[0].FilterExpression; got != "begins_with(pk, :pk) AND begins_with(sk, :sk)" {
+		t.Errorf("scanned for %s", got)
 	}
 	if c := f.in[0].ConsistentRead; c == nil || !*c {
 		t.Error("the scan can miss a save made just before it")
