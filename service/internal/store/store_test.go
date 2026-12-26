@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -16,7 +18,8 @@ import (
 
 // fakeDynamo is an in-memory DynamoAPI keyed by "pk\x00sk".
 type fakeDynamo struct {
-	items map[string]map[string]types.AttributeValue
+	items      map[string]map[string]types.AttributeValue
+	beforeEdit func() // runs just before a conditional edit is checked, as another save would
 }
 
 func newFake() *fakeDynamo {
@@ -34,7 +37,15 @@ func (f *fakeDynamo) PutItem(_ context.Context, in *dynamodb.PutItemInput, _ ...
 	// attribute_not_exists(pk) (create-only).
 	if c := in.ConditionExpression; c != nil {
 		cur := f.items[compositeKey(in.Item)]
-		if (strings.Contains(*c, "(pk)") && cur != nil) || cur["released"] != nil {
+		if *c == "payload = :was" { // EditModuleEncounter
+			if f.beforeEdit != nil {
+				f.beforeEdit()
+				cur = f.items[compositeKey(in.Item)]
+			}
+			if cur == nil || !reflect.DeepEqual(cur["payload"], in.ExpressionAttributeValues[":was"]) {
+				return nil, &types.ConditionalCheckFailedException{}
+			}
+		} else if (strings.Contains(*c, "(pk)") && cur != nil) || cur["released"] != nil {
 			return nil, &types.ConditionalCheckFailedException{}
 		}
 	}
@@ -84,7 +95,7 @@ func (f *fakeDynamo) TransactWriteItems(_ context.Context, in *dynamodb.Transact
 }
 
 func (f *fakeDynamo) GetItem(_ context.Context, in *dynamodb.GetItemInput, _ ...func(*dynamodb.Options)) (*dynamodb.GetItemOutput, error) {
-	return &dynamodb.GetItemOutput{Item: f.items[compositeKey(in.Key)]}, nil
+	return &dynamodb.GetItemOutput{Item: maps.Clone(f.items[compositeKey(in.Key)])}, nil
 }
 
 func (f *fakeDynamo) DeleteItem(_ context.Context, in *dynamodb.DeleteItemInput, _ ...func(*dynamodb.Options)) (*dynamodb.DeleteItemOutput, error) {
