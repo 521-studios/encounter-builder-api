@@ -191,3 +191,53 @@ func TestRolledCreatureGear(t *testing.T) {
 		t.Fatalf("undone roll left %d items", n)
 	}
 }
+
+// 6jz2: a roll keeps the close-out choices for its loot and its creatures' gear.
+func TestRollOutcomes(t *testing.T) {
+	gem := &TreasureLine{Qty: 3, ValueTiers: &ValueTiers{Failure: intp(200)}}
+	orc := &MonsterEntry{Count: 2, Loadout: []LoadoutItem{{Ref: ContentRef{GameID: "axe"}, Qty: 1}, {Ref: ContentRef{GameID: "bow"}, Qty: 2}}}
+	e := Encounter{
+		Content: []ContentItem{{ID: "t", Type: ContentTable, Table: &Table{Rows: []TableRow{{Min: 1, Max: 1, Treasure: gem}, {Min: 2, Max: 2, Monster: orc}}}}},
+		Rolled: map[string][]Roll{"t": {
+			{ID: "a", Value: 1, Outcomes: map[string]Outcome{RollLoot: {State: TreasureDestroyed, StateNote: "x", QtyMoving: intp(2), ValueDegree: DegreeFailure}}},
+			{ID: "b", Value: 1},
+			{ID: "o", Value: 2, Outcomes: map[string]Outcome{"gear2.1": {QtyMoving: intp(1)}}},
+		}},
+	}
+	if err := e.ValidateTags(); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]int{}
+	for _, c := range e.WithRolls().Content {
+		if c.Treasure != nil {
+			got[c.ID] = e.WithRolls().Moving(*c.Treasure)
+			if c.ID == "t/a" && (c.Treasure.State != TreasureDestroyed || c.Treasure.StateNote != "x") {
+				t.Errorf("t/a = %+v", c.Treasure)
+			}
+			if v := c.Treasure.RealizedCp(); (c.ID == "t/a") != (v != nil && *v == 200) {
+				t.Errorf("%s realized = %v", c.ID, v)
+			}
+		}
+	}
+	// Neither orc was killed, so only the bow the GM sent moves.
+	want := map[string]int{"t/a": 2, "t/b": 3, "t/o/gear1.0": 0, "t/o/gear1.1": 0, "t/o/gear2.0": 0, "t/o/gear2.1": 1}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("moving = %v, want %v", got, want)
+	}
+	if gem.State != "" {
+		t.Fatal("an outcome leaked into the table's row")
+	}
+	for i, bad := range []Outcome{{State: "melted"}, {QtyMoving: intp(-1)}, {ValueDegree: "great"}} {
+		b := e
+		b.Rolled = map[string][]Roll{"t": {{ID: "a", Value: 1, Outcomes: map[string]Outcome{RollLoot: bad}}}}
+		if b.ValidateTags() == nil {
+			t.Errorf("bad outcome %d passed", i)
+		}
+	}
+	// A roll whose table is gone is pruned even if its outcomes changed in the same save.
+	now := Encounter{Rolled: map[string][]Roll{"t": {{ID: "a", Value: 1}}}}
+	now.PruneStalePicks(e)
+	if now.Rolled != nil {
+		t.Fatalf("pruned = %v", now.Rolled)
+	}
+}

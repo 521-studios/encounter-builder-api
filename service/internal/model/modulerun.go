@@ -1,6 +1,10 @@
 package model
 
-import "time"
+import (
+	"errors"
+	"fmt"
+	"time"
+)
 
 // oxgu.1: a campaign splits into a Module (authored content, owned by its author's
 // sub) and a Run (one GM's play-through of a module). Plan:
@@ -41,6 +45,24 @@ type Outcome struct {
 
 func (o Outcome) empty() bool {
 	return o.State == "" && o.StateNote == "" && o.QtyMoving == nil && !o.NotFound && o.ValueDegree == ""
+}
+
+func (o Outcome) validate() error {
+	if !validTreasureStates[o.State] && o.State != "" {
+		return fmt.Errorf("invalid state %q", o.State)
+	}
+	if o.QtyMoving != nil && *o.QtyMoving < 0 {
+		return errors.New("qty_moving must be >= 0")
+	}
+	if !validDegrees[o.ValueDegree] {
+		return fmt.Errorf("invalid value_degree %q", o.ValueDegree)
+	}
+	return nil
+}
+
+// play sets the line's play state from its outcome.
+func (t *TreasureLine) play(o Outcome) {
+	t.State, t.StateNote, t.QtyMoving, t.ValueDegree = o.State, o.StateNote, o.QtyMoving, o.ValueDegree
 }
 
 // Progress is one encounter's play state within a run (RUN#/PROGRESS#<eid>).
@@ -154,7 +176,7 @@ func MergeEncounter(a Encounter, p Progress) Encounter {
 				switch {
 				case c.Treasure != nil:
 					t := *c.Treasure
-					t.State, t.StateNote, t.QtyMoving, t.ValueDegree = o.State, o.StateNote, o.QtyMoving, o.ValueDegree
+					t.play(o)
 					c.Treasure = &t
 				case c.Coin != nil:
 					d := *c.Coin
@@ -173,7 +195,7 @@ func MergeEncounter(a Encounter, p Progress) Encounter {
 		e.Treasure = make([]TreasureLine, len(a.Treasure))
 		for i, t := range a.Treasure {
 			if o, ok := p.Outcomes[legacyLinePrefix+t.LineID]; ok {
-				t.State, t.StateNote, t.QtyMoving, t.ValueDegree = o.State, o.StateNote, o.QtyMoving, o.ValueDegree
+				t.play(o)
 			}
 			e.Treasure[i] = t
 		}
