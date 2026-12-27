@@ -795,6 +795,10 @@ components:
         state: { $ref: "#/components/schemas/TreasureState" }
         state_note: { type: string }
         qty_moving: { type: integer, description: "play state: how many go to the party (default all)" }
+        value_degree:
+          type: string
+          enum: [crit_success, success, failure, crit_failure]
+          description: "play state: the degree rolled for a value_tiers line. Release sends that tier as the item's value; without it, or when that tier is unset, the item goes at its normal price"
         pool_id: { type: string, description: legacy }
     Currency:
       type: object

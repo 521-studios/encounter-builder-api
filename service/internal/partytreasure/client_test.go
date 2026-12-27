@@ -137,6 +137,42 @@ func TestReleasePayload_CloseOutExclusions(t *testing.T) {
 	}
 }
 
+// 5nf0: the picked degree's tier goes as value_cp. 0 is sent; no pick, a pick with no
+// tier, and a pick on a plain line send no field. Lines alike but for value stay apart.
+func TestReleasePayload_RealizedValue(t *testing.T) {
+	n := func(v int) *int { return &v }
+	tiers := &model.ValueTiers{Success: n(4000), Failure: n(2000), CritFailure: n(0)}
+	line := func(id string, v *model.ValueTiers, d model.Degree) model.ContentItem {
+		c := treasureItem(id, "Items:1", 1, model.TreasureIntact)
+		c.Treasure.ValueTiers, c.Treasure.ValueDegree = v, d
+		return c
+	}
+	items, _ := ReleasePayloadFromEncounter(model.Encounter{Content: []model.ContentItem{
+		line("a", tiers, model.DegreeSuccess),
+		line("b", tiers, model.DegreeSuccess),
+		line("c", tiers, model.DegreeFailure),
+		line("d", tiers, model.DegreeCritFailure),
+		line("e", tiers, ""),
+		line("f", tiers, model.DegreeCritSuccess), // tier unset
+		line("g", nil, model.DegreeSuccess),       // tiers removed since the pick
+	}})
+	var got []string
+	for _, it := range items {
+		j, _ := json.Marshal(struct {
+			Q int  `json:"q"`
+			V *int `json:"value_cp,omitempty"`
+		}{it.Qty, it.ValueCp})
+		got = append(got, string(j))
+	}
+	want := `{"q":2,"value_cp":4000} {"q":1,"value_cp":2000} {"q":1,"value_cp":0} {"q":3}`
+	if s := strings.Join(got, " "); s != want {
+		t.Fatalf("items = %s\nwant    %s", s, want)
+	}
+	if b, _ := json.Marshal(items[2]); !strings.Contains(string(b), `"value_cp":0`) {
+		t.Fatalf("a worthless item must send 0: %s", b)
+	}
+}
+
 func TestReleasePayload_EmptyContent(t *testing.T) {
 	items, coins := ReleasePayloadFromEncounter(model.Encounter{})
 	if len(items) != 0 || coins != (model.Currency{}) {

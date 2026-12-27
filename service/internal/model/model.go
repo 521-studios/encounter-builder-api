@@ -260,6 +260,20 @@ type ValueTiers struct {
 	CritFailure *int `json:"crit_failure,omitempty"`
 }
 
+// Degree is a skill check's degree of success.
+type Degree string
+
+const (
+	DegreeCritSuccess Degree = "crit_success"
+	DegreeSuccess     Degree = "success"
+	DegreeFailure     Degree = "failure"
+	DegreeCritFailure Degree = "crit_failure"
+)
+
+var validDegrees = map[Degree]bool{
+	"": true, DegreeCritSuccess: true, DegreeSuccess: true, DegreeFailure: true, DegreeCritFailure: true,
+}
+
 // TreasureLine is one treasure item in an encounter. Masking hides an
 // unidentified item's identity until the party identifies it.
 type TreasureLine struct {
@@ -284,6 +298,9 @@ type TreasureLine struct {
 	// ValueTiers, when set, overrides the item's price with a degree-of-success
 	// value (harvest/extraction checks).
 	ValueTiers *ValueTiers `json:"value_tiers,omitempty"`
+	// ValueDegree is play state (5nf0): the degree the party rolled, picked at
+	// close-out. Empty = no pick; see RealizedCp.
+	ValueDegree Degree `json:"value_degree,omitempty"`
 	// Variant is the chosen entry of an item's stat_block.variants, by NAME
 	// (e.g. "Striking (Greater)") — stable across data changes, unlike an index.
 	// Empty means the base item. Opaque to the API; the display library resolves it.
@@ -294,6 +311,26 @@ type TreasureLine struct {
 	// names a creature (count cut, monster deleted) is ignored: the line moves
 	// as ordinary treasure and the editor flags it.
 	FromCreature string `json:"from_creature,omitempty"`
+}
+
+// RealizedCp is one unit's value in copper at the picked degree. Nil (no pick, or a
+// pick whose tier is unset, as when the module dropped it since) means the item's
+// normal price; 0 is a real value.
+func (t TreasureLine) RealizedCp() *int {
+	if t.ValueTiers == nil {
+		return nil
+	}
+	switch t.ValueDegree {
+	case DegreeCritSuccess:
+		return t.ValueTiers.CritSuccess
+	case DegreeSuccess:
+		return t.ValueTiers.Success
+	case DegreeFailure:
+		return t.ValueTiers.Failure
+	case DegreeCritFailure:
+		return t.ValueTiers.CritFailure
+	}
+	return nil
 }
 
 // Moving is how many of the line move to the party at release: QtyMoving
@@ -1066,6 +1103,9 @@ func validateTreasurePayload(t *TreasureLine, at string) error {
 	if t.QtyMoving != nil && *t.QtyMoving < 0 {
 		return fmt.Errorf("%s: qty_moving must be >= 0", at)
 	}
+	if !validDegrees[t.ValueDegree] {
+		return fmt.Errorf("%s: invalid value_degree %q", at, t.ValueDegree)
+	}
 	if t.IdentifyDC < 0 {
 		return fmt.Errorf("%s: identify_dc must be >= 0", at)
 	}
@@ -1352,6 +1392,9 @@ func (in *EncounterInput) Validate() error {
 		}
 		if t.QtyMoving != nil && *t.QtyMoving < 0 {
 			return fmt.Errorf("treasure[%d]: qty_moving must be >= 0", i)
+		}
+		if !validDegrees[t.ValueDegree] {
+			return fmt.Errorf("treasure[%d]: invalid value_degree %q", i, t.ValueDegree)
 		}
 		if t.IdentifyDC < 0 {
 			return fmt.Errorf("treasure[%d]: identify_dc must be >= 0", i)
