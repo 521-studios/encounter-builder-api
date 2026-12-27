@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/521studios/encounter-builder-api/internal/model"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 )
 
 // seedGame makes a game's module and run, linked and made the game's default,
@@ -236,6 +237,8 @@ func TestCompatReleaseTooLargeForACopy(t *testing.T) {
 		return hex.EncodeToString(b)
 	}
 	enc := model.Encounter{ID: "e1", Notes: noise(), Description: noise(), Status: model.StatusReleased, CloseoutNotes: noise()}
+	fits := enc
+	fits.ID, fits.CloseoutNotes = "e2", ""
 	if err := c.Put(ctx, Scope{Module: sc.Module, Mode: Authored}, enc); err != nil {
 		t.Fatal(err)
 	}
@@ -245,5 +248,44 @@ func TestCompatReleaseTooLargeForACopy(t *testing.T) {
 	p, err := c.GetProgress(ctx, sc.Run, "e1")
 	if err != nil || p.Status != model.StatusReleased || p.ReleasedAs != nil {
 		t.Fatalf("progress: status %q, copy %v, err %v", p.Status, p.ReleasedAs != nil, err)
+	}
+
+	// One stored with its copy keeps it when a later save no longer fits.
+	if err := c.Put(ctx, sc, fits); err != nil {
+		t.Fatal(err)
+	}
+	fits.CloseoutNotes = enc.CloseoutNotes
+	if err := c.Put(ctx, sc, fits); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("a save that would drop the copy: err = %v, want ErrTooLarge", err)
+	}
+	if p, _ := c.GetProgress(ctx, sc.Run, "e2"); p.ReleasedAs == nil {
+		t.Fatal("a later save dropped the released copy")
+	}
+}
+
+type failOncePut struct {
+	*fakeDynamo
+	err error
+}
+
+func (f *failOncePut) PutItem(ctx context.Context, in *dynamodb.PutItemInput, o ...func(*dynamodb.Options)) (*dynamodb.PutItemOutput, error) {
+	if err := f.err; err != nil {
+		f.err = nil
+		return nil, err
+	}
+	return f.fakeDynamo.PutItem(ctx, in, o...)
+}
+
+// Only a copy that doesn't fit is given up; any other failure fails the release.
+func TestCompatReleaseFailureIsNotRetriedWithoutTheCopy(t *testing.T) {
+	ctx := context.Background()
+	throttled := errors.New("throttled")
+	c := NewCompat(&failOncePut{newFake(), throttled}, "t")
+	err := c.Put(ctx, Scope{Module: "m", Run: "r", Mode: Progress}, model.Encounter{ID: "e1", Status: model.StatusReleased})
+	if !errors.Is(err, throttled) {
+		t.Fatalf("err = %v, want the store's", err)
+	}
+	if _, err := c.GetProgress(ctx, "r", "e1"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a failed release was stored anyway: %v", err)
 	}
 }

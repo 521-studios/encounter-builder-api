@@ -62,14 +62,20 @@ func (c *Compat) Put(ctx context.Context, sc Scope, enc model.Encounter) error {
 	}
 	p.ReleasedAs = &a
 	err := c.PutProgress(ctx, sc.Run, p)
-	if errors.Is(err, ErrTooLarge) {
-		// ponytail: an encounter that fills an item leaves no room for its copy; it still
-		// releases, but follows module edits. Give the copy its own item if that happens.
-		slog.WarnContext(ctx, "released without a copy: too large", "run", sc.Run, "encounter", enc.ID)
-		p.ReleasedAs = nil
-		err = c.PutProgress(ctx, sc.Run, p)
+	if !errors.Is(err, ErrTooLarge) {
+		return err
 	}
-	return err
+	// A later save (the push receipt) mustn't drop a copy the release did store.
+	if cur, err := c.GetProgress(ctx, sc.Run, enc.ID); err != nil && !errors.Is(err, ErrNotFound) {
+		return err
+	} else if cur.ReleasedAs != nil {
+		return ErrTooLarge
+	}
+	// ponytail: an encounter that fills an item leaves no room for its copy; it still
+	// releases, but follows module edits. Give the copy its own item if that happens.
+	slog.WarnContext(ctx, "released without a copy: too large", "run", sc.Run, "encounter", enc.ID)
+	p.ReleasedAs = nil
+	return c.PutProgress(ctx, sc.Run, p)
 }
 
 func merged(sc Scope, a model.Encounter, p model.Progress, ok bool) model.Encounter {
