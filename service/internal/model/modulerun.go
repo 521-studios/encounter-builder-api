@@ -35,10 +35,12 @@ type Outcome struct {
 	StateNote string        `json:"state_note,omitempty"`
 	QtyMoving *int          `json:"qty_moving,omitempty"`
 	NotFound  bool          `json:"not_found,omitempty"`
+	// ValueDegree is the degree picked for a value_tiers line (5nf0).
+	ValueDegree Degree `json:"value_degree,omitempty"`
 }
 
 func (o Outcome) empty() bool {
-	return o.State == "" && o.StateNote == "" && o.QtyMoving == nil && !o.NotFound
+	return o.State == "" && o.StateNote == "" && o.QtyMoving == nil && !o.NotFound && o.ValueDegree == ""
 }
 
 // Progress is one encounter's play state within a run (RUN#/PROGRESS#<eid>).
@@ -103,8 +105,8 @@ func SplitEncounter(e Encounter) (Encounter, Progress) {
 			switch {
 			case c.Treasure != nil:
 				t := *c.Treasure
-				put(c.ID, Outcome{State: t.State, StateNote: t.StateNote, QtyMoving: t.QtyMoving})
-				t.State, t.StateNote, t.QtyMoving = "", "", nil
+				put(c.ID, Outcome{State: t.State, StateNote: t.StateNote, QtyMoving: t.QtyMoving, ValueDegree: t.ValueDegree})
+				t.State, t.StateNote, t.QtyMoving, t.ValueDegree = "", "", nil, ""
 				c.Treasure = &t
 			case c.Coin != nil:
 				d := *c.Coin
@@ -123,8 +125,8 @@ func SplitEncounter(e Encounter) (Encounter, Progress) {
 	if e.Treasure != nil {
 		a.Treasure = make([]TreasureLine, len(e.Treasure))
 		for i, t := range e.Treasure {
-			put(legacyLinePrefix+t.LineID, Outcome{State: t.State, StateNote: t.StateNote, QtyMoving: t.QtyMoving})
-			t.State, t.StateNote, t.QtyMoving = "", "", nil
+			put(legacyLinePrefix+t.LineID, Outcome{State: t.State, StateNote: t.StateNote, QtyMoving: t.QtyMoving, ValueDegree: t.ValueDegree})
+			t.State, t.StateNote, t.QtyMoving, t.ValueDegree = "", "", nil, ""
 			a.Treasure[i] = t
 		}
 	}
@@ -152,7 +154,7 @@ func MergeEncounter(a Encounter, p Progress) Encounter {
 				switch {
 				case c.Treasure != nil:
 					t := *c.Treasure
-					t.State, t.StateNote, t.QtyMoving = o.State, o.StateNote, o.QtyMoving
+					t.State, t.StateNote, t.QtyMoving, t.ValueDegree = o.State, o.StateNote, o.QtyMoving, o.ValueDegree
 					c.Treasure = &t
 				case c.Coin != nil:
 					d := *c.Coin
@@ -171,7 +173,7 @@ func MergeEncounter(a Encounter, p Progress) Encounter {
 		e.Treasure = make([]TreasureLine, len(a.Treasure))
 		for i, t := range a.Treasure {
 			if o, ok := p.Outcomes[legacyLinePrefix+t.LineID]; ok {
-				t.State, t.StateNote, t.QtyMoving = o.State, o.StateNote, o.QtyMoving
+				t.State, t.StateNote, t.QtyMoving, t.ValueDegree = o.State, o.StateNote, o.QtyMoving, o.ValueDegree
 			}
 			e.Treasure[i] = t
 		}

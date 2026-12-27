@@ -35,6 +35,7 @@ type ItemInput struct {
 	MaskLabel  string           `json:"mask_label,omitempty"`
 	IdentifyDC int              `json:"identify_dc,omitempty"`
 	SaleClass  model.SaleClass  `json:"sale_class,omitempty"`
+	ValueCp    *int             `json:"value_cp,omitempty"` // per unit, realized (5nf0); nil = normal price, 0 is real
 }
 
 // ReleaseInput mirrors party-treasure's model.ReleaseInput JSON. ClientULID is
@@ -97,6 +98,7 @@ func ReleasePayloadFromEncounter(enc model.Encounter) (items []ItemInput, coins 
 				MaskLabel:  t.MaskLabel,
 				IdentifyDC: t.IdentifyDC,
 				SaleClass:  t.SaleClass,
+				ValueCp:    t.RealizedCp(),
 			}
 			k, _ := json.Marshal(it) // qty is still 0: the key is everything else
 			if i, ok := merged[string(k)]; ok {

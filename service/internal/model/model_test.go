@@ -36,7 +36,9 @@ func TestEncounterInput_Validate(t *testing.T) {
 			EncounterInput{Name: "x", Content: []ContentItem{{ID: "t", Type: ContentTreasure, Treasure: &TreasureLine{Ref: pristine, Qty: 3, QtyMoving: ip(-1)}}}},
 			true,
 		},
-		"legacy qty_moving < 0": {EncounterInput{Name: "x", Treasure: []TreasureLine{{Ref: pristine, Qty: 3, QtyMoving: ip(-1)}}}, true},
+		"value_degree unknown":        {EncounterInput{Name: "x", Content: []ContentItem{{ID: "t", Type: ContentTreasure, Treasure: &TreasureLine{Ref: pristine, Qty: 1, ValueDegree: "great"}}}}, true},
+		"legacy value_degree unknown": {EncounterInput{Name: "x", Treasure: []TreasureLine{{Ref: pristine, Qty: 1, ValueDegree: "great"}}}, true},
+		"legacy qty_moving < 0":       {EncounterInput{Name: "x", Treasure: []TreasureLine{{Ref: pristine, Qty: 3, QtyMoving: ip(-1)}}}, true},
 		"coin excluded ok": {
 			EncounterInput{Name: "x", Content: []ContentItem{{ID: "c", Type: ContentCoin, Coin: &CoinDrop{Currency: Currency{GP: 1}, State: TreasureConsumed, StateNote: "bribe"}}}},
 			false,
