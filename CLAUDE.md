@@ -1,7 +1,7 @@
 # encounter-builder-api
 
 Go Lambda backend for the Encounter Builder, part of the 521 cluster. Serves
-`/api/app/*`; authenticates via lets-roll's OIDC provider and stores encounters
+`/api/app/*`; authenticates via auth-service (the 521 OIDC provider) and stores encounters
 in DynamoDB. Architecture: `../521-architect/docs/architecture/encounter-treasure-cluster.md`.
 
 ## Layout
@@ -18,8 +18,8 @@ encounter-builder-api/
 ```
 
 ## Auth
-Every non-health route requires a valid bearer access token minted by the
-lets-roll OIDC provider. `internal/auth` fetches the provider's JWKS (via OIDC
+Every non-health route requires a valid bearer access token minted by
+auth-service. `internal/auth` fetches the provider's JWKS (via OIDC
 discovery from `OIDC_ISSUER`), caches it, and verifies RS256 signature + `iss`
 + `exp` + (optional) `aud` offline on the request path. The verified `sub` is on
 the request context (`auth.Subject(ctx)`). This is app-level authZ on top of the
@@ -43,14 +43,15 @@ routes ship in the spec. Kept out of it (`internal` in the test): the server-to-
 kill-reports route. API clients build on `/me`, `/modules`, `/runs`.
 
 Env: `OIDC_ISSUER` (required), `OIDC_AUDIENCE` (the SPA client_id), `ENV`,
-`LETS_ROLL_URL` (lets-roll's API host; defaults to `OIDC_ISSUER`, which stops
-being lets-roll at the auth-service cut-over), `SVC_OIDC_ISSUER` (service-token
+`LETS_ROLL_URL` (lets-roll's API host; set it, as unset it falls back to
+`OIDC_ISSUER`, which is auth-service), `SVC_OIDC_ISSUER` (service-token
 issuer; defaults to `OIDC_ISSUER`),
 `ENCOUNTERS_TABLE`, `MAPS_BUCKET` (optional; unset makes map uploads 503),
 `PARTY_TREASURE_URL` (optional; unset disables the release push, retry 503s, and
 `/me` reports `party_treasure: false` so the SPA hides Release),
 `LETS_ROLL_TASK_ROLE_ARN` (optional; lets-roll's ECS task role, whose STS
-identity in `X-LR-Identity` admits its kill reports; unset makes them 503).
+identity in `X-LR-Identity` admits calls that carry no
+service token; unset, as in staging and production, makes those 503).
 
 Kill reports: lets-roll posts them to `/runs/{rid}/encounters/{eid}/kill-reports` (oxgu.3;
 only a run linked to a lets-roll game resolves). The `/campaigns` routes are gone (ujm4).
@@ -63,9 +64,8 @@ Service tokens (we5k.2.6, `../521-architect/docs/architecture/auth-service.md`):
 a kill report carrying `X-Service-Token` is judged only as a client-credentials
 JWT with `aud` = `encounter-builder-<env>-svc` and scope `eb:kill-report`, at most
 5 min to live. Without that header it falls back to `X-LR-Identity` (lrident),
-which is deleted at the cut-over. Before the cut-over the issuer (lets-roll) mints
-no service audience, so the new path admits nothing.
-Outbound, once the service issuer differs from `LETS_ROLL_URL` (the cut-over),
+the scheme from before auth-service, which no deployed environment turns on.
+Outbound, when the service issuer differs from `LETS_ROLL_URL` (as deployed),
 the combat push sends EB's client-credentials token (scope `lr:eb-push`,
 `internal/svctoken`, secret `auth-service/<env>/clients/encounter-builder-<env>`)
 in `X-Service-Token` and the GM's token in `X-Access-Token`, instead of the STS
@@ -96,7 +96,7 @@ docker compose up                        # Air hot-reload on :8090
 cd service && GOFLAGS=-p=4 GOMAXPROCS=4 nice -n 19 ionice -c3 \
   systemd-run --user --scope -q -p MemoryMax=2G go test ./...   # unit tests
 # live-provider auth check (needs network):
-cd service && OIDC_ISSUER=https://lets-roll.staging.521studios.com go test ./internal/auth -run Live
+cd service && OIDC_ISSUER=https://auth.staging.521studios.com go test ./internal/auth -run Live
 tofu fmt -check -recursive terraform  # on ares the IaC CLI is tofu; terraform isn't installed
 ```
 
