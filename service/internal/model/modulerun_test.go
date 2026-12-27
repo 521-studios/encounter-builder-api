@@ -18,7 +18,7 @@ func playedEncounter() Encounter {
 			{ID: "m1", Type: ContentMonster, Monster: &MonsterEntry{Count: 2}},
 			{ID: "p1", Type: ContentPool, Pool: &PoolHeader{Name: "altar", NotFound: true}},
 			{ID: "t1", Type: ContentTreasure, Treasure: &TreasureLine{LineID: "L1", Qty: 30, State: TreasureDestroyed, StateNote: "12 broke", QtyMoving: intp(18), ValueDegree: DegreeFailure}},
-			{ID: "t2", Type: ContentTreasure, Treasure: &TreasureLine{LineID: "L2", Qty: 1}},
+			{ID: "t2", Type: ContentTreasure, Treasure: &TreasureLine{LineID: "L2", Qty: 1, ValueDegree: DegreeSuccess}},
 			{ID: "c1", Type: ContentCoin, Coin: &CoinDrop{Currency: Currency{GP: 5}, State: TreasureLeftBehind}},
 		},
 		Treasure:      []TreasureLine{{LineID: "old", Qty: 2, State: TreasureConsumed, ValueDegree: DegreeSuccess}},
@@ -55,6 +55,7 @@ func TestSplitLeavesNoPlayStateInAuthored(t *testing.T) {
 	want := map[string]Outcome{
 		"p1":       {NotFound: true},
 		"t1":       {State: TreasureDestroyed, StateNote: "12 broke", QtyMoving: intp(18), ValueDegree: DegreeFailure},
+		"t2":       {ValueDegree: DegreeSuccess}, // a pick alone is an outcome
 		"c1":       {State: TreasureLeftBehind},
 		"line:old": {State: TreasureConsumed, ValueDegree: DegreeSuccess},
 	}
