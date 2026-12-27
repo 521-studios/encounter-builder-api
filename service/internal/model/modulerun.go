@@ -84,6 +84,10 @@ type Progress struct {
 	Rolled        map[string][]Roll  `json:"rolled,omitempty"`      // gql1.5: rolls per table row
 	Points        map[string]int     `json:"points,omitempty"`      // gql1.6: tally per subsystem row
 	UpdatedAt     time.Time          `json:"updated_at"`
+	// ReleasedAs is the authored part as it was released (y95w), so a later module
+	// edit can't change what a released encounter says it gave the party. nil: not
+	// released, or released before this was stored.
+	ReleasedAs *Encounter `json:"released_as,omitempty"`
 }
 
 const legacyLinePrefix = "line:"
@@ -157,8 +161,15 @@ func SplitEncounter(e Encounter) (Encounter, Progress) {
 
 // MergeEncounter overlays a run's progress on a module's authored encounter: the
 // shape the API has always served. Outcomes for items no longer in the module are
-// ignored (and kept on the Progress).
+// ignored (and kept on the Progress). A released encounter reads as it was released,
+// except its place in the module (chapter, exits, map), which stays the module's so it
+// can still be found.
 func MergeEncounter(a Encounter, p Progress) Encounter {
+	if p.ReleasedAs != nil {
+		was := *p.ReleasedAs
+		was.ChapterID, was.Exits, was.MapRegion, was.MapImage = a.ChapterID, a.Exits, a.MapRegion, a.MapImage
+		a = was
+	}
 	e := a
 	e.Status = p.Status
 	e.CloseoutNotes, e.CompletedAt, e.ReleasedAt = p.CloseoutNotes, p.CompletedAt, p.ReleasedAt

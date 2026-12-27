@@ -33,7 +33,7 @@ const (
 
 // Config configures a Verifier.
 type Config struct {
-	// Issuer is the OIDC issuer, e.g. https://lets-roll.staging.521studios.com.
+	// Issuer is the OIDC issuer, e.g. https://auth.staging.521studios.com.
 	// It is both the discovery base and the expected `iss` claim.
 	Issuer string
 	// Audience, when non-empty, is the required `aud` claim (the SPA client_id,

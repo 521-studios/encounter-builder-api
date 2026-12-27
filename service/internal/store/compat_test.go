@@ -2,7 +2,9 @@ package store
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
+	"math/rand"
 	"strings"
 	"testing"
 
@@ -167,5 +169,81 @@ func TestCompatDeleteGuards(t *testing.T) {
 	}
 	if left, _ := c.List(ctx, solo); len(left) != 0 {
 		t.Fatalf("deleted module kept encounters: %+v", left)
+	}
+}
+
+// y95w: a released encounter keeps what it was released with; only its place in the
+// module follows later edits. A run that hasn't released it follows them all.
+func TestCompatReleasedKeepsItsContent(t *testing.T) {
+	ctx := context.Background()
+	c := NewCompat(newFake(), "t")
+	sc, _ := seedGame(ctx, c, "42", "u7", "AV")
+	mod := Scope{Module: sc.Module, Mode: Authored}
+	line := func(id string, qty int) model.ContentItem {
+		return model.ContentItem{ID: id, Type: model.ContentTreasure, Treasure: &model.TreasureLine{LineID: id, Qty: qty}}
+	}
+	enc := model.Encounter{ID: "e1", Name: "Vault", ChapterID: "c1", Status: model.StatusReleased, Content: []model.ContentItem{line("t1", 3)}}
+	enc.Content[0].Treasure.StateNote = "one burst"
+	if err := putBoth(ctx, c, sc, enc); err != nil {
+		t.Fatal(err)
+	}
+	edited := model.Encounter{ID: "e1", Name: "Crypt", ChapterID: "c2", Exits: []model.Exit{{}}, MapRegion: &model.MapRegion{},
+		MapImage: &model.MapImage{Key: "maps/new.png"}, Content: []model.ContentItem{line("t1", 5), line("t2", 1)}}
+	if err := c.Put(ctx, mod, edited); err != nil {
+		t.Fatal(err)
+	}
+	check := func(when string, got model.Encounter) {
+		t.Helper()
+		if got.Name != "Vault" || len(got.Content) != 1 || got.Content[0].Treasure.Qty != 3 || got.Content[0].Treasure.StateNote != "one burst" {
+			t.Fatalf("%s: released content changed: %+v", when, got)
+		}
+		if got.ChapterID != "c2" || len(got.Exits) != 1 || got.MapRegion == nil || got.MapImage == nil {
+			t.Fatalf("%s: place in the module is stale: %+v", when, got)
+		}
+	}
+	got, err := c.Get(ctx, sc, "e1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("get", got)
+	if err := c.Put(ctx, sc, got); err != nil { // the push receipt's save
+		t.Fatal(err)
+	}
+	list, err := c.List(ctx, sc)
+	if err != nil || len(list) != 1 {
+		t.Fatalf("list = %+v, %v", list, err)
+	}
+	check("list after the receipt", list[0])
+
+	other := Scope{Module: sc.Module, Run: "r2", Mode: Progress}
+	if err := c.PutProgress(ctx, "r2", model.Progress{EncounterID: "e1", Status: model.StatusComplete}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := c.Get(ctx, other, "e1"); got.Name != "Crypt" || len(got.Content) != 2 {
+		t.Fatalf("an unreleased run missed the module edit: %+v", got)
+	}
+}
+
+// A release whose copy doesn't fit still goes through, without one.
+func TestCompatReleaseTooLargeForACopy(t *testing.T) {
+	ctx := context.Background()
+	c := NewCompat(newFake(), "t")
+	sc, _ := seedGame(ctx, c, "42", "u7", "AV")
+	rnd := rand.New(rand.NewSource(1))
+	noise := func() string { // gzip gets hex back to about 2/5 of an item: two fit, three don't
+		b := make([]byte, maxPayload*2/5)
+		rnd.Read(b)
+		return hex.EncodeToString(b)
+	}
+	enc := model.Encounter{ID: "e1", Notes: noise(), Description: noise(), Status: model.StatusReleased, CloseoutNotes: noise()}
+	if err := c.Put(ctx, Scope{Module: sc.Module, Mode: Authored}, enc); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Put(ctx, sc, enc); err != nil {
+		t.Fatalf("release: %v", err)
+	}
+	p, err := c.GetProgress(ctx, sc.Run, "e1")
+	if err != nil || p.Status != model.StatusReleased || p.ReleasedAs != nil {
+		t.Fatalf("progress: status %q, copy %v, err %v", p.Status, p.ReleasedAs != nil, err)
 	}
 }

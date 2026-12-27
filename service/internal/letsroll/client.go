@@ -22,8 +22,8 @@ var ErrForbidden = fmt.Errorf("letsroll: caller has no access to this game")
 // A run's party link then asks party-treasure, whose stub parties lets-roll never sees.
 var ErrNotFound = fmt.Errorf("%w (not found)", ErrForbidden)
 
-// Client talks to a lets-roll instance. baseURL is the same host as the OIDC
-// issuer (e.g. https://lets-roll.staging.521studios.com).
+// Client talks to a lets-roll instance. baseURL is its API host
+// (LETS_ROLL_URL, e.g. https://lets-roll.staging.521studios.com).
 type Client struct {
 	baseURL string
 	http    *http.Client
