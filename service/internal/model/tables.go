@@ -35,7 +35,18 @@ type TableRow struct {
 type Roll struct {
 	ID    string `json:"id"`
 	Value int    `json:"value"`
+	// Outcomes are the close-out choices for what the roll releases (6jz2), keyed by
+	// line: RollLoot, or a rolled creature's gear (rolledGearKey). Undoing the roll drops them.
+	Outcomes map[string]Outcome `json:"outcomes,omitempty"`
 }
+
+// RollLoot keys the outcome of a rolled treasure row.
+const RollLoot = "loot"
+
+// rolledGearKey names loadout item j of rolled creature n (1-based).
+// ponytail: positional, so reordering a table creature's loadout after close-out
+// moves its outcomes; give loadout items ids if that ever happens to someone.
+func rolledGearKey(n, j int) string { return fmt.Sprintf("gear%d.%d", n, j) }
 
 // RollSep joins a table row id and a roll id into the rolled item's id. Not ':',
 // which kill keys and from_creature split on.
@@ -87,6 +98,11 @@ func (e Encounter) validateRolls() error {
 				return fmt.Errorf("rolled[%q]: each roll needs a unique id without %q", tid, RollSep)
 			}
 			seen[r.ID] = true
+			for k, o := range r.Outcomes {
+				if err := o.validate(); err != nil {
+					return fmt.Errorf("rolled[%q]: outcomes[%q]: %w", tid, k, err)
+				}
+			}
 		}
 	}
 	return nil
@@ -103,7 +119,7 @@ func (e *Encounter) pruneRolls(prev Encounter) {
 	for tid, rolls := range e.Rolled {
 		_, ok := tables[tid]
 		kept := slices.DeleteFunc(slices.Clone(rolls), func(r Roll) bool {
-			return !ok && slices.Contains(prev.Rolled[tid], r)
+			return !ok && slices.ContainsFunc(prev.Rolled[tid], func(p Roll) bool { return p.ID == r.ID })
 		})
 		if len(kept) > 0 {
 			out[tid] = kept
@@ -169,13 +185,14 @@ func (e Encounter) WithRolls() Encounter {
 			case row.Treasure != nil:
 				t := *row.Treasure
 				t.LineID = item.ID
+				t.play(r.Outcomes[RollLoot])
 				item.Type, item.Treasure = ContentTreasure, &t
 			default:
 				continue
 			}
 			out.Content = append(out.Content, item)
 			if item.Monster != nil {
-				gear = append(gear, rolledGear(item, taken)...)
+				gear = append(gear, rolledGear(item, r.Outcomes, taken)...)
 			}
 		}
 	}
@@ -192,18 +209,21 @@ func (e Encounter) WithRolls() Encounter {
 // rolledGear (o2ec): a rolled creature's loadout as gear lines, one per carrying
 // creature, as AddGearLines makes for an authored one (WithRolls places them). Derived on read like the roll
 // itself, so undoing the roll drops them. They follow the creature's if_resolved
-// (variants follow the carrier already) and, like rolled treasure, keep no outcome.
-func rolledGear(item ContentItem, taken map[string]bool) []ContentItem {
+// (variants follow the carrier already).
+func rolledGear(item ContentItem, outcomes map[string]Outcome, taken map[string]bool) []ContentItem {
 	var out []ContentItem
 	for n := 1; n <= max(1, item.Monster.Count); n++ {
 		for j, li := range item.Monster.Loadout {
-			id := fmt.Sprintf("%s%sgear%d.%d", item.ID, RollSep, n, j)
+			key := rolledGearKey(n, j)
+			id := item.ID + RollSep + key
 			if li.Ref.isEmpty() || li.Qty < 1 || taken[id] {
 				continue
 			}
-			out = append(out, ContentItem{ID: id, Type: ContentTreasure, IfResolved: item.IfResolved, Source: item.Source, Treasure: &TreasureLine{
+			t := &TreasureLine{
 				LineID: id, Ref: li.Ref, Qty: li.Qty, Variant: li.Variant, FromCreature: MonsterKey(item.ID, n), SaleClass: SaleNormal,
-			}})
+			}
+			t.play(outcomes[key])
+			out = append(out, ContentItem{ID: id, Type: ContentTreasure, IfResolved: item.IfResolved, Source: item.Source, Treasure: t})
 		}
 	}
 	return out

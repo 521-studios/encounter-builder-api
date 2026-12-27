@@ -1010,6 +1010,16 @@ components:
               properties:
                 id: { type: string, description: "client-minted, unique within its table, without \"/\"" }
                 value: { type: integer, description: "what the die showed; it picks the row whose min..max holds it (a marked roll sends that row's min)" }
+                outcomes:
+                  type: object
+                  description: "close-out choices for what the roll releases, by line: `loot` for a treasure row, `gear<n>.<j>` for loadout item j (from 0) of rolled creature n (from 1)"
+                  additionalProperties:
+                    type: object
+                    properties:
+                      state: { $ref: "#/components/schemas/TreasureState" }
+                      state_note: { type: string }
+                      qty_moving: { type: integer, minimum: 0 }
+                      value_degree: { type: string, enum: [crit_success, success, failure, crit_failure] }
         points:
           type: object
           description: "on a run: the display-only tally per subsystem row id (play state; any integer); omit: unchanged. One whose row the author has since deleted is dropped"
