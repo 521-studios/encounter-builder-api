@@ -45,7 +45,8 @@ const RollLoot = "loot"
 
 // rolledGearKey names loadout item j of rolled creature n (1-based).
 // ponytail: positional, so reordering a table creature's loadout after close-out
-// moves its outcomes; give loadout items ids if that ever happens to someone.
+// moves its outcomes (as RollLoot follows the roll if its row's range changes); give
+// rows and loadout items ids if that ever happens to someone.
 func rolledGearKey(n, j int) string { return fmt.Sprintf("gear%d.%d", n, j) }
 
 // RollSep joins a table row id and a roll id into the rolled item's id. Not ':',

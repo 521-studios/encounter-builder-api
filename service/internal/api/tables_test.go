@@ -31,6 +31,19 @@ func TestTables(t *testing.T) {
 	if e := decodeJSON[model.Encounter](t, rec); rec.Code != http.StatusOK || len(e.Rolled["t1"]) != 2 {
 		t.Fatalf("roll = %d %s", rec.Code, rec.Body)
 	}
+	// 6jz2: a roll's close-out choices are play state: a run stores them, and a bad one is a 400.
+	roll := func(outcome string) string {
+		return `{"name":"A1","rolled":{"t1":[{"id":"r1","value":5,"outcomes":{"gear2.0":` + outcome + `}}]},"content":` + content + `}`
+	}
+	if rec := do(t, me, http.MethodPut, base, roll(`{"value_degree":"great"}`)); rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad outcome = %d, want 400", rec.Code)
+	}
+	if rec := do(t, me, http.MethodPut, base, roll(`{"qty_moving":0,"state":"destroyed","state_note":"x"}`)); rec.Code != http.StatusOK {
+		t.Fatalf("outcome = %d %s", rec.Code, rec.Body)
+	}
+	if o := decodeJSON[model.Encounter](t, do(t, me, http.MethodGet, base, "")).Rolled["t1"][0].Outcomes["gear2.0"]; o.QtyMoving == nil || *o.QtyMoving != 0 || o.State != model.TreasureDestroyed || o.StateNote != "x" {
+		t.Fatalf("stored outcome = %+v", o)
+	}
 	if e := decodeJSON[model.Encounter](t, do(t, me, http.MethodGet, mod, "")); e.Rolled != nil {
 		t.Fatalf("module carries the run's rolls %v", e.Rolled)
 	}

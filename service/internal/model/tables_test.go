@@ -211,6 +211,9 @@ func TestRollOutcomes(t *testing.T) {
 	for _, c := range e.WithRolls().Content {
 		if c.Treasure != nil {
 			got[c.ID] = e.WithRolls().Moving(*c.Treasure)
+			if c.ID == "t/a" && (c.Treasure.State != TreasureDestroyed || c.Treasure.StateNote != "x") {
+				t.Errorf("t/a = %+v", c.Treasure)
+			}
 			if v := c.Treasure.RealizedCp(); (c.ID == "t/a") != (v != nil && *v == 200) {
 				t.Errorf("%s realized = %v", c.ID, v)
 			}
