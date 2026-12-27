@@ -8,8 +8,12 @@ services:
       - ${HOME}/.aws:/root/.aws:ro
     environment:
       ENV: local
-      OIDC_ISSUER: https://lets-roll.staging.521studios.com
-      OIDC_AUDIENCE: encounter-builder-web
+      # As staging: auth-service signs users in, lets-roll keeps its own API, and
+      # encounters are read from and written to the staging table.
+      OIDC_ISSUER: https://auth.staging.521studios.com
+      OIDC_AUDIENCE: encounter-builder-web-staging
+      LETS_ROLL_URL: https://lets-roll.staging.521studios.com
+      ENCOUNTERS_TABLE: encounter-builder-api-staging
       AWS_PROFILE: 521-Staging-Admin
       AWS_REGION: us-east-2
     ports:
