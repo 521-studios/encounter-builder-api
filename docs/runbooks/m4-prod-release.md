@@ -6,6 +6,11 @@ Let's Roll game) and moves EB's sign-in to auth-service (cy73.24). Written
 production.** Every command below that writes to production is Devon's (or run with
 his explicit go), in order.
 
+> **This release has run; keep it as a record (2026-12-27).** Production signs in through
+> auth-service, and lets-roll no longer issues tokens: its discovery URL answers 404. No
+> step here can be rolled back to a build or setting from before step 5, because nobody
+> could sign in. See [Rolling back now](#rolling-back-now).
+
 ## What production is today (read-only checks, 2026-12-18)
 
 | Piece | State |
@@ -117,12 +122,8 @@ Nothing to write; go to step 2.
 each game as already migrated. A spot check reads one module back with the API
 (`GET /api/app/modules`) as its owner.
 
-**Rollback:** `go run ./cmd/migrate -table $TABLE -reverse -write` copies module, run
-and progress back into `CAMPAIGN#`, newest wins. Pair it with step 2's rollback,
-because only the old code reads `CAMPAIGN#`. Before step 2, a forward write needs no
-rollback: the old code ignores MODULE#/RUN# items. Last resort: restore the pre-flight
-backup to a new table (`aws dynamodb restore-table-from-backup`) and point the Lambda
-at it.
+**Rollback:** gone. Only the old code reads `CAMPAIGN#`, and it can't come back (step 2).
+See [Rolling back now](#rolling-back-now).
 
 ## 2. EB-api prod apply
 
@@ -150,17 +151,7 @@ aws lambda get-function-configuration $P --function-name $FN --query 'Environmen
 aws s3api head-bucket $P --bucket 521studios-production-encounter-builder-maps                 # exists
 ```
 
-**Rollback:** put the August code and env back.
-```bash
-aws lambda update-function-code $P --function-name $FN --zip-file fileb://$RB/lambda-before.zip --architectures arm64
-aws lambda wait function-updated $P --function-name $FN
-aws lambda update-function-configuration $P --function-name $FN \
-  --environment "$(jq '{Variables: .Environment.Variables}' $RB/lambda-config-before.json)"
-```
-The new maps bucket and role policies are additive and harmless to the old code. Leave
-them. The next prod apply from `main` puts the code back in step with terraform. If
-step 4 already ran, roll the web back too (step 4's rollback): the new web needs the
-new API.
+**Rollback:** gone. The August code and env use lets-roll's sign-in. See [Rolling back now](#rolling-back-now).
 
 ## 3. infra-frontend prod: `/maps/*`
 
@@ -222,18 +213,7 @@ Then Devon, signed in on `https://encounters.521studios.com`:
 
 This is oxgu's acceptance in prod.
 
-**Rollback:** serve the August build again.
-```bash
-OLD=0baea8926d6d474f7eefb3d3420461dc749161bc
-aws s3 sync s3://$WEB_BUCKET/$OLD/ s3://$WEB_BUCKET/current/ --delete \
-  --cache-control "public, max-age=31536000, immutable" --exclude index.html $P
-aws s3 cp s3://$WEB_BUCKET/$OLD/index.html s3://$WEB_BUCKET/current/index.html --cache-control no-cache $P
-AWS_PROFILE=521-Production-Admin ./scripts/invalidate.sh encounters.521studios.com   # from the encounter-builder-web repo
-```
-The August web only calls `/api/app/campaigns/…`, which the new API doesn't have, so
-a web rollback **must be paired with step 2's API rollback** (and step 1's `-reverse`
-if the migration wrote anything). Rolling forward with a fix is usually the better
-move.
+**Rollback:** gone. The August build signs in through lets-roll. See [Rolling back now](#rolling-back-now).
 
 ## 5. Issuer switch: lets-roll → auth-service (cy73.24)
 
@@ -281,16 +261,16 @@ game, he also opens one module's "Run this module" and links the run to that gam
 That exercises lets-roll `/api/v1` with an auth-service token (cy73.27). Then the
 ZZ module is deleted.
 
-**Rollback:** revert both prep PRs and dispatch both prod jobs again (API, then web),
-or, faster, out of band:
-```bash
-aws lambda update-function-configuration $P --function-name $FN \
-  --environment "$(aws lambda get-function-configuration $P --function-name $FN \
-    --query 'Environment' | jq '.Variables.OIDC_ISSUER="https://lets-roll.521studios.com" | .Variables.OIDC_AUDIENCE="encounter-builder-web" | .Variables.SVC_OIDC_ISSUER="https://lets-roll.521studios.com"')"
-```
-plus the S3 copy and invalidation from step 4's rollback, with `OLD=<step 4's sha>`
-(that bundle was built for lets-roll and matches the new API, so no API code rollback). The out-of-band fix drifts from terraform until the reverts are
-dispatched, so revert the PRs as well.
+**Rollback:** none. The issuer can't go back to lets-roll, so fix sign-in problems in
+auth-service or roll forward.
+
+## Rolling back now
+
+Revert the bad PR and dispatch the production deploy from `main` again. Keep these as
+they are in the `deploy-production` job, whatever is reverted: `OIDC_ISSUER`,
+`SVC_OIDC_ISSUER` and `OIDC_AUDIENCE` in this repo, `VITE_OIDC_AUTHORITY` and
+`VITE_OIDC_CLIENT_ID` in encounter-builder-web. If the web needs the newer API, roll the
+web back first. Don't copy back a web bundle, Lambda zip or env saved before step 5.
 
 ## After the release
 
