@@ -959,6 +959,10 @@ func TestRetryReleasePush_ReplacesErrorWithReceipt(t *testing.T) {
 	closeOut(t, h, enc.ID)
 	do(t, router, http.MethodPost, g.runEnc+"/"+enc.ID+"/release", "")
 
+	// y95w: the module's loot goes meanwhile; the retry still sends what was released.
+	if rec := do(t, router, http.MethodPut, g.enc+"/"+enc.ID, `{"name":"Emptied"}`); rec.Code != http.StatusOK {
+		t.Fatalf("module edit = %d %s", rec.Code, rec.Body)
+	}
 	rel.err = nil
 	rec = do(t, router, http.MethodPost, g.runEnc+"/"+enc.ID+"/release/retry", "")
 	if rec.Code != http.StatusOK {

@@ -13,6 +13,7 @@ package store
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"sort"
 	"strings"
 
@@ -49,14 +50,29 @@ func (e *ErrInUse) Error() string { return "in use by runs " + strings.Join(e.Ru
 
 // Put writes an encounter as the scope allows. Authored: the module copy only.
 // Progress: the run's progress only. Released stays one-way on the progress item
-// (ErrReleased).
+// (ErrReleased), and takes a copy of the authored part it was released with (y95w).
 func (c *Compat) Put(ctx context.Context, sc Scope, enc model.Encounter) error {
 	a, p := model.SplitEncounter(enc)
 	a.CampaignID = sc.Module
 	if sc.Mode == Authored {
 		return c.PutModuleEncounter(ctx, sc.Module, a)
 	}
-	return c.PutProgress(ctx, sc.Run, p)
+	if p.Status != model.StatusReleased {
+		return c.PutProgress(ctx, sc.Run, p)
+	}
+	p.ReleasedAs = &a
+	err := c.PutProgress(ctx, sc.Run, p)
+	if !errors.Is(err, ErrTooLarge) {
+		return err
+	}
+	// ponytail: an encounter that fills an item leaves no room for its copy; it still
+	// releases, but follows module edits. Give the copy its own item if that happens.
+	p.ReleasedAs = nil
+	if err := c.PutProgress(ctx, sc.Run, p); err != nil {
+		return err // ErrReleased: a later save (the push receipt) can't drop a stored copy
+	}
+	slog.WarnContext(ctx, "released without a copy: too large", "run", sc.Run, "encounter", enc.ID)
+	return nil
 }
 
 func merged(sc Scope, a model.Encounter, p model.Progress, ok bool) model.Encounter {

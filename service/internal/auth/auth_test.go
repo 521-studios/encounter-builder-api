@@ -526,11 +526,11 @@ func TestNewVerifier_JWKSURLSkipsDiscovery(t *testing.T) {
 	}
 }
 
-// TestLiveProvider_JWKSLoads proves the seam against the REAL lets-roll OIDC
+// TestLiveProvider_JWKSLoads proves the seam against the REAL auth-service OIDC
 // provider: discovery + JWKS actually fetch and parse. Opt-in (needs network)
 // via OIDC_ISSUER, so CI stays hermetic; run locally with e.g.
 //
-//	OIDC_ISSUER=https://lets-roll.staging.521studios.com go test ./internal/auth -run Live
+//	OIDC_ISSUER=https://auth.staging.521studios.com go test ./internal/auth -run Live
 func TestLiveProvider_JWKSLoads(t *testing.T) {
 	issuer := os.Getenv("OIDC_ISSUER")
 	if issuer == "" {

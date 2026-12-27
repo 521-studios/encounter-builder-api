@@ -45,6 +45,10 @@ func (f *fakeDynamo) PutItem(_ context.Context, in *dynamodb.PutItemInput, _ ...
 			if cur == nil || !reflect.DeepEqual(cur["payload"], in.ExpressionAttributeValues[":was"]) {
 				return nil, &types.ConditionalCheckFailedException{}
 			}
+		} else if name := in.ExpressionAttributeNames["#unless"]; name != "" {
+			if cur[name] != nil {
+				return nil, &types.ConditionalCheckFailedException{}
+			}
 		} else if (strings.Contains(*c, "(pk)") && cur != nil) || cur["released"] != nil {
 			return nil, &types.ConditionalCheckFailedException{}
 		}

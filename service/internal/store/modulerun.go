@@ -285,18 +285,24 @@ func (s *Store) GetModuleSettings(ctx context.Context, moduleID string) (model.C
 
 // PutProgress writes one encounter's play state in a run. Released is one-way, as
 // for Put: a released progress item carries `released`, and any other write is
-// conditional on its absence (ErrReleased).
+// conditional on its absence (ErrReleased). One stored with its copy (ReleasedAs)
+// carries `released_as`, and a write without a copy is conditional on its absence.
 func (s *Store) PutProgress(ctx context.Context, runID string, p model.Progress) error {
 	it, err := item(runPK(runID), progressSK+p.EncounterID, p)
 	if err != nil {
 		return err
 	}
 	in := &dynamodb.PutItemInput{TableName: aws.String(s.table), Item: it}
+	unless := "released"
 	if p.Status == model.StatusReleased {
 		in.Item["released"] = &types.AttributeValueMemberBOOL{Value: true}
+		unless = "released_as"
+	}
+	if p.ReleasedAs != nil {
+		in.Item["released_as"] = &types.AttributeValueMemberBOOL{Value: true}
 	} else {
-		in.ConditionExpression = aws.String("attribute_not_exists(#released)")
-		in.ExpressionAttributeNames = map[string]string{"#released": "released"}
+		in.ConditionExpression = aws.String("attribute_not_exists(#unless)")
+		in.ExpressionAttributeNames = map[string]string{"#unless": unless}
 	}
 	_, err = s.db.PutItem(ctx, in)
 	var ccf *types.ConditionalCheckFailedException

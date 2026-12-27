@@ -47,7 +47,7 @@ Authored: everything else, including `party_level`/`party_size` and the map regi
 
 Expected party stays authored (architect). A later run override goes on `RUN#/META` as optional `party_level`/`party_size`, and the display uses the override if set, otherwise the module default. No migration is needed for it, and it is not part of oxgu.1.
 
-Outcomes keyed to content items that later disappear from the module are kept but ignored on read. Authored edits never rewrite a released run's receipts.
+Outcomes keyed to content items that later disappear from the module are kept but ignored on read. Authored edits never rewrite a released run's receipts. A release also stores the authored part as `released_as` on the progress item, and the run serves that from then on; only chapter, exits and map stay the module's (y95w).
 
 ## API
 
