@@ -242,8 +242,10 @@ func TestCompatReleaseTooLargeForACopy(t *testing.T) {
 	if err := c.Put(ctx, Scope{Module: sc.Module, Mode: Authored}, enc); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Put(ctx, sc, enc); err != nil {
-		t.Fatalf("release: %v", err)
+	for _, when := range []string{"release", "its receipt"} {
+		if err := c.Put(ctx, sc, enc); err != nil {
+			t.Fatalf("%s: %v", when, err)
+		}
 	}
 	p, err := c.GetProgress(ctx, sc.Run, "e1")
 	if err != nil || p.Status != model.StatusReleased || p.ReleasedAs != nil {
@@ -255,8 +257,8 @@ func TestCompatReleaseTooLargeForACopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	fits.CloseoutNotes = enc.CloseoutNotes
-	if err := c.Put(ctx, sc, fits); !errors.Is(err, ErrTooLarge) {
-		t.Fatalf("a save that would drop the copy: err = %v, want ErrTooLarge", err)
+	if err := c.Put(ctx, sc, fits); !errors.Is(err, ErrReleased) {
+		t.Fatalf("a save that would drop the copy: err = %v, want ErrReleased", err)
 	}
 	if p, _ := c.GetProgress(ctx, sc.Run, "e2"); p.ReleasedAs == nil {
 		t.Fatal("a later save dropped the released copy")
