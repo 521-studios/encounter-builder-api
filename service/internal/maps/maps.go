@@ -5,6 +5,7 @@
 package maps
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"time"
@@ -61,6 +62,20 @@ func (s *Store) PresignUpload(ctx context.Context, key, contentType string) (str
 	fields["tagging"] = pendingTagging
 	fields["Cache-Control"] = cacheControl
 	return req.URL, fields, nil
+}
+
+// Put stores an image the server downloaded, pending like a browser's upload until a
+// save references it.
+func (s *Store) Put(ctx context.Context, key, contentType string, body []byte) error {
+	_, err := s.client.PutObject(ctx, &s3.PutObjectInput{
+		Bucket:       aws.String(s.bucket),
+		Key:          aws.String(key),
+		Body:         bytes.NewReader(body),
+		ContentType:  aws.String(contentType),
+		CacheControl: aws.String(cacheControl),
+		Tagging:      aws.String("state=pending"),
+	})
+	return err
 }
 
 // ContentType reports the stored object's content type, or ErrNotFound.

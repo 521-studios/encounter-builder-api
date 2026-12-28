@@ -45,6 +45,10 @@ type Monster struct {
 	// to 0 and never deletes it on a re-push. Absent means no instruction, not
 	// alive: un-killing in EB never revives a monster in lets-roll.
 	Killed bool `json:"killed,omitempty"`
+	// ImagePath is the row's picture, a path on EB's own host (evzz). lets-roll adds
+	// the host, so a payload can't point a player's browser anywhere else. Absent
+	// clears it.
+	ImagePath string `json:"image_path,omitempty"`
 }
 
 // Input is the push body (lets-roll-dur's ImportFromEb payload).
@@ -103,12 +107,17 @@ func MonstersFrom(enc model.Encounter) (out []Monster) {
 		if n < 1 {
 			n = 1
 		}
+		var image string
+		if c.Monster.Image != nil && c.Monster.Image.Key != "" {
+			image = "/" + c.Monster.Image.Key
+		}
 		for i := 1; i <= n; i++ {
 			out = append(out, Monster{
-				Key:      model.MonsterKey(c.ID, i),
-				Ref:      ref,
-				Nickname: c.Monster.Nickname,
-				Killed:   enc.Kills[model.MonsterKey(c.ID, i)].Killed,
+				Key:       model.MonsterKey(c.ID, i),
+				Ref:       ref,
+				Nickname:  c.Monster.Nickname,
+				Killed:    enc.Kills[model.MonsterKey(c.ID, i)].Killed,
+				ImagePath: image,
 			})
 		}
 	}

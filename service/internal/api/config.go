@@ -9,6 +9,7 @@ import (
 
 	"github.com/521studios/encounter-builder-api/internal/auth"
 	"github.com/521studios/encounter-builder-api/internal/combatpush"
+	"github.com/521studios/encounter-builder-api/internal/imagefetch"
 	"github.com/521studios/encounter-builder-api/internal/letsroll"
 	"github.com/521studios/encounter-builder-api/internal/lrident"
 	"github.com/521studios/encounter-builder-api/internal/maps"
@@ -121,6 +122,7 @@ func BuildConfig(ctx context.Context, envDefault string) (Config, error) {
 	}
 	if bucket := os.Getenv("MAPS_BUCKET"); bucket != "" {
 		cfg.Maps = maps.New(s3.NewFromConfig(awsCfg), bucket)
+		cfg.Images = imagefetch.New()
 	}
 	return cfg, nil
 }
