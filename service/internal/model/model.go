@@ -208,6 +208,48 @@ type MonsterEntry struct {
 	// but the editor reads it, and it isn't sent to lets-roll or Party Treasure.
 	// Creature rows in Content only.
 	LabRecord json.RawMessage `json:"lab_record,omitempty"`
+	// Image is the picture every creature of the row shows in combat (evzz).
+	// Creature rows in Content only.
+	Image *MonsterImage `json:"image,omitempty"`
+}
+
+// keepRowImages drops a picture from everywhere but a creature row in Content, the
+// only place the API checks its key, and drops the read-only url there.
+func (in *EncounterInput) keepRowImages() {
+	for _, rows := range [][]MonsterEntry{in.Monsters, in.Hazards, in.Afflictions} {
+		for i := range rows {
+			rows[i].Image = nil
+		}
+	}
+	for _, c := range in.Challenges {
+		if c.Monster != nil {
+			c.Monster.Image = nil
+		}
+	}
+	for _, c := range in.Content {
+		if c.Table != nil {
+			for _, r := range c.Table.Rows {
+				if r.Monster != nil {
+					r.Monster.Image = nil
+				}
+			}
+		}
+		if c.Monster == nil || c.Monster.Image == nil {
+			continue
+		}
+		if c.Type != ContentMonster || c.Monster.Image.Key == "" {
+			c.Monster.Image = nil
+		} else {
+			c.Monster.Image.URL = ""
+		}
+	}
+}
+
+// MonsterImage is an uploaded picture, stored as the room image is: Key sits under
+// the encounter's upload prefix, and URL is read-only.
+type MonsterImage struct {
+	Key string `json:"key"`
+	URL string `json:"url,omitempty"`
 }
 
 // LoadoutItem is one piece of a creature's equipment: a catalog or composed item
@@ -1319,6 +1361,7 @@ func (in *EncounterInput) Validate() error {
 	if err := in.checkLabRecords(); err != nil {
 		return err
 	}
+	in.keepRowImages()
 	for i := range in.Monsters {
 		m := &in.Monsters[i]
 		m.Complexity = ""

@@ -18,7 +18,14 @@ type fakeMaps struct {
 	heads   []string
 	cleared []string
 	// Set to make the matching S3 call fail.
-	presignErr, headErr, clearErr error
+	presignErr, headErr, clearErr, putErr error
+}
+
+func (f *fakeMaps) Put(_ context.Context, key, ct string, _ []byte) error {
+	if f.putErr == nil {
+		f.objects[key] = ct
+	}
+	return f.putErr
 }
 
 func (f *fakeMaps) PresignUpload(_ context.Context, key, ct string) (string, map[string]string, error) {

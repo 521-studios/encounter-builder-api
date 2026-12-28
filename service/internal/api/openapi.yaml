@@ -195,6 +195,23 @@ paths:
         "200": { $ref: "#/components/responses/UploadURL" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "503": { $ref: "#/components/responses/NotConfigured" }
+  /api/app/modules/{moduleID}/encounters/{encounterID}/image-from-url:
+    parameters: [{ $ref: "#/components/parameters/moduleID" }, { $ref: "#/components/parameters/encounterID" }]
+    post:
+      tags: [modules]
+      summary: Store a copy of an image from a link
+      description: |
+        Downloads a PNG, JPEG or WebP (up to 5 MB, https only) and stores it; the link isn't kept.
+        Save the answered `key` as a creature row's `image.key` within a day.
+      x-scopes: [eb.write]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [url], properties: { url: { type: string, format: uri } } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/MonsterImage" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "422": { description: "The link can't be used; the error says why", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "503": { $ref: "#/components/responses/NotConfigured" }
   /api/app/modules/{moduleID}/chapters:
     parameters: [{ $ref: "#/components/parameters/moduleID" }]
     get:
@@ -712,10 +729,17 @@ components:
         modifications: { type: array, items: {} }
         json: {}
         price_cp: { type: integer }
+    MonsterImage:
+      type: object
+      required: [key]
+      properties:
+        key: { type: string, description: "from this encounter's map-image/upload-url or image-from-url" }
+        url: { type: string, readOnly: true, description: a path on this host }
     MonsterEntry:
       type: object
       required: [ref, count, adjustment]
       properties:
+        image: { $ref: "#/components/schemas/MonsterImage" }
         ref: { $ref: "#/components/schemas/ContentRef" }
         count: { type: integer, minimum: 1 }
         adjustment:

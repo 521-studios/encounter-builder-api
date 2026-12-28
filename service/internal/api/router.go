@@ -33,6 +33,8 @@ type Config struct {
 	// Maps, when non-nil, stores chapter map images (muz0.1). Nil (no MAPS_BUCKET)
 	// makes the upload and new-key paths return 503.
 	Maps MapStore
+	// Images downloads pasted image links (evzz); set with Maps.
+	Images ImageFetcher
 	// CombatPush, when non-nil, pushes an encounter's monsters into lets-roll
 	// (we5k.2.3). Nil (LETS_ROLL_COMBAT_PUSH unset) makes the route 503 and /me
 	// report combat_push: false so the SPA hides the button.
@@ -184,6 +186,7 @@ func (h *handler) mountModules(r chi.Router) {
 		r.Put("/{encounterID}", h.updateEncounter)
 		r.Delete("/{encounterID}", h.deleteEncounter)
 		r.Post("/{encounterID}/map-image/upload-url", h.encounterMapImageUploadURL)
+		r.Post("/{encounterID}/image-from-url", h.encounterImageFromURL)
 	})
 	r.Route("/api/app/modules/{moduleID}/chapters", func(r chi.Router) {
 		r.Use(h.requireModuleOwner)

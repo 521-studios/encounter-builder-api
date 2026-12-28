@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/521studios/encounter-builder-api/internal/imagefetch"
 	"github.com/521studios/encounter-builder-api/internal/maps"
 	"github.com/521studios/encounter-builder-api/internal/model"
 )
@@ -18,6 +19,7 @@ type MapStore interface {
 	PresignUpload(ctx context.Context, key, contentType string) (url string, fields map[string]string, err error)
 	ContentType(ctx context.Context, key string) (string, error)
 	ClearPending(ctx context.Context, key string) error
+	Put(ctx context.Context, key, contentType string, body []byte) error
 }
 
 var mapImageExt = map[string]string{"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}
@@ -56,6 +58,46 @@ func (h *handler) encounterMapImageUploadURL(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	h.presignMapImage(w, r, encounterMapKeyPrefix(scopeOf(r).mapPrefix, enc.ID))
+}
+
+// ImageFetcher downloads a pasted link (evzz). imagefetch.Fetcher is the real one.
+type ImageFetcher interface {
+	Fetch(ctx context.Context, link string) (body []byte, contentType string, err error)
+}
+
+// encounterImageFromURL stores a copy of the image at a link the GM pasted, so
+// nobody's browser ever contacts the other site. Like an upload, it's pending until
+// a save references the key.
+func (h *handler) encounterImageFromURL(w http.ResponseWriter, r *http.Request) {
+	if h.cfg.Maps == nil || h.cfg.Images == nil {
+		writeJSON(w, http.StatusServiceUnavailable, errBody("image uploads are not configured"))
+		return
+	}
+	enc, ok := h.loadEncounter(w, r)
+	if !ok {
+		return
+	}
+	var in struct {
+		URL string `json:"url"`
+	}
+	if !decodeBody(w, r, &in) {
+		return
+	}
+	body, ct, err := h.cfg.Images.Fetch(r.Context(), strings.TrimSpace(in.URL))
+	if err != nil {
+		slog.WarnContext(r.Context(), "fetch pasted image", "encounter", enc.ID, "err", err)
+		msg := imagefetch.ErrFetch
+		_ = errors.As(err, &msg)
+		writeJSON(w, http.StatusUnprocessableEntity, errBody(msg.Error()))
+		return
+	}
+	key := encounterMapKeyPrefix(scopeOf(r).mapPrefix, enc.ID) + newID() + "." + mapImageExt[ct]
+	if err := h.cfg.Maps.Put(r.Context(), key, ct, body); err != nil {
+		slog.ErrorContext(r.Context(), "store pasted image", "key", key, "err", err)
+		writeJSON(w, http.StatusBadGateway, errBody("could not store the image; try again"))
+		return
+	}
+	writeJSON(w, http.StatusOK, model.MonsterImage{Key: key, URL: "/" + key})
 }
 
 func (h *handler) presignMapImage(w http.ResponseWriter, r *http.Request, prefix string) {
@@ -142,30 +184,43 @@ func (h *handler) keepUpload(w http.ResponseWriter, r *http.Request, key, field 
 	return true
 }
 
-// keepContentImages checks every image content item whose key wasn't already on the
+// contentImageKey is the upload a content item references: an image item's, or a
+// creature row's picture (evzz). field is its JSON path in the item.
+func contentImageKey(c model.ContentItem) (key, field string) {
+	switch {
+	case c.Type == model.ContentImage && c.Image != nil:
+		return c.Image.Key, "image.key"
+	case c.Monster != nil && c.Monster.Image != nil:
+		return c.Monster.Image.Key, "monster.image.key"
+	}
+	return "", ""
+}
+
+// keepContentImages checks every image in the content whose key wasn't already on the
 // encounter (ugom.2): it must sit directly under the encounter's upload prefix (the
 // same presigned upload the room image uses) and pass keepUpload. A blank key is an
 // image not picked yet and is left for the completeness gate.
 func (h *handler) keepContentImages(w http.ResponseWriter, r *http.Request, before, after []model.ContentItem, prefix string) bool {
 	known := map[string]bool{}
 	for _, c := range before {
-		if c.Image != nil && c.Image.Key != "" {
-			known[c.Image.Key] = true
+		if key, _ := contentImageKey(c); key != "" {
+			known[key] = true
 		}
 	}
 	for i, c := range after {
-		if c.Type != model.ContentImage || c.Image == nil || c.Image.Key == "" || known[c.Image.Key] {
+		key, path := contentImageKey(c)
+		if key == "" || known[key] {
 			continue
 		}
-		field := fmt.Sprintf("content[%d].image.key", i)
-		if name, ok := strings.CutPrefix(c.Image.Key, prefix); !ok || name == "" || strings.Contains(name, "/") {
+		field := fmt.Sprintf("content[%d].%s", i, path)
+		if name, ok := strings.CutPrefix(key, prefix); !ok || name == "" || strings.Contains(name, "/") {
 			writeJSON(w, http.StatusBadRequest, errBody(field+" must be an object directly under "+prefix))
 			return false
 		}
-		if !h.keepUpload(w, r, c.Image.Key, field) {
+		if !h.keepUpload(w, r, key, field) {
 			return false
 		}
-		known[c.Image.Key] = true
+		known[key] = true
 	}
 	return true
 }
@@ -197,6 +252,11 @@ func presentEncounter(enc model.Encounter) model.Encounter {
 				img := *c.Image
 				img.URL = "/" + img.Key
 				content[i].Image = &img
+			}
+			if c.Monster != nil && c.Monster.Image != nil {
+				m := *c.Monster
+				m.Image = &model.MonsterImage{Key: m.Image.Key, URL: "/" + m.Image.Key}
+				content[i].Monster = &m
 			}
 		}
 		enc.Content = content

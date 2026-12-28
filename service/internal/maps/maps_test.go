@@ -105,6 +105,28 @@ func TestContentType_MapsMissingToErrNotFound(t *testing.T) {
 	}
 }
 
+func TestPut_StoresPendingWithTypeAndCache(t *testing.T) {
+	var got http.Header
+	var body []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		got = r.Header.Clone()
+		got.Set("X-Path", r.Method+" "+r.URL.Path)
+		body, _ = io.ReadAll(r.Body)
+	}))
+	t.Cleanup(srv.Close)
+	st := New(s3.New(s3.Options{
+		Region: "us-east-2", BaseEndpoint: aws.String(srv.URL), UsePathStyle: true,
+		Credentials: aws.NewCredentialsCache(credentials.NewStaticCredentialsProvider("AKID", "SECRET", "")),
+	}), "maps-bucket")
+	if err := st.Put(context.Background(), "maps/m/encounters/e/x.png", "image/png", []byte("PNGDATA")); err != nil {
+		t.Fatal(err)
+	}
+	if got.Get("X-Path") != "PUT /maps-bucket/maps/m/encounters/e/x.png" || got.Get("Content-Type") != "image/png" ||
+		got.Get("X-Amz-Tagging") != "state=pending" || got.Get("Cache-Control") != cacheControl || !strings.Contains(string(body), "PNGDATA") {
+		t.Fatalf("put = %v %q", got, body)
+	}
+}
+
 func TestClearPending_SendsAnEmptyTagSet(t *testing.T) {
 	st, tagging := fakeS3(t)
 	if err := st.ClearPending(context.Background(), "maps/c/ch/x.png"); err != nil {

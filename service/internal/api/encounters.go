@@ -85,7 +85,7 @@ func (h *handler) createEncounter(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, c := range in.Content {
-		if c.Image != nil && c.Image.Key != "" {
+		if key, _ := contentImageKey(c); key != "" {
 			writeJSON(w, http.StatusBadRequest, errBody("an image can only be uploaded to an existing encounter"))
 			return
 		}
