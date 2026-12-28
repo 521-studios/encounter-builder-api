@@ -1,7 +1,9 @@
 package api
 
 import (
+	"fmt"
 	"net/http"
+	"slices"
 	"testing"
 
 	"github.com/521studios/encounter-builder-api/internal/combatpush"
@@ -40,7 +42,7 @@ func TestLetsRollPull(t *testing.T) {
 	}
 
 	got := decodeJSON[struct{ Runs []pullRun }](t, do(t, lr, http.MethodGet, games+"g9/encounters", ""))
-	want := pullEncounter{ID: id, Name: "A1", Status: model.StatusPrepared, CreatureCount: 2, Chapter: "Act 1"}
+	want := pullEncounter{ID: id, Name: "A1", Status: model.StatusPrepared, CreatureCount: 2, Chapter: "Act 1", ChapterOrder: 1}
 	if len(got.Runs) != 1 || got.Runs[0].RunID != run.ID || got.Runs[0].MainRun || len(got.Runs[0].Encounters) != 1 || got.Runs[0].Encounters[0] != want {
 		t.Fatalf("list = %+v (the complete encounter is left out)", got)
 	}
@@ -71,6 +73,35 @@ func TestLetsRollPull(t *testing.T) {
 	do(t, me, http.MethodPut, "/api/app/runs/"+run.ID, `{"lets_roll_game_id":""}`)
 	if rec := do(t, lr, http.MethodGet, games+"g9/encounters", ""); rec.Code != http.StatusNotFound {
 		t.Fatalf("after unlink = %d, want 404", rec.Code)
+	}
+}
+
+// x2k8: a game's encounters come in module order, not storage order.
+func TestLetsRollList_ModuleOrder(t *testing.T) {
+	h, _ := newHandler(t, true, 0)
+	me, m, first, run := newRun(t, h)
+	lr := chi.NewRouter()
+	lr.Get("/api/app/lets-roll/games/{gameID}/encounters", h.listGameEncounters)
+	base := "/api/app/modules/" + m.ID
+	chapter := func(name string, order int) string {
+		c := decodeJSON[model.Chapter](t, do(t, me, http.MethodPost, base+"/chapters", fmt.Sprintf(`{"name":%q,"order":%d}`, name, order)))
+		return c.ID
+	}
+	ten, two := chapter("Chapter 10", 10), chapter("Chapter 2", 2)
+	do(t, me, http.MethodPut, base+"/encounters/"+first, `{"name":"A loose one"}`)
+	for _, e := range [][2]string{{"J10. Cells", ten}, {"j2. Poisoning Room", ten}, {"J10a. Alcove", ten}, {"B12. Vault", two}, {"B2. Office", two}} {
+		do(t, me, http.MethodPost, base+"/encounters", fmt.Sprintf(`{"name":%q,"chapter_id":%q}`, e[0], e[1]))
+	}
+	do(t, me, http.MethodPut, "/api/app/runs/"+run.ID, `{"lets_roll_game_id":"g9"}`)
+
+	got := decodeJSON[struct{ Runs []pullRun }](t, do(t, lr, http.MethodGet, "/api/app/lets-roll/games/g9/encounters", ""))
+	var names []string
+	for _, e := range got.Runs[0].Encounters {
+		names = append(names, fmt.Sprintf("%d %s", e.ChapterOrder, e.Name))
+	}
+	want := []string{"1 B2. Office", "1 B12. Vault", "2 j2. Poisoning Room", "2 J10. Cells", "2 J10a. Alcove", "0 A loose one"}
+	if !slices.Equal(names, want) {
+		t.Fatalf("order = %q, want %q", names, want)
 	}
 }
 

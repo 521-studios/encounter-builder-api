@@ -1,9 +1,13 @@
 package api
 
 import (
+	"cmp"
 	"errors"
 	"log/slog"
 	"net/http"
+	"regexp"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/521studios/encounter-builder-api/internal/model"
@@ -20,7 +24,8 @@ type pullEncounter struct {
 	Name          string       `json:"name"`
 	Status        model.Status `json:"status"`
 	CreatureCount int          `json:"creature_count"`
-	Chapter       string       `json:"chapter"` // "" when unsorted
+	Chapter       string       `json:"chapter"`                 // "" when unsorted
+	ChapterOrder  int          `json:"chapter_order,omitempty"` // 1 for the module's first chapter; absent when unsorted
 	PrintedThreat string       `json:"printed_threat,omitempty"`
 }
 
@@ -32,7 +37,8 @@ type pullRun struct {
 }
 
 // listGameEncounters lists the prepared and executing encounters of every run
-// linked to the game. No linked run is a 404.
+// linked to the game, in module order: by chapter, then name as EB's sidebar
+// sorts it (J2 before J10), unsorted last (x2k8). No linked run is a 404.
 func (h *handler) listGameEncounters(w http.ResponseWriter, r *http.Request) {
 	ctx, gameID := r.Context(), chi.URLParam(r, "gameID")
 	fail := func(err error) {
@@ -72,8 +78,9 @@ func (h *handler) listGameEncounters(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		chapter := make(map[string]string, len(chs))
-		for _, ch := range chs {
-			chapter[ch.ID] = ch.Name
+		order := make(map[string]int, len(chs))
+		for i, ch := range chs { // ListChapters answers them in order
+			chapter[ch.ID], order[ch.ID] = ch.Name, i+1
 		}
 		out := pullRun{RunID: run.ID, Name: run.Name, MainRun: run.ID == def, Encounters: []pullEncounter{}}
 		for _, e := range encs {
@@ -82,8 +89,12 @@ func (h *handler) listGameEncounters(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			out.Encounters = append(out.Encounters, pullEncounter{ID: e.ID, Name: e.Name, Status: s,
-				CreatureCount: creatureCount(e), Chapter: chapter[e.ChapterID], PrintedThreat: e.PrintedThreat})
+				CreatureCount: creatureCount(e), Chapter: chapter[e.ChapterID], ChapterOrder: order[e.ChapterID], PrintedThreat: e.PrintedThreat})
 		}
+		slices.SortStableFunc(out.Encounters, func(a, b pullEncounter) int {
+			// Unsorted is 0; as unsigned, 0-1 is the largest, so it goes last.
+			return cmp.Or(cmp.Compare(uint(a.ChapterOrder)-1, uint(b.ChapterOrder)-1), naturalCompare(a.Name, b.Name))
+		})
 		runs = append(runs, out)
 	}
 	if len(runs) == 0 {
@@ -92,6 +103,21 @@ func (h *handler) listGameEncounters(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"runs": runs})
 }
+
+var digitRuns = regexp.MustCompile(`[0-9]+|[^0-9]+`)
+
+// naturalCompare orders names ignoring case, with runs of digits by value.
+func naturalCompare(a, b string) int {
+	return slices.CompareFunc(digitRuns.FindAllString(strings.ToLower(a), -1), digitRuns.FindAllString(strings.ToLower(b), -1), func(x, y string) int {
+		if isDigit(x[0]) && isDigit(y[0]) {
+			x, y = strings.TrimLeft(x, "0"), strings.TrimLeft(y, "0")
+			return cmp.Or(cmp.Compare(len(x), len(y)), cmp.Compare(x, y))
+		}
+		return cmp.Compare(x, y)
+	})
+}
+
+func isDigit(c byte) bool { return '0' <= c && c <= '9' }
 
 // creatureCount is how many creatures the encounter puts in initiative, counted
 // as combatpush.MonstersFrom expands them (an incomplete custom creature stays out).
