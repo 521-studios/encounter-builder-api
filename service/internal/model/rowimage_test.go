@@ -25,7 +25,7 @@ func TestValidate_KeepsImagesOnContentCreaturesOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, _ := json.Marshal(in)
-	if s := string(out); strings.Contains(s, `"no`) || strings.Contains(s, "evil") || strings.Count(s, `"key":"yes"`) != 1 {
+	if s := string(out); strings.Count(s, `"key"`) != 1 || strings.Contains(s, "evil") || !strings.Contains(s, `"image":{"key":"yes"}`) {
 		t.Fatalf("kept a stray image or url: %s", s)
 	}
 }
