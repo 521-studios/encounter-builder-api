@@ -213,6 +213,38 @@ type MonsterEntry struct {
 	Image *MonsterImage `json:"image,omitempty"`
 }
 
+// keepRowImages drops a picture from everywhere but a creature row in Content, the
+// only place the API checks its key, and drops the read-only url there.
+func (in *EncounterInput) keepRowImages() {
+	for _, rows := range [][]MonsterEntry{in.Monsters, in.Hazards, in.Afflictions} {
+		for i := range rows {
+			rows[i].Image = nil
+		}
+	}
+	for _, c := range in.Challenges {
+		if c.Monster != nil {
+			c.Monster.Image = nil
+		}
+	}
+	for _, c := range in.Content {
+		if c.Table != nil {
+			for _, r := range c.Table.Rows {
+				if r.Monster != nil {
+					r.Monster.Image = nil
+				}
+			}
+		}
+		if c.Monster == nil || c.Monster.Image == nil {
+			continue
+		}
+		if c.Type != ContentMonster || c.Monster.Image.Key == "" {
+			c.Monster.Image = nil
+		} else {
+			c.Monster.Image.URL = ""
+		}
+	}
+}
+
 // MonsterImage is an uploaded picture, stored as the room image is: Key sits under
 // the encounter's upload prefix, and URL is read-only.
 type MonsterImage struct {
@@ -1329,9 +1361,9 @@ func (in *EncounterInput) Validate() error {
 	if err := in.checkLabRecords(); err != nil {
 		return err
 	}
+	in.keepRowImages()
 	for i := range in.Monsters {
 		m := &in.Monsters[i]
-		m.Image = nil // content rows only
 		m.Complexity = ""
 		if m.Count < 1 {
 			return fmt.Errorf("monster[%d]: count must be >= 1", i)
@@ -1587,12 +1619,6 @@ func (in *EncounterInput) Validate() error {
 			}
 			if err := c.Monster.checkComplexity(c.Type == ContentHazard, at); err != nil {
 				return err
-			}
-			if img := c.Monster.Image; img != nil {
-				img.URL = "" // read-only
-				if c.Type != ContentMonster || img.Key == "" {
-					c.Monster.Image = nil
-				}
 			}
 		case ContentImage:
 			if c.Image == nil {

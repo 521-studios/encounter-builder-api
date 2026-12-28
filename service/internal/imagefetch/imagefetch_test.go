@@ -1,10 +1,13 @@
 package imagefetch
 
 import (
+	"compress/gzip"
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"strings"
 	"testing"
@@ -72,6 +75,24 @@ func answer(r *http.Request, status int, body, location string) *http.Response {
 		h.Set("Location", location)
 	}
 	return &http.Response{StatusCode: status, Header: h, Body: io.NopCloser(strings.NewReader(body)), ContentLength: -1, Request: r}
+}
+
+// The cap counts what the image unpacks to, not what was sent.
+func TestFetch_CapsACompressedBody(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Encoding", "gzip")
+		z := gzip.NewWriter(w)
+		_, _ = io.WriteString(z, png+strings.Repeat("x", 1<<20))
+		_ = z.Close()
+	}))
+	defer srv.Close()
+	tr := srv.Client().Transport.(*http.Transport).Clone()
+	tr.DialContext = func(ctx context.Context, n, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, n, srv.Listener.Addr().String())
+	}
+	if _, _, err := newFetcher(1<<20, tr).Fetch(context.Background(), "https://example.com/a.png"); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("err = %v, want ErrTooLarge", err)
+	}
 }
 
 func TestFetch(t *testing.T) {
