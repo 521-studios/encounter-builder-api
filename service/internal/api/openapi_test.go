@@ -74,6 +74,15 @@ func TestOpenAPICoversEveryRoute(t *testing.T) {
 		}
 	}
 
+	// Internal routes aren't in the spec, and their group's caller check answers even
+	// for a path with no route, so name lets-roll's here (t0bu8).
+	const room = "/api/app/lets-roll/games/{gameID}/runs/{runID}/encounters/{encounterID}"
+	for _, op := range []string{"GET /api/app/lets-roll/games/{gameID}/encounters", "GET " + room, "POST " + room + "/pull", "POST " + room + "/receipt"} {
+		if !served[op] {
+			t.Errorf("%s isn't served", op)
+		}
+	}
+
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/app/openapi.yaml", nil))
 	if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Body.String(), "openapi: 3.1") {

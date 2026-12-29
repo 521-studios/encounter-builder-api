@@ -51,7 +51,6 @@ func TestRouter_ProtectedRoutesRequireToken(t *testing.T) {
 		// we5k.2.4: lets-roll's inbound route takes no user token; it's dark until
 		// LETS_ROLL_TASK_ROLE_ARN is set, and the GM kill route still needs one.
 		"kill reports are dark":      {http.MethodPost, "/api/app/runs/r1/encounters/e1/kill-reports", http.StatusServiceUnavailable},
-		"reading a room is dark":     {http.MethodGet, "/api/app/lets-roll/games/g1/runs/r1/encounters/e1", http.StatusServiceUnavailable},
 		"GM kills require a token":   {http.MethodPost, "/api/app/runs/r1/encounters/e1/kills", http.StatusUnauthorized},
 		"run encounter protected":    {http.MethodGet, "/api/app/runs/r1/encounters/e1", http.StatusUnauthorized},
 		"module encounter protected": {http.MethodGet, "/api/app/modules/m1/encounters/e1", http.StatusUnauthorized},
