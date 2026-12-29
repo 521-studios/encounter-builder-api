@@ -392,7 +392,7 @@ func (h *handler) pushRelease(r *http.Request, enc *model.Encounter) {
 // committed after this request loaded the row (554x), 413 when it's too big, else 500.
 func writeSaveError(w http.ResponseWriter, err error) {
 	if errors.Is(err, store.ErrReleased) {
-		writeJSON(w, http.StatusConflict, errBody("encounter was released meanwhile and can no longer be edited"))
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "encounter was released meanwhile and can no longer be changed", "status": string(model.StatusReleased)})
 		return
 	}
 	if errors.Is(err, store.ErrTooLarge) {

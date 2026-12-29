@@ -11,6 +11,7 @@ import (
 	"github.com/521studios/encounter-builder-api/internal/combatpush"
 	"github.com/521studios/encounter-builder-api/internal/letsroll"
 	"github.com/521studios/encounter-builder-api/internal/model"
+	"github.com/521studios/encounter-builder-api/internal/store"
 )
 
 // newRun makes a module with one encounter (A1) as u7 and starts a run of it.
@@ -220,6 +221,18 @@ func TestRuns_CombatPullMatchesThePush(t *testing.T) {
 	got := decodeJSON[combatpush.Input](t, do(t, me, http.MethodGet, "/api/app/runs/"+run.ID+"/encounters/"+id+"/combat", ""))
 	if got.EncounterID != id || got.RunID != run.ID || got.MainRun || len(got.Monsters) != 2 {
 		t.Fatalf("second run's pull = %+v", got)
+	}
+	sc := store.Scope{Module: m.ID, Run: run.ID, Mode: store.Progress}
+	closed, err := h.cfg.Store.Get(t.Context(), sc, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed.Status = model.StatusComplete
+	if err := h.cfg.Store.Put(t.Context(), sc, closed); err != nil {
+		t.Fatal(err)
+	}
+	if rec := do(t, me, http.MethodGet, "/api/app/runs/"+run.ID+"/encounters/"+id+"/combat", ""); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), `"status":"complete"`) {
+		t.Fatalf("a complete room's combat = %d %s, want 409 with its status", rec.Code, rec.Body)
 	}
 
 	g := newGame(t, h)

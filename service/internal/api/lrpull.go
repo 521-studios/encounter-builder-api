@@ -189,7 +189,7 @@ func (h *handler) pullEncounter(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if enc.Status.Canonical() != model.StatusExecuting {
-		enc.Status, enc.UpdatedAt = model.StatusExecuting, time.Now().UTC()
+		enc.Status, enc.CompletedAt, enc.UpdatedAt = model.StatusExecuting, nil, time.Now().UTC()
 		if err := h.cfg.Store.Put(r.Context(), scopeOf(r).Scope, enc); err != nil {
 			writeSaveError(w, err)
 			return
