@@ -316,9 +316,7 @@ paths:
         Every field is optional; an omitted one is unchanged and "" unlinks. You must GM
         a game you link. A game's main run stays linked to that game (409).
 
-        Linking asks Let's Roll whether you GM the game, with your token. Until Let's Roll
-        accepts API-token audiences (bead 8l2c.4), linking with an API token answers 403
-        or 502; use the app to link. Everything else here works with an API token.
+        Linking asks Let's Roll whether you GM the game, with your token.
       x-scopes: [eb.write]
       requestBody:
         required: true
@@ -458,6 +456,11 @@ paths:
     post: &kills
       tags: [runs]
       summary: Mark one creature killed or alive
+      description: |
+        In an executing encounter of a run linked to a Let's Roll game, the change is
+        also sent there: a killed creature leaves the turn order. It is saved either way.
+        The answer is the encounter as this change saved it; sending can take a few seconds,
+        so take only the kill from it if you may have saved something else meanwhile.
       x-scopes: [eb.write]
       requestBody:
         required: true
@@ -470,7 +473,16 @@ paths:
                 eb_monster_key: { type: string, description: "<content item id>:<n>, n from 1" }
                 killed: { type: boolean }
       responses:
-        "200": { $ref: "#/components/responses/Encounter" }
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Encounter"
+                  - type: object
+                    properties:
+                      lets_roll_kill: { type: string, enum: [applied, stale, unknown, failed], description: "what Let's Roll did with it; absent if it wasn't sent" }
         "409": { $ref: "#/components/responses/Conflict" }
         "422": { $ref: "#/components/responses/BadRequest" }
 

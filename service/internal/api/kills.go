@@ -1,14 +1,20 @@
 package api
 
 import (
+	"context"
+	"log/slog"
 	"net/http"
 	"time"
 
+	"github.com/521studios/encounter-builder-api/internal/auth"
+	"github.com/521studios/encounter-builder-api/internal/combatpush"
 	"github.com/521studios/encounter-builder-api/internal/model"
 )
 
 // markKill is the GM marking one creature killed or alive in EB (we5k.2.4).
-// The server stamps the change, so it wins over any older lets-roll report.
+// The server stamps the change, so it wins over any older lets-roll report. In a
+// room being fought in a linked game it then goes to lets-roll (ribnv); the kill
+// is saved either way, and the answer's lets_roll_kill says how that went.
 func (h *handler) markKill(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Key    string `json:"eb_monster_key"`
@@ -36,7 +42,35 @@ func (h *handler) markKill(w http.ResponseWriter, r *http.Request) {
 		writeSaveError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, scopeOf(r).encounter(enc))
+	writeJSON(w, http.StatusOK, killAnswer{scopeOf(r).encounter(enc), h.pushKill(r, enc, in.Key)})
+}
+
+// killAnswer is the encounter plus lets-roll's answer to the kill: applied, stale,
+// unknown (it doesn't have the creature) or failed; absent when nothing was sent.
+type killAnswer struct {
+	model.Encounter
+	LetsRollKill string `json:"lets_roll_kill,omitempty"`
+}
+
+// pushKill sends one saved kill to lets-roll. Never called for a kill lets-roll
+// reported, which would echo it back.
+func (h *handler) pushKill(r *http.Request, enc model.Encounter, key string) string {
+	sc := scopeOf(r)
+	if h.cfg.CombatPush == nil || sc.letsRollGame == "" || enc.Status.Canonical() != model.StatusExecuting {
+		return ""
+	}
+	// The kill is saved, so a client hang-up must not stop lets-roll hearing of it.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
+	defer cancel()
+	k := enc.Kills[key]
+	results, err := h.cfg.CombatPush.PushKills(ctx, auth.RawToken(r.Context()), sc.letsRollGame, combatpush.Kills{
+		RunID: sc.Run, EncounterID: enc.ID, Kills: []combatpush.Kill{{Key: key, Killed: k.Killed, At: k.At}},
+	})
+	if err != nil || results[key] == "" {
+		slog.WarnContext(ctx, "lets-roll kill push failed", "encounter", enc.ID, "game", sc.letsRollGame, "results", results, "error", err)
+		return "failed"
+	}
+	return results[key]
 }
 
 // killReport is one creature's change as lets-roll saw it: killed when the GM

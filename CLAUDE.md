@@ -55,6 +55,8 @@ service token; unset, as in staging and production, makes those 503).
 
 Kill reports: lets-roll posts them to `/lets-roll/games/{gid}/runs/{rid}/encounters/{eid}/kill-reports`
 (only a run linked to that game resolves). The `/campaigns` routes are gone (ujm4).
+The other way (ribnv), a kill the GM marks in EB goes to lets-roll's `POST /games/{gid}/eb_kills` while the room is
+executing (`pushKill`, same auth as the combat push); it is saved even if that fails, and the answer's `lets_roll_kill` says so.
 lets-roll's pull (we5k.2.2.1, scope `eb:pull`, same caller check): `GET /lets-roll/games/{gid}/encounters`
 lists the prepared/executing encounters of every run linked to the game, in module order (`LRGAME#<gid>/RUN#<rid>`
 pointers; `?all=1` adds the closed-out rooms); `GET …/runs/{rid}/encounters/{eid}` is one room's push body

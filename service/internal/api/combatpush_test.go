@@ -16,6 +16,17 @@ type stubPusher struct {
 	bearer, game string
 	in           combatpush.Input
 	err          error
+	kills        []combatpush.Kills
+	killResults  map[string]string
+	onKill       func(context.Context) // runs while the push is in flight
+}
+
+func (s *stubPusher) PushKills(ctx context.Context, bearer, game string, in combatpush.Kills) (map[string]string, error) {
+	s.bearer, s.game, s.kills = bearer, game, append(s.kills, in)
+	if s.onKill != nil {
+		s.onKill(ctx)
+	}
+	return s.killResults, s.err
 }
 
 func (s *stubPusher) Push(_ context.Context, bearer, game string, in combatpush.Input) (combatpush.Receipt, error) {

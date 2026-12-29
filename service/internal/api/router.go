@@ -51,6 +51,7 @@ type Config struct {
 // CombatPusher is the lets-roll combat push (internal/combatpush.Client).
 type CombatPusher interface {
 	Push(ctx context.Context, bearer, gameID string, in combatpush.Input) (combatpush.Receipt, error)
+	PushKills(ctx context.Context, bearer, gameID string, in combatpush.Kills) (map[string]string, error)
 }
 
 // NewRouter wires the routes. The same *chi.Mux is served by cmd/lambda (via the
