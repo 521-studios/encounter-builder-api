@@ -142,7 +142,7 @@ func TestPullRows(t *testing.T) {
 		{ID: "c", Type: model.ContentMonster, Monster: &model.MonsterEntry{Ref: model.ContentRef{JSON: []byte(`{"name":"Bog Thing"}`)}, Count: 3}},
 		{ID: "d", Type: model.ContentMonster, Monster: &model.MonsterEntry{Ref: model.ContentRef{JSON: []byte(`{"name":"Mud Wight","stat_block":{"defense":{"hitpoints":[{"hp":30}]}}}`)}}},
 		{ID: "h", Type: model.ContentHazard, Monster: &model.MonsterEntry{Ref: model.ContentRef{GameID: "pit"}, Count: 1}},
-		{ID: "f", Type: model.ContentMonster, Monster: &model.MonsterEntry{Nickname: "Cutter", Count: 4,
+		{ID: "f", Type: model.ContentMonster, Monster: &model.MonsterEntry{Nickname: "Cutter", Count: 4, Adjustment: model.AdjustmentElite,
 			Ref: model.ContentRef{Base: &model.ContentRef{EntryID: "golem"}, JSON: []byte(`{"name":"Glass Cutter"}`)}}},
 	}}
 	want := []pullRow{{GameID: "gob", Count: 2}, {Name: "Mud Wight", Count: 1}, {Name: "Glass Cutter", EntryID: "golem", Nickname: "Cutter", Count: 4}}

@@ -28,7 +28,7 @@ type pullEncounter struct {
 	Chapter       string       `json:"chapter"`                 // "" when unsorted
 	ChapterOrder  int          `json:"chapter_order,omitempty"` // 1 for the module's first chapter; absent when unsorted
 	PrintedThreat string       `json:"printed_threat,omitempty"`
-	Monsters      []pullRow    `json:"monsters,omitempty"`
+	Monsters      []pullRow    `json:"monsters"`
 }
 
 // pullRow is one creature row, enough to say "3 Mangy Wolf" (t0bu8). A catalog
@@ -138,6 +138,7 @@ func isDigit(c byte) bool { return '0' <= c && c <= '9' }
 // initiative, counted as combatpush.MonstersFrom expands them (an incomplete custom
 // creature stays out).
 func pullRows(e model.Encounter) (rows []pullRow, n int) {
+	rows = []pullRow{} // [] on the wire, not null
 	for _, c := range e.Active().Content {
 		if c.Type == model.ContentMonster && c.Monster != nil && !c.Monster.Ref.CustomIncomplete() {
 			m, count := c.Monster, max(c.Monster.Count, 1)
@@ -150,7 +151,7 @@ func pullRows(e model.Encounter) (rows []pullRow, n int) {
 				if len(m.Ref.JSON) > 0 {
 					_ = json.Unmarshal(m.Ref.JSON, &own) // no name: the base's ids still name it
 				}
-				row.Name = own.Name
+				row.Name, row.Adjustment = own.Name, "" // a push ignores elite/weak on these
 				if b := m.Ref.Base; b != nil {
 					row.EntryID, row.GameID = b.EntryID, b.GameID
 				}
