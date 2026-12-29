@@ -1360,7 +1360,7 @@ func TestCreate_PersistsMonsterLoadout(t *testing.T) {
 	router := g.me
 
 	body := `{"name":"Armed mitflit","monsters":[{"count":3,"ref":{"game_id":"Monsters:mitflit"},"loadout":[
-		{"qty":3,"ref":{"game_id":"Weapons:shortsword"}},
+		{"qty":3,"temporary":true,"ref":{"game_id":"Weapons:shortsword"}},
 		{"qty":1,"variant":"+1","ref":{"base":{"game_id":"Weapons:rapier"},"modifications":[{"effect_game_id":"Runes:potency"}],"price_cp":3500}}
 	]}]}`
 	rec := do(t, router, http.MethodPost, g.enc, body)
@@ -1375,6 +1375,9 @@ func TestCreate_PersistsMonsterLoadout(t *testing.T) {
 	}
 	if lo[0].Qty != 3 || lo[0].Ref.GameID != "Weapons:shortsword" {
 		t.Fatalf("loadout[0] wrong: %+v", lo[0])
+	}
+	if n := strings.Count(rec.Body.String(), `"temporary"`); n != 1 || !lo[0].Temporary { // ambyr: absent when false
+		t.Fatalf("temporary on %d rows, want 1: %+v", n, lo)
 	}
 	if lo[1].Variant != "+1" || lo[1].Ref.Base == nil || lo[1].Ref.Base.GameID != "Weapons:rapier" {
 		t.Fatalf("composed loadout item not preserved: %+v", lo[1])

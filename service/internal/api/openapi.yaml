@@ -774,6 +774,7 @@ components:
               ref: { $ref: "#/components/schemas/ContentRef" }
               qty: { type: integer }
               variant: { type: string }
+              temporary: { type: boolean, description: "gone after the fight: shown with the creature, never made into a treasure line; absent when false" }
         loadout_seeded: { type: boolean, description: "the loadout was filled from the printed gear, so the builder's stat block unequips printed gear it lacks; absent when false" }
         lab_record:
           type: object

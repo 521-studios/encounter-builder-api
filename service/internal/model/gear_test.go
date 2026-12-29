@@ -59,3 +59,63 @@ func TestAddGearLines(t *testing.T) {
 		t.Fatalf("lines = %s\nwant    %s", got, want)
 	}
 }
+
+// ambyr: a creature that prints the same item twice has two equal rows, each its own line.
+func TestAddGearLinesIdenticalRows(t *testing.T) {
+	n := 0
+	id := func() string { n++; return fmt.Sprint("g", n) }
+	dagger := LoadoutItem{Ref: ContentRef{GameID: "dagger"}, Qty: 1}
+	line := func(id string) ContentItem {
+		return ContentItem{ID: id, Type: ContentTreasure, Treasure: &TreasureLine{LineID: id, Ref: dagger.Ref, Qty: 1, FromCreature: "m:1"}}
+	}
+	for name, c := range map[string]struct {
+		before, after int // dagger rows in the saved and the incoming loadout
+		lines         int // dagger lines the incoming encounter already has
+		want          int // lines after the save
+	}{
+		"new":                         {0, 2, 0, 2},
+		"unchanged":                   {2, 2, 2, 2},
+		"one line deleted":            {2, 2, 1, 1},
+		"second row added":            {1, 2, 1, 2},
+		"added after a deletion":      {1, 2, 0, 1},
+		"client sent one line itself": {0, 2, 1, 2},
+		"client sent both lines":      {0, 2, 2, 2},
+		"row removed, lines are kept": {2, 1, 2, 2},
+	} {
+		rows := func(n int) (out []LoadoutItem) {
+			for range n {
+				out = append(out, dagger)
+			}
+			return out
+		}
+		prev, next := gearEnc(1, rows(c.before)...), gearEnc(1, rows(c.after)...)
+		for i := range c.lines {
+			next.Content = append(next.Content, line(fmt.Sprint("have", i)))
+		}
+		added := AddGearLines(&prev, &next, id)
+		if got := len(gearLines(next)); got != c.want || added != (c.want > c.lines) {
+			t.Errorf("%s: %d lines (added %v), want %d", name, got, added, c.want)
+		}
+	}
+}
+
+// ambyr: a temporary item never becomes treasure; clearing the mark makes it an ordinary row.
+func TestAddGearLinesTemporary(t *testing.T) {
+	id := func() string { return "g" }
+	bow := LoadoutItem{Ref: ContentRef{GameID: "bow"}, Qty: 1, Temporary: true}
+	e := gearEnc(1, bow)
+	if AddGearLines(&Encounter{}, &e, id) {
+		t.Fatalf("a temporary item became treasure: %v", gearLines(e))
+	}
+	bow.Temporary = false
+	kept := gearEnc(1, bow)
+	if !AddGearLines(&e, &kept, id) || fmt.Sprint(gearLines(kept)) != "[m:1 bow x1]" {
+		t.Fatalf("lines = %v", gearLines(kept))
+	}
+	// A temporary row beside an equal permanent one isn't counted with it.
+	both := gearEnc(1, LoadoutItem{Ref: bow.Ref, Qty: 1, Temporary: true}, bow)
+	both.Content = append(both.Content, kept.Content[1])
+	if AddGearLines(&kept, &both, id) {
+		t.Fatalf("the temporary row counted: %v", gearLines(both))
+	}
+}

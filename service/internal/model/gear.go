@@ -63,42 +63,45 @@ func dropEntryIDs(v any) any {
 	return v
 }
 
-// carried lists every (creature, item) pair e's monster loadouts imply.
-func carried(e Encounter) map[gearKey]LoadoutItem {
-	out := map[gearKey]LoadoutItem{}
+// carried counts the loadout rows behind each (creature, item) pair in e. Two equal
+// rows are two items (a creature that prints a dagger twice), so a pair can count more
+// than one.
+func carried(e Encounter) map[gearKey]int {
+	out := map[gearKey]int{}
 	for _, c := range e.Content {
 		if c.Type != ContentMonster || c.Monster == nil {
 			continue
 		}
 		for _, li := range c.Monster.Loadout {
-			if li.Ref.isEmpty() || li.Qty < 1 {
+			if !li.becomesTreasure() {
 				continue
 			}
 			for n := 1; n <= max(1, c.Monster.Count); n++ {
-				out[gearKey{MonsterKey(c.ID, n), refKey(li.Ref), li.Variant}] = li
+				out[gearKey{MonsterKey(c.ID, n), refKey(li.Ref), li.Variant}]++
 			}
 		}
 	}
 	return out
 }
 
-// AddGearLines adds a treasure line to next for each (creature, item) its loadouts
-// carry that prev's didn't, unless next already has that exact line. New lines go
+// AddGearLines adds a treasure line to next for each loadout row a creature carries
+// beyond the equal rows it had in prev and the equal lines next already has. New lines go
 // before the first pool header, i.e. into the default pool. newID mints ids. It
 // reports whether it added any.
 func AddGearLines(prev, next *Encounter, newID func() string) bool {
 	had := carried(*prev)
-	have := map[gearKey]bool{}
+	have := map[gearKey]int{}
 	firstPool := len(next.Content)
 	for i, c := range next.Content {
 		if c.Type == ContentPool && firstPool == len(next.Content) {
 			firstPool = i
 		}
 		if c.Type == ContentTreasure && c.Treasure != nil && c.Treasure.FromCreature != "" {
-			have[gearKey{c.Treasure.FromCreature, refKey(c.Treasure.Ref), c.Treasure.Variant}] = true
+			have[gearKey{c.Treasure.FromCreature, refKey(c.Treasure.Ref), c.Treasure.Variant}]++
 		}
 	}
 	var add []ContentItem
+	seen := map[gearKey]int{}
 	// Walk next's content (not the map) so lines come out in creature order.
 	for _, c := range next.Content {
 		if c.Type != ContentMonster || c.Monster == nil {
@@ -106,14 +109,15 @@ func AddGearLines(prev, next *Encounter, newID func() string) bool {
 		}
 		for n := 1; n <= max(1, c.Monster.Count); n++ {
 			for _, li := range c.Monster.Loadout {
+				if !li.becomesTreasure() {
+					continue
+				}
 				k := gearKey{MonsterKey(c.ID, n), refKey(li.Ref), li.Variant}
-				if li.Ref.isEmpty() || li.Qty < 1 || have[k] {
+				// ponytail: equal rows are told apart by order alone, so when one is added
+				// the last one's qty goes on the new line. Rows need ids to do better.
+				if seen[k]++; seen[k] <= max(had[k], have[k]) {
 					continue
 				}
-				if _, ok := had[k]; ok {
-					continue
-				}
-				have[k] = true
 				id := newID()
 				add = append(add, ContentItem{ID: id, Type: ContentTreasure, Treasure: &TreasureLine{
 					LineID: id, Ref: li.Ref, Qty: li.Qty, Variant: li.Variant, FromCreature: k.creature,

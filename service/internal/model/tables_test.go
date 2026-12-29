@@ -152,7 +152,7 @@ func TestTables(t *testing.T) {
 // after it; they move only when that creature is killed, and undoing the roll drops them.
 func TestRolledCreatureGear(t *testing.T) {
 	club := LoadoutItem{Ref: ContentRef{GameID: "club"}, Qty: 1, Variant: "+1"}
-	ogres := &MonsterEntry{Count: 2, Loadout: []LoadoutItem{club, {Qty: 1}}} // a blank loadout row adds nothing
+	ogres := &MonsterEntry{Count: 2, Loadout: []LoadoutItem{club, {Qty: 1}, {Ref: ContentRef{GameID: "bow"}, Qty: 1, Temporary: true}}} // a blank or temporary loadout row adds nothing
 	e := Encounter{
 		Content: []ContentItem{{ID: "t", Type: ContentTable, Table: &Table{Name: "Ogres", Die: "d6", Rows: []TableRow{{Min: 1, Max: 6, Monster: ogres}}}}},
 		Rolled:  map[string][]Roll{"t": {{ID: "a", Value: 2}}},
