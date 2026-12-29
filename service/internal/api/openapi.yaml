@@ -459,6 +459,8 @@ paths:
       description: |
         In an executing encounter of a run linked to a Let's Roll game, the change is
         also sent there: a killed creature leaves the turn order. It is saved either way.
+        The answer is the encounter as this change saved it; sending can take a few seconds,
+        so take only the kill from it if you may have saved something else meanwhile.
       x-scopes: [eb.write]
       requestBody:
         required: true

@@ -42,17 +42,7 @@ func (h *handler) markKill(w http.ResponseWriter, r *http.Request) {
 		writeSaveError(w, err)
 		return
 	}
-	sent := h.pushKill(r, enc, in.Key)
-	if sent != "" {
-		// The push takes a while, and clients keep the whole answer: an edit saved
-		// meanwhile must be in it.
-		if fresh, err := h.cfg.Store.Get(r.Context(), scopeOf(r).Scope, enc.ID); err == nil {
-			enc = fresh
-		} else {
-			slog.WarnContext(r.Context(), "re-read after a kill push failed", "encounter", enc.ID, "error", err)
-		}
-	}
-	writeJSON(w, http.StatusOK, killAnswer{scopeOf(r).encounter(enc), sent})
+	writeJSON(w, http.StatusOK, killAnswer{scopeOf(r).encounter(enc), h.pushKill(r, enc, in.Key)})
 }
 
 // killAnswer is the encounter plus lets-roll's answer to the kill: applied, stale,
