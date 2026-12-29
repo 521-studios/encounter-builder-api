@@ -112,4 +112,10 @@ func TestAddGearLinesTemporary(t *testing.T) {
 	if !AddGearLines(&e, &kept, id) || fmt.Sprint(gearLines(kept)) != "[m:1 bow x1]" {
 		t.Fatalf("lines = %v", gearLines(kept))
 	}
+	// A temporary row beside an equal permanent one isn't counted with it.
+	both := gearEnc(1, LoadoutItem{Ref: bow.Ref, Qty: 1, Temporary: true}, bow)
+	both.Content = append(both.Content, kept.Content[1])
+	if AddGearLines(&kept, &both, id) {
+		t.Fatalf("the temporary row counted: %v", gearLines(both))
+	}
 }
