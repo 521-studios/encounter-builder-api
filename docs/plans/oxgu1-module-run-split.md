@@ -61,7 +61,7 @@ Outcomes keyed to content items that later disappear from the module are kept bu
 | `GET /api/app/runs/{rid}/encounters[/{eid}]` | gm | the module's authored encounter merged with this run's progress (the shape the web app reads today) |
 | `PUT /api/app/runs/{rid}/encounters/{eid}` | gm | progress fields only |
 | `POST /api/app/runs/{rid}/encounters/{eid}/release`, `/release/retry`, `/push-combat`, `/kills` | gm | today's handlers. Push uses `run.lets_roll_game_id`; release uses `run.party_id`. |
-| `POST /api/app/runs/{rid}/encounters/{eid}/kill-reports` | service | lets-roll's service token, as today |
+| `POST /api/app/lets-roll/games/{gid}/runs/{rid}/encounters/{eid}/kill-reports` | service | lets-roll's service token, as today |
 
 **Compat:** the old `/api/app/campaigns/{game_id}/…` routes stay. They resolve `LRGAME#<game_id>/DEFAULT` to the run, and the run to its module.
 - They keep today's lets-roll `am_gm` check, because the caller there is identified by a game.

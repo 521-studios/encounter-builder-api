@@ -67,6 +67,9 @@ func TestLetsRollPull(t *testing.T) {
 	if rec := do(t, lr, http.MethodGet, enc("g8"), ""); rec.Code != http.StatusNotFound {
 		t.Fatalf("read under another game = %d, want 404", rec.Code)
 	}
+	if rec := do(t, lr, http.MethodGet, enc(""), ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("read under an empty game id = %d, want 404", rec.Code)
+	}
 	emptyDone := do(t, lr, http.MethodGet, games+"g9/runs/"+run.ID+"/encounters/"+done.ID, "")
 	if emptyDone.Code != http.StatusOK || !strings.Contains(emptyDone.Body.String(), `"monsters":[]`) {
 		t.Fatalf("read a complete room with no creatures = %d %s, want 200 and []", emptyDone.Code, emptyDone.Body)

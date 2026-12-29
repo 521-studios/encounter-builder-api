@@ -38,7 +38,7 @@ func (h *handler) letsRollRunScope(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		run, err := h.cfg.Store.GetRun(r.Context(), chi.URLParam(r, "runID"))
 		game := chi.URLParam(r, "gameID")
-		if errors.Is(err, store.ErrNotFound) || (err == nil && (run.LetsRollGameID == "" || (game != "" && run.LetsRollGameID != game))) {
+		if errors.Is(err, store.ErrNotFound) || (err == nil && (game == "" || run.LetsRollGameID != game)) {
 			writeJSON(w, http.StatusNotFound, errBody("run not found"))
 			return
 		}
