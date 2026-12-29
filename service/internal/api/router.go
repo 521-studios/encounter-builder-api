@@ -90,6 +90,7 @@ func NewRouter(cfg Config) *chi.Mux {
 		r.Get("/api/app/lets-roll/games/{gameID}/encounters", h.listGameEncounters)
 		r.Route("/api/app/lets-roll/games/{gameID}/runs/{runID}/encounters/{encounterID}", func(r chi.Router) {
 			r.Use(h.letsRollRunScope)
+			r.Get("/", h.readRoom)
 			r.Post("/pull", h.pullEncounter)
 			r.Post("/receipt", h.pullReceipt)
 		})

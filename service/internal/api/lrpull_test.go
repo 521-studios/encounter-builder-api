@@ -3,7 +3,9 @@ package api
 import (
 	"fmt"
 	"net/http"
+	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/521studios/encounter-builder-api/internal/combatpush"
@@ -19,6 +21,7 @@ func TestLetsRollPull(t *testing.T) {
 	me, m, id, run := newRun(t, h)
 	lr := chi.NewRouter()
 	lr.Get("/api/app/lets-roll/games/{gameID}/encounters", h.listGameEncounters)
+	lr.With(h.letsRollRunScope).Get("/api/app/lets-roll/games/{gameID}/runs/{runID}/encounters/{encounterID}", h.readRoom)
 	lr.With(h.letsRollRunScope).Post("/api/app/lets-roll/games/{gameID}/runs/{runID}/encounters/{encounterID}/pull", h.pullEncounter)
 	lr.With(h.letsRollRunScope).Post("/api/app/lets-roll/games/{gameID}/runs/{runID}/encounters/{encounterID}/receipt", h.pullReceipt)
 	const games = "/api/app/lets-roll/games/"
@@ -42,13 +45,39 @@ func TestLetsRollPull(t *testing.T) {
 	}
 
 	got := decodeJSON[struct{ Runs []pullRun }](t, do(t, lr, http.MethodGet, games+"g9/encounters", ""))
-	want := pullEncounter{ID: id, Name: "A1", Status: model.StatusPrepared, CreatureCount: 2, Chapter: "Act 1", ChapterOrder: 1}
-	if len(got.Runs) != 1 || got.Runs[0].RunID != run.ID || got.Runs[0].MainRun || len(got.Runs[0].Encounters) != 1 || got.Runs[0].Encounters[0] != want {
+	want := pullEncounter{ID: id, Name: "A1", Status: model.StatusPrepared, CreatureCount: 2, Chapter: "Act 1", ChapterOrder: 1,
+		Monsters: []pullRow{{GameID: "gob", Adjustment: model.AdjustmentNone, Count: 2}}}
+	if len(got.Runs) != 1 || got.Runs[0].RunID != run.ID || got.Runs[0].MainRun || len(got.Runs[0].Encounters) != 1 || !reflect.DeepEqual(got.Runs[0].Encounters[0], want) {
 		t.Fatalf("list = %+v (the complete encounter is left out)", got)
 	}
 
+	// t0bu8: ?all=1 keeps the fought room, and reading a room changes nothing.
+	all := decodeJSON[struct{ Runs []pullRun }](t, do(t, lr, http.MethodGet, games+"g9/encounters?all=1", ""))
+	if e := all.Runs[0].Encounters; len(e) != 2 || e[1].ID != done.ID || e[1].Status != model.StatusComplete {
+		t.Fatalf("list all = %+v, want the complete encounter too", e)
+	}
+	stored := do(t, me, http.MethodGet, "/api/app/runs/"+run.ID+"/encounters/"+id, "").Body.String()
+	read := do(t, lr, http.MethodGet, enc("g9"), "")
+	if in := decodeJSON[combatpush.Input](t, read); read.Code != http.StatusOK || in.EncounterID != id || len(in.Monsters) != 2 {
+		t.Fatalf("read = %d %s", read.Code, read.Body)
+	}
+	if after := do(t, me, http.MethodGet, "/api/app/runs/"+run.ID+"/encounters/"+id, "").Body.String(); after != stored {
+		t.Fatalf("a read changed the encounter:\n%s\n%s", stored, after)
+	}
+	if rec := do(t, lr, http.MethodGet, enc("g8"), ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("read under another game = %d, want 404", rec.Code)
+	}
+	emptyDone := do(t, lr, http.MethodGet, games+"g9/runs/"+run.ID+"/encounters/"+done.ID, "")
+	if emptyDone.Code != http.StatusOK || !strings.Contains(emptyDone.Body.String(), `"monsters":[]`) {
+		t.Fatalf("read a complete room with no creatures = %d %s, want 200 and []", emptyDone.Code, emptyDone.Body)
+	}
+	readBody := read.Body.String()
+
 	for range 2 { // a re-pull of an executing encounter is the same 200
 		rec := do(t, lr, http.MethodPost, enc("g9")+"/pull", "")
+		if rec.Body.String() != readBody {
+			t.Fatalf("pull = %s, want the read's body %s", rec.Body, readBody)
+		}
 		in := decodeJSON[combatpush.Input](t, rec)
 		if rec.Code != http.StatusOK || in.EncounterID != id || in.RunID != run.ID || len(in.Monsters) != 2 {
 			t.Fatalf("pull = %d %s", rec.Code, rec.Body)
@@ -105,14 +134,19 @@ func TestLetsRollList_ModuleOrder(t *testing.T) {
 	}
 }
 
-// A custom creature without HP isn't pushed, so lets-roll's listing doesn't count it.
-func TestCreatureCount_LeavesCustomOut(t *testing.T) {
+// A custom creature without HP isn't pushed, so lets-roll's listing leaves it out. Only
+// a custom or changed creature has a name of its own; the rest go by their ids.
+func TestPullRows(t *testing.T) {
 	e := model.Encounter{Content: []model.ContentItem{
 		{ID: "a", Type: model.ContentMonster, Monster: &model.MonsterEntry{Ref: model.ContentRef{GameID: "gob"}, Count: 2}},
 		{ID: "c", Type: model.ContentMonster, Monster: &model.MonsterEntry{Ref: model.ContentRef{JSON: []byte(`{"name":"Bog Thing"}`)}, Count: 3}},
 		{ID: "d", Type: model.ContentMonster, Monster: &model.MonsterEntry{Ref: model.ContentRef{JSON: []byte(`{"name":"Mud Wight","stat_block":{"defense":{"hitpoints":[{"hp":30}]}}}`)}}},
+		{ID: "h", Type: model.ContentHazard, Monster: &model.MonsterEntry{Ref: model.ContentRef{GameID: "pit"}, Count: 1}},
+		{ID: "f", Type: model.ContentMonster, Monster: &model.MonsterEntry{Nickname: "Cutter", Count: 4,
+			Ref: model.ContentRef{Base: &model.ContentRef{EntryID: "golem"}, JSON: []byte(`{"name":"Glass Cutter"}`)}}},
 	}}
-	if got := creatureCount(e); got != 3 {
-		t.Fatalf("creatureCount = %d, want 3", got)
+	want := []pullRow{{GameID: "gob", Count: 2}, {Name: "Mud Wight", Count: 1}, {Name: "Glass Cutter", EntryID: "golem", Nickname: "Cutter", Count: 4}}
+	if got, n := pullRows(e); n != 7 || !slices.Equal(got, want) {
+		t.Fatalf("pullRows = %+v, %d; want %+v, 7", got, n, want)
 	}
 }

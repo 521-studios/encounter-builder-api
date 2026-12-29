@@ -2,6 +2,7 @@ package api
 
 import (
 	"cmp"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -27,6 +28,18 @@ type pullEncounter struct {
 	Chapter       string       `json:"chapter"`                 // "" when unsorted
 	ChapterOrder  int          `json:"chapter_order,omitempty"` // 1 for the module's first chapter; absent when unsorted
 	PrintedThreat string       `json:"printed_threat,omitempty"`
+	Monsters      []pullRow    `json:"monsters,omitempty"`
+}
+
+// pullRow is one creature row, enough to say "3 Mangy Wolf" (t0bu8). A catalog
+// creature has ids and no name: EB stores no names, the data API has them.
+type pullRow struct {
+	Name       string           `json:"name,omitempty"` // a custom or changed creature's own
+	EntryID    string           `json:"entry_id,omitempty"`
+	GameID     string           `json:"game_id,omitempty"`
+	Nickname   string           `json:"nickname,omitempty"`
+	Adjustment model.Adjustment `json:"adjustment,omitempty"`
+	Count      int              `json:"count"`
 }
 
 type pullRun struct {
@@ -39,13 +52,14 @@ type pullRun struct {
 // listGameEncounters lists the prepared and executing encounters of every run
 // linked to the game, in module order: by chapter, then name as EB's sidebar
 // sorts it (J2 before J10), unsorted last (x2k8). No linked run is a 404.
+// ?all=1 lists rooms in every status, so a fought room keeps its place (t0bu8).
 func (h *handler) listGameEncounters(w http.ResponseWriter, r *http.Request) {
 	ctx, gameID := r.Context(), chi.URLParam(r, "gameID")
 	fail := func(err error) {
 		slog.ErrorContext(ctx, "list game encounters", "game", gameID, "error", err)
 		writeJSON(w, http.StatusInternalServerError, errBody("could not list encounters"))
 	}
-	st := h.cfg.Store
+	st, all := h.cfg.Store, r.URL.Query().Get("all") == "1"
 	ids, err := st.GameRuns(ctx, gameID)
 	if err != nil {
 		fail(err)
@@ -85,11 +99,12 @@ func (h *handler) listGameEncounters(w http.ResponseWriter, r *http.Request) {
 		out := pullRun{RunID: run.ID, Name: run.Name, MainRun: run.ID == def, Encounters: []pullEncounter{}}
 		for _, e := range encs {
 			s := e.Status.Canonical()
-			if s != model.StatusPrepared && s != model.StatusExecuting {
+			if !all && s != model.StatusPrepared && s != model.StatusExecuting {
 				continue
 			}
+			rows, n := pullRows(e)
 			out.Encounters = append(out.Encounters, pullEncounter{ID: e.ID, Name: e.Name, Status: s,
-				CreatureCount: creatureCount(e), Chapter: chapter[e.ChapterID], ChapterOrder: order[e.ChapterID], PrintedThreat: e.PrintedThreat})
+				CreatureCount: n, Chapter: chapter[e.ChapterID], ChapterOrder: order[e.ChapterID], PrintedThreat: e.PrintedThreat, Monsters: rows})
 		}
 		slices.SortStableFunc(out.Encounters, func(a, b pullEncounter) int {
 			// Unsorted is 0; as unsigned, 0-1 is the largest, so it goes last.
@@ -119,16 +134,40 @@ func naturalCompare(a, b string) int {
 
 func isDigit(c byte) bool { return '0' <= c && c <= '9' }
 
-// creatureCount is how many creatures the encounter puts in initiative, counted
-// as combatpush.MonstersFrom expands them (an incomplete custom creature stays out).
-func creatureCount(e model.Encounter) int {
-	n := 0
+// pullRows lists the encounter's creature rows and how many creatures they put in
+// initiative, counted as combatpush.MonstersFrom expands them (an incomplete custom
+// creature stays out).
+func pullRows(e model.Encounter) (rows []pullRow, n int) {
 	for _, c := range e.Active().Content {
 		if c.Type == model.ContentMonster && c.Monster != nil && !c.Monster.Ref.CustomIncomplete() {
-			n += max(c.Monster.Count, 1)
+			m, count := c.Monster, max(c.Monster.Count, 1)
+			n += count
+			row := pullRow{EntryID: m.Ref.EntryID, GameID: m.Ref.GameID, Nickname: m.Nickname, Adjustment: m.Adjustment, Count: count}
+			if row.EntryID == "" && row.GameID == "" { // changed or custom: its own name, and what it's built from
+				var own struct {
+					Name string `json:"name"`
+				}
+				if len(m.Ref.JSON) > 0 {
+					_ = json.Unmarshal(m.Ref.JSON, &own) // no name: the base's ids still name it
+				}
+				row.Name = own.Name
+				if b := m.Ref.Base; b != nil {
+					row.EntryID, row.GameID = b.EntryID, b.GameID
+				}
+			}
+			rows = append(rows, row)
 		}
 	}
-	return n
+	return rows, n
+}
+
+// readRoom answers a room's creatures as a pull would, but never writes: looking
+// at a room in lets-roll must not put it in play (t0bu8). Any status reads, and a
+// room with no creatures is an empty list.
+func (h *handler) readRoom(w http.ResponseWriter, r *http.Request) {
+	if enc, ok := h.loadEncounter(w, r); ok {
+		writeJSON(w, http.StatusOK, combatBody(enc, scopeOf(r)))
+	}
 }
 
 // pullEncounter answers what a push would send (#69's body) and moves a
