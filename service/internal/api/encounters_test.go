@@ -1376,7 +1376,7 @@ func TestCreate_PersistsMonsterLoadout(t *testing.T) {
 	if lo[0].Qty != 3 || lo[0].Ref.GameID != "Weapons:shortsword" {
 		t.Fatalf("loadout[0] wrong: %+v", lo[0])
 	}
-	if n := strings.Count(rec.Body.String(), `"temporary":true`); n != 1 || !lo[0].Temporary { // ambyr: absent when false
+	if n := strings.Count(rec.Body.String(), `"temporary"`); n != 1 || !lo[0].Temporary { // ambyr: absent when false
 		t.Fatalf("temporary on %d rows, want 1: %+v", n, lo)
 	}
 	if lo[1].Variant != "+1" || lo[1].Ref.Base == nil || lo[1].Ref.Base.GameID != "Weapons:rapier" {
