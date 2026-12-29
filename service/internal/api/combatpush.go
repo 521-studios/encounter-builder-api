@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/521studios/encounter-builder-api/internal/auth"
@@ -26,7 +27,7 @@ func (h *handler) pushCombat(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, errBody("link this run to a Let's Roll game first"))
 		return
 	}
-	enc, in, ok := h.combatInput(w, r)
+	enc, in, ok := h.combatInput(w, r, model.StatusPrepared, model.StatusExecuting)
 	if !ok {
 		return
 	}
@@ -79,16 +80,15 @@ func (h *handler) pushCombat(w http.ResponseWriter, r *http.Request) {
 
 // combatInput builds the body a push sends, for the push and for lets-roll's
 // pull (getCombat), so both expand monsters the same way. It answers the
-// request itself when the encounter can't go to lets-roll.
-func (h *handler) combatInput(w http.ResponseWriter, r *http.Request) (model.Encounter, combatpush.Input, bool) {
+// request itself when the encounter can't go to lets-roll: its status isn't one of
+// from, or it has no monsters.
+func (h *handler) combatInput(w http.ResponseWriter, r *http.Request, from ...model.Status) (model.Encounter, combatpush.Input, bool) {
 	enc, ok := h.loadEncounter(w, r)
 	if !ok {
 		return model.Encounter{}, combatpush.Input{}, false
 	}
-	switch enc.Status.Canonical() {
-	case model.StatusPrepared, model.StatusExecuting:
-	default:
-		writeJSON(w, http.StatusConflict, errBody("only a prepared or executing encounter can be pushed to lets-roll"))
+	if s := enc.Status.Canonical(); !slices.Contains(from, s) {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "a " + string(s) + " encounter can't be sent to lets-roll", "status": string(s)})
 		return model.Encounter{}, combatpush.Input{}, false
 	}
 	in := combatBody(enc, scopeOf(r))
@@ -114,7 +114,7 @@ func (h *handler) getCombat(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, errBody("link this run to a Let's Roll game first"))
 		return
 	}
-	if _, in, ok := h.combatInput(w, r); ok {
+	if _, in, ok := h.combatInput(w, r, model.StatusPrepared, model.StatusExecuting); ok {
 		writeJSON(w, http.StatusOK, in)
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/521studios/encounter-builder-api/internal/combatpush"
 	"github.com/521studios/encounter-builder-api/internal/model"
 	"github.com/521studios/encounter-builder-api/internal/store"
 	"github.com/go-chi/chi/v5"
@@ -162,31 +163,39 @@ func pullRows(e model.Encounter) (rows []pullRow, n int) {
 	return rows, n
 }
 
+// roomAnswer is a push's body plus the room's status, which lets-roll's list may
+// have wrong by now.
+type roomAnswer struct {
+	combatpush.Input
+	Status model.Status `json:"status"`
+}
+
 // readRoom answers a room's creatures as a pull would, but never writes: looking
 // at a room in lets-roll must not put it in play (t0bu8). Any status reads, and a
 // room with no creatures is an empty list.
 func (h *handler) readRoom(w http.ResponseWriter, r *http.Request) {
 	if enc, ok := h.loadEncounter(w, r); ok {
-		writeJSON(w, http.StatusOK, combatBody(enc, scopeOf(r)))
+		writeJSON(w, http.StatusOK, roomAnswer{combatBody(enc, scopeOf(r)), enc.Status.Canonical()})
 	}
 }
 
-// pullEncounter answers what a push would send (#69's body) and moves a
-// prepared encounter to executing, as the push does. Re-pulling an executing
-// one is the same 200.
+// pullEncounter answers what a push would send (#69's body) and puts the room in
+// play. A complete or skipped room reopens, keeping its kills; a released one is
+// a 409, and lets-roll fights it from readRoom instead (Devon, 2026-12-29).
+// Re-pulling an executing one is the same 200.
 func (h *handler) pullEncounter(w http.ResponseWriter, r *http.Request) {
-	enc, in, ok := h.combatInput(w, r)
+	enc, in, ok := h.combatInput(w, r, model.StatusPrepared, model.StatusExecuting, model.StatusComplete, model.StatusSkipped)
 	if !ok {
 		return
 	}
-	if enc.Status.Canonical() == model.StatusPrepared {
+	if enc.Status.Canonical() != model.StatusExecuting {
 		enc.Status, enc.UpdatedAt = model.StatusExecuting, time.Now().UTC()
 		if err := h.cfg.Store.Put(r.Context(), scopeOf(r).Scope, enc); err != nil {
 			writeSaveError(w, err)
 			return
 		}
 	}
-	writeJSON(w, http.StatusOK, in)
+	writeJSON(w, http.StatusOK, roomAnswer{in, model.StatusExecuting})
 }
 
 // pullReceipt records which lets-roll encounter a pull became, as a push's
