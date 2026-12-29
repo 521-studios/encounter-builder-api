@@ -180,7 +180,7 @@ func (h *handler) readRoom(w http.ResponseWriter, r *http.Request) {
 }
 
 // pullEncounter answers what a push would send (#69's body) and puts the room in
-// play. A complete or skipped room reopens, keeping its kills; a released one is
+// play. A complete or skipped room reopens for a fresh fight, every creature alive; a released one is
 // a 409, and lets-roll fights it from readRoom instead (Devon, 2026-12-29).
 // Re-pulling an executing one is the same 200.
 func (h *handler) pullEncounter(w http.ResponseWriter, r *http.Request) {
@@ -189,7 +189,15 @@ func (h *handler) pullEncounter(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if enc.Status.Canonical() != model.StatusExecuting {
-		enc.Status, enc.CompletedAt, enc.UpdatedAt = model.StatusExecuting, nil, time.Now().UTC()
+		now := time.Now().UTC()
+		if enc.Status.Done() {
+			// Marked alive now, not deleted: a late report from the last fight stays stale.
+			for key := range enc.Kills {
+				enc.MarkKill(key, model.Kill{At: now, Source: model.KillSourceEB})
+			}
+			in = combatBody(enc, scopeOf(r))
+		}
+		enc.Status, enc.CompletedAt, enc.UpdatedAt = model.StatusExecuting, nil, now
 		if err := h.cfg.Store.Put(r.Context(), scopeOf(r).Scope, enc); err != nil {
 			writeSaveError(w, err)
 			return
