@@ -259,6 +259,14 @@ type LoadoutItem struct {
 	Ref     ContentRef `json:"ref"`
 	Qty     int        `json:"qty"`
 	Variant string     `json:"variant,omitempty"`
+	// Temporary marks an item that is gone after the fight (one an ability conjures):
+	// it shows with the creature but never becomes treasure.
+	Temporary bool `json:"temporary,omitempty"`
+}
+
+// becomesTreasure reports whether the row makes a treasure line per carrying creature.
+func (li LoadoutItem) becomesTreasure() bool {
+	return !li.Temporary && li.Qty >= 1 && !li.Ref.isEmpty()
 }
 
 // SaleClass governs sale value: pure treasure sells at full price.

@@ -217,7 +217,7 @@ func rolledGear(item ContentItem, outcomes map[string]Outcome, taken map[string]
 		for j, li := range item.Monster.Loadout {
 			key := rolledGearKey(n, j)
 			id := item.ID + RollSep + key
-			if li.Ref.isEmpty() || li.Qty < 1 || taken[id] {
+			if !li.becomesTreasure() || taken[id] {
 				continue
 			}
 			t := &TreasureLine{
