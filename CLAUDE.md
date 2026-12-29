@@ -53,8 +53,8 @@ issuer; defaults to `OIDC_ISSUER`),
 identity in `X-LR-Identity` admits calls that carry no
 service token; unset, as in staging and production, makes those 503).
 
-Kill reports: lets-roll posts them to `/runs/{rid}/encounters/{eid}/kill-reports` (oxgu.3;
-only a run linked to a lets-roll game resolves). The `/campaigns` routes are gone (ujm4).
+Kill reports: lets-roll posts them to `/lets-roll/games/{gid}/runs/{rid}/encounters/{eid}/kill-reports`
+(only a run linked to that game resolves). The `/campaigns` routes are gone (ujm4).
 lets-roll's pull (we5k.2.2.1, scope `eb:pull`, same caller check): `GET /lets-roll/games/{gid}/encounters`
 lists the prepared/executing encounters of every run linked to the game, in module order (`LRGAME#<gid>/RUN#<rid>`
 pointers; `?all=1` adds the closed-out rooms); `GET …/runs/{rid}/encounters/{eid}` is one room's push body

@@ -17,7 +17,7 @@ import (
 // lets-roll's pull.
 func internal(op string) bool {
 	_, path, _ := strings.Cut(op, " ")
-	return strings.HasSuffix(path, "/kill-reports") || strings.HasPrefix(path, "/api/app/lets-roll/")
+	return strings.HasPrefix(path, "/api/app/lets-roll/")
 }
 
 // specOperations reads "METHOD /path" from openapi.yaml's paths section. A line
@@ -77,7 +77,7 @@ func TestOpenAPICoversEveryRoute(t *testing.T) {
 	// Internal routes aren't in the spec, and their group's caller check answers even
 	// for a path with no route, so name lets-roll's here (t0bu8).
 	const room = "/api/app/lets-roll/games/{gameID}/runs/{runID}/encounters/{encounterID}"
-	for _, op := range []string{"GET /api/app/lets-roll/games/{gameID}/encounters", "GET " + room, "POST " + room + "/pull", "POST " + room + "/receipt"} {
+	for _, op := range []string{"GET /api/app/lets-roll/games/{gameID}/encounters", "GET " + room, "POST " + room + "/pull", "POST " + room + "/receipt", "POST " + room + "/kill-reports"} {
 		if !served[op] {
 			t.Errorf("%s isn't served", op)
 		}
