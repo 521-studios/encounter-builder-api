@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -85,14 +86,14 @@ func TestKillReports(t *testing.T) {
 	g := newGame(t, h) // its run is linked to g1, so lets-roll can report against it
 	gm := g.me
 	lr := chi.NewRouter() // the lrident middleware is tested in its own package
-	lr.With(h.letsRollRunScope).Post("/api/app/runs/{runID}/encounters/{encounterID}/kill-reports", h.killReports)
+	lr.With(h.letsRollRunScope).Post("/api/app/lets-roll/games/{gameID}/runs/{runID}/encounters/{encounterID}/kill-reports", h.killReports)
 
 	rec := do(t, gm, http.MethodPost, g.enc, goblins)
 	var e model.Encounter
 	_ = json.Unmarshal(rec.Body.Bytes(), &e)
 	base := g.runEnc + "/" + e.ID
 	report := func(body string) (int, map[string]string) {
-		rec := do(t, lr, http.MethodPost, g.runEnc+"/"+e.ID+"/kill-reports", body)
+		rec := do(t, lr, http.MethodPost, strings.Replace(g.runEnc, "/api/app/", "/api/app/lets-roll/games/g1/", 1)+"/"+e.ID+"/kill-reports", body)
 		var out struct{ Results map[string]string }
 		_ = json.Unmarshal(rec.Body.Bytes(), &out)
 		return rec.Code, out.Results
@@ -156,10 +157,11 @@ func TestKillReports_RunKeyed(t *testing.T) {
 	do(t, me, http.MethodPut, "/api/app/modules/"+m.ID+"/encounters/"+id, `{"name":"A1","content":`+goblinsContent+`}`)
 	other := decodeJSON[model.Run](t, do(t, me, http.MethodPost, "/api/app/runs", `{"module_id":"`+m.ID+`"}`))
 	lr := chi.NewRouter()
-	lr.With(h.letsRollRunScope).Post("/api/app/runs/{runID}/encounters/{encounterID}/kill-reports", h.killReports)
+	lr.With(h.letsRollRunScope).Post("/api/app/lets-roll/games/{gameID}/runs/{runID}/encounters/{encounterID}/kill-reports", h.killReports)
 	at := time.Now().UTC().Add(-time.Minute).Format(time.RFC3339Nano)
+	game := "g9"
 	report := func(runID string) *httptest.ResponseRecorder {
-		return do(t, lr, http.MethodPost, "/api/app/runs/"+runID+"/encounters/"+id+"/kill-reports",
+		return do(t, lr, http.MethodPost, "/api/app/lets-roll/games/"+game+"/runs/"+runID+"/encounters/"+id+"/kill-reports",
 			`{"kills":[{"eb_monster_key":"m1:1","killed":true,"at":"`+at+`"}]}`)
 	}
 
@@ -174,6 +176,11 @@ func TestKillReports_RunKeyed(t *testing.T) {
 	if rec := do(t, me, http.MethodPut, base, `{"name":"A1","status":"executing","content":`+goblinsContent+`}`); rec.Code != http.StatusOK {
 		t.Fatalf("to executing = %d %s", rec.Code, rec.Body)
 	}
+	game = "g8" // the run was relinked: the old game's copy can't report into it
+	if rec := report(run.ID); rec.Code != http.StatusNotFound {
+		t.Fatalf("report from another game = %d, want 404", rec.Code)
+	}
+	game = "g9"
 	rec := report(run.ID)
 	var out struct{ Results map[string]string }
 	_ = json.Unmarshal(rec.Body.Bytes(), &out)

@@ -77,22 +77,19 @@ func NewRouter(cfg Config) *chi.Mux {
 	r.Get("/api/app/openapi.yaml", serveOpenAPI)
 
 	// lets-roll's server-to-server calls (we5k.2.4): its service identity, never
-	// a user token, and only on these routes. Dark (503) until
-	// LETS_ROLL_TASK_ROLE_ARN is set.
-	r.Group(func(r chi.Router) {
-		r.Use(cfg.letsRollCaller("eb:kill-report"))
-		// oxgu.3: kill reports are run-keyed; only a run linked to a lets-roll game resolves.
-		r.With(h.letsRollRunScope).Post("/api/app/runs/{runID}/encounters/{encounterID}/kill-reports", h.killReports)
-	})
-	// lets-roll's pull (we5k.2.2.1): its picker lists a game's encounters and pulls one.
-	r.Group(func(r chi.Router) {
-		r.Use(cfg.letsRollCaller("eb:pull"))
-		r.Get("/api/app/lets-roll/games/{gameID}/encounters", h.listGameEncounters)
-		r.Route("/api/app/lets-roll/games/{gameID}/runs/{runID}/encounters/{encounterID}", func(r chi.Router) {
-			r.Use(h.letsRollRunScope)
-			r.Post("/pull", h.pullEncounter)
-			r.Post("/receipt", h.pullReceipt)
-		})
+	// a user token, and only on these routes. It sends an auth-service service token
+	// with the route's scope; a call without one
+	// is a 503 (or judged by lrident, which no environment turns on).
+	// Its picker lists a game's encounters and pulls one (we5k.2.2.1); its fights
+	// report kills. All keyed by game: a run linked to another game is a 404, so a
+	// copy left in the old game can't change it (t0bu8).
+	r.With(cfg.letsRollCaller("eb:pull")).Get("/api/app/lets-roll/games/{gameID}/encounters", h.listGameEncounters)
+	r.Route("/api/app/lets-roll/games/{gameID}/runs/{runID}/encounters/{encounterID}", func(r chi.Router) {
+		pull := r.With(cfg.letsRollCaller("eb:pull"), h.letsRollRunScope)
+		pull.Get("/", h.readRoom)
+		pull.Post("/pull", h.pullEncounter)
+		pull.Post("/receipt", h.pullReceipt)
+		r.With(cfg.letsRollCaller("eb:kill-report"), h.letsRollRunScope).Post("/kill-reports", h.killReports)
 	})
 
 	// Everything below requires a valid lets-roll OIDC bearer token.

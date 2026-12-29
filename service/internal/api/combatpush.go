@@ -91,14 +91,20 @@ func (h *handler) combatInput(w http.ResponseWriter, r *http.Request) (model.Enc
 		writeJSON(w, http.StatusConflict, errBody("only a prepared or executing encounter can be pushed to lets-roll"))
 		return model.Encounter{}, combatpush.Input{}, false
 	}
-	monsters := combatpush.MonstersFrom(enc.Active())
-	if len(monsters) == 0 {
+	in := combatBody(enc, scopeOf(r))
+	if len(in.Monsters) == 0 {
 		writeJSON(w, http.StatusUnprocessableEntity, errBody("this encounter has no monsters to push (a custom creature needs a name and HP to go)"))
 		return model.Encounter{}, combatpush.Input{}, false
 	}
+	return enc, in, true
+}
 
-	sc := scopeOf(r)
-	return enc, combatpush.Input{EncounterID: enc.ID, RunID: sc.Run, MainRun: sc.mainRun, Name: enc.Name, Monsters: monsters}, true
+func combatBody(enc model.Encounter, sc scope) combatpush.Input {
+	monsters := combatpush.MonstersFrom(enc.Active())
+	if monsters == nil {
+		monsters = []combatpush.Monster{} // [] on the wire, not null
+	}
+	return combatpush.Input{EncounterID: enc.ID, RunID: sc.Run, MainRun: sc.mainRun, Name: enc.Name, Monsters: monsters}
 }
 
 // getCombat is lets-roll's pull (we5k.2.2, oxgu.3): exactly what a push would
