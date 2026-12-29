@@ -1,15 +1,20 @@
 package api
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/521studios/encounter-builder-api/internal/combatpush"
 	"github.com/521studios/encounter-builder-api/internal/model"
+	"github.com/521studios/encounter-builder-api/internal/store"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -17,7 +22,7 @@ import (
 // executing, #69's body) and posts back its receipt. Auth is letsRollCaller's,
 // tested in router_test; this mounts the routes bare.
 func TestLetsRollPull(t *testing.T) {
-	h, _ := newHandler(t, true, 0)
+	h, mem := newHandler(t, true, 0)
 	me, m, id, run := newRun(t, h)
 	lr := chi.NewRouter()
 	lr.Get("/api/app/lets-roll/games/{gameID}/encounters", h.listGameEncounters)
@@ -58,7 +63,7 @@ func TestLetsRollPull(t *testing.T) {
 	}
 	stored := do(t, me, http.MethodGet, "/api/app/runs/"+run.ID+"/encounters/"+id, "").Body.String()
 	read := do(t, lr, http.MethodGet, enc("g9"), "")
-	if in := decodeJSON[combatpush.Input](t, read); read.Code != http.StatusOK || in.EncounterID != id || len(in.Monsters) != 2 {
+	if in := decodeJSON[roomAnswer](t, read); in.Status != model.StatusPrepared || read.Code != http.StatusOK || in.EncounterID != id || len(in.Monsters) != 2 {
 		t.Fatalf("read = %d %s", read.Code, read.Body)
 	}
 	if after := do(t, me, http.MethodGet, "/api/app/runs/"+run.ID+"/encounters/"+id, "").Body.String(); after != stored {
@@ -74,12 +79,12 @@ func TestLetsRollPull(t *testing.T) {
 	if emptyDone.Code != http.StatusOK || !strings.Contains(emptyDone.Body.String(), `"monsters":[]`) {
 		t.Fatalf("read a complete room with no creatures = %d %s, want 200 and []", emptyDone.Code, emptyDone.Body)
 	}
-	readBody := read.Body.String()
+	readBody := strings.Replace(read.Body.String(), `"status":"prepared"`, `"status":"executing"`, 1)
 
 	for range 2 { // a re-pull of an executing encounter is the same 200
 		rec := do(t, lr, http.MethodPost, enc("g9")+"/pull", "")
 		if rec.Body.String() != readBody {
-			t.Fatalf("pull = %s, want the read's body %s", rec.Body, readBody)
+			t.Fatalf("pull = %s, want the read's body, executing: %s", rec.Body, readBody)
 		}
 		in := decodeJSON[combatpush.Input](t, rec)
 		if rec.Code != http.StatusOK || in.EncounterID != id || in.RunID != run.ID || len(in.Monsters) != 2 {
@@ -101,11 +106,67 @@ func TestLetsRollPull(t *testing.T) {
 		t.Fatalf("after receipt = %s %+v", e.Status, e.CombatPush)
 	}
 
+	// A closed-out room reopens with its kills, and takes a receipt again. A released
+	// one doesn't: it still reads, and says so.
+	key := decodeJSON[combatpush.Input](t, read).Monsters[0].Key
+	if rec := do(t, me, http.MethodPost, base+"/kills", `{"eb_monster_key":"`+key+`","killed":true}`); rec.Code != http.StatusOK {
+		t.Fatalf("mark a kill = %d %s", rec.Code, rec.Body)
+	}
+	sc := store.Scope{Module: m.ID, Run: run.ID, Mode: store.Progress}
+	setStatus := func(s model.Status) {
+		t.Helper()
+		e, err := h.cfg.Store.Get(t.Context(), sc, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC()
+		e.Status, e.CompletedAt = s, &now
+		if err := h.cfg.Store.Put(t.Context(), sc, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, s := range []model.Status{model.StatusComplete, model.StatusSkipped} {
+		setStatus(s)
+		rec := do(t, lr, http.MethodPost, enc("g9")+"/pull", "")
+		if in := decodeJSON[roomAnswer](t, rec); rec.Code != http.StatusOK || in.Status != model.StatusExecuting || len(in.Monsters) != 2 || !in.Monsters[0].Killed || in.Monsters[1].Killed {
+			t.Fatalf("pull a %s room = %d %s", s, rec.Code, rec.Body)
+		}
+		if e := decodeJSON[model.Encounter](t, do(t, me, http.MethodGet, base, "")); e.Status != model.StatusExecuting || e.CompletedAt != nil || !e.Kills[key].Killed {
+			t.Fatalf("a %s room after a pull = %s %+v, want executing, not completed, with its kill", s, e.Status, e.Kills)
+		}
+		if rec := do(t, lr, http.MethodPost, enc("g9")+"/receipt", `{"lets_roll_encounter_id":6}`); rec.Code != http.StatusNoContent {
+			t.Fatalf("receipt after reopening = %d %s", rec.Code, rec.Body)
+		}
+	}
+	// Released between the pull's read and its save: the same 409.
+	setStatus(model.StatusComplete)
+	whole := h.cfg.Store
+	h.cfg.Store = store.NewCompat(releasedMeanwhile{mem}, "t")
+	raced := do(t, lr, http.MethodPost, enc("g9")+"/pull", "")
+	h.cfg.Store = whole
+	if raced.Code != http.StatusConflict || !strings.Contains(raced.Body.String(), `"status":"released"`) {
+		t.Fatalf("pull during a release = %d %s, want 409 with its status", raced.Code, raced.Body)
+	}
+	setStatus(model.StatusReleased)
+	if rec := do(t, lr, http.MethodPost, enc("g9")+"/pull", ""); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), `"status":"released"`) {
+		t.Fatalf("pull a released room = %d %s, want 409 with its status", rec.Code, rec.Body)
+	}
+	if in := decodeJSON[roomAnswer](t, do(t, lr, http.MethodGet, enc("g9"), "")); in.Status != model.StatusReleased || len(in.Monsters) != 2 {
+		t.Fatalf("read a released room = %+v", in)
+	}
+
 	// Unlinked: the game has no run again.
 	do(t, me, http.MethodPut, "/api/app/runs/"+run.ID, `{"lets_roll_game_id":""}`)
 	if rec := do(t, lr, http.MethodGet, games+"g9/encounters", ""); rec.Code != http.StatusNotFound {
 		t.Fatalf("after unlink = %d, want 404", rec.Code)
 	}
+}
+
+// releasedMeanwhile refuses every write as DynamoDB does once a room is released.
+type releasedMeanwhile struct{ *memDynamo }
+
+func (releasedMeanwhile) PutItem(context.Context, *dynamodb.PutItemInput, ...func(*dynamodb.Options)) (*dynamodb.PutItemOutput, error) {
+	return nil, &types.ConditionalCheckFailedException{}
 }
 
 // x2k8: a game's encounters come in module order, not storage order.

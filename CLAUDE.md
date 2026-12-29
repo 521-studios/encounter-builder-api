@@ -58,8 +58,8 @@ Kill reports: lets-roll posts them to `/lets-roll/games/{gid}/runs/{rid}/encount
 lets-roll's pull (we5k.2.2.1, scope `eb:pull`, same caller check): `GET /lets-roll/games/{gid}/encounters`
 lists the prepared/executing encounters of every run linked to the game, in module order (`LRGAME#<gid>/RUN#<rid>`
 pointers; `?all=1` adds the closed-out rooms); `GET …/runs/{rid}/encounters/{eid}` is one room's push body
-and never writes (t0bu8: looking isn't playing); `POST …/pull` returns the same and moves prepared to
-executing; `POST …/receipt` stores the lets-roll encounter id. Internal, so not in openapi.yaml.
+plus its `status`, and never writes (t0bu8: looking isn't playing); `POST …/pull` returns the same and moves a
+prepared, complete or skipped room to executing (released: 409 with `status`; lets-roll fights it from the read); `POST …/receipt` stores the lets-roll encounter id. Internal, so not in openapi.yaml.
 
 Service tokens (we5k.2.6, `../521-architect/docs/architecture/auth-service.md`):
 a kill report carrying `X-Service-Token` is judged only as a client-credentials
