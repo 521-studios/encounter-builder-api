@@ -127,8 +127,32 @@ func TestMarkKill_PushesToLetsRoll(t *testing.T) {
 	}
 	pusher.killResults = map[string]string{}
 	kill(true, "failed") // an answer without the creature
-	pusher.err = errors.New("down")
+	pusher.killResults, pusher.err = map[string]string{"m1:2": "applied"}, errors.New("down")
 	kill(false, "failed")
+
+	// A closed tab doesn't stop the push, and an edit saved during it is in the answer.
+	pusher.err = nil
+	pusher.onKill = func(ctx context.Context) {
+		if ctx.Err() != nil {
+			t.Errorf("push context: %v", ctx.Err())
+		}
+		e, err := h.cfg.Store.Get(t.Context(), sc, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.CloseoutNotes = "edited meanwhile"
+		if err := h.cfg.Store.Put(t.Context(), sc, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gone, cancel := context.WithCancel(t.Context())
+	cancel()
+	rec := httptest.NewRecorder()
+	me.ServeHTTP(rec, httptest.NewRequestWithContext(gone, http.MethodPost, base+"/kills", strings.NewReader(`{"eb_monster_key":"m1:2","killed":true}`)))
+	if got := decodeJSON[killAnswer](t, rec); got.LetsRollKill != "applied" || got.CloseoutNotes != "edited meanwhile" {
+		t.Fatalf("kill during an edit = %d %s", rec.Code, rec.Body)
+	}
+	pusher.onKill = nil
 
 	sent := len(pusher.kills)
 	lr := chi.NewRouter()
