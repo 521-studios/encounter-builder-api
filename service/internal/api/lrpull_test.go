@@ -115,11 +115,6 @@ func TestLetsRollPull(t *testing.T) {
 			t.Fatalf("mark a kill = %d %s", rec.Code, rec.Body)
 		}
 	}
-	kill()
-	// Already being fought: a kill stays.
-	if in := decodeJSON[roomAnswer](t, do(t, lr, http.MethodPost, enc("g9")+"/pull", "")); !in.Monsters[0].Killed {
-		t.Fatalf("pull an executing room = %+v, want its kill kept", in)
-	}
 	sc := store.Scope{Module: m.ID, Run: run.ID, Mode: store.Progress}
 	setStatus := func(s model.Status) {
 		t.Helper()
@@ -133,11 +128,20 @@ func TestLetsRollPull(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Not closed out: a kill stays.
+	kill()
+	for _, s := range []model.Status{model.StatusExecuting, model.StatusPrepared} {
+		setStatus(s)
+		in := decodeJSON[roomAnswer](t, do(t, lr, http.MethodPost, enc("g9")+"/pull", ""))
+		if e := decodeJSON[model.Encounter](t, do(t, me, http.MethodGet, base, "")); in.Reopened || !in.Monsters[0].Killed || !e.Kills[key].Killed {
+			t.Fatalf("pull a room set %s = %+v, stored %+v, want its kill kept", s, in, e.Kills)
+		}
+	}
 	for _, s := range []model.Status{model.StatusComplete, model.StatusSkipped} {
 		kill()
 		setStatus(s)
 		rec := do(t, lr, http.MethodPost, enc("g9")+"/pull", "")
-		if in := decodeJSON[roomAnswer](t, rec); rec.Code != http.StatusOK || in.Status != model.StatusExecuting || len(in.Monsters) != 2 || in.Monsters[0].Killed || in.Monsters[1].Killed {
+		if in := decodeJSON[roomAnswer](t, rec); rec.Code != http.StatusOK || in.Status != model.StatusExecuting || !in.Reopened || len(in.Monsters) != 2 || in.Monsters[0].Killed || in.Monsters[1].Killed {
 			t.Fatalf("pull a %s room = %d %s", s, rec.Code, rec.Body)
 		}
 		if e := decodeJSON[model.Encounter](t, do(t, me, http.MethodGet, base, "")); e.Status != model.StatusExecuting || e.CompletedAt != nil || e.Kills[key].Killed || time.Since(e.Kills[key].At) > time.Minute {
