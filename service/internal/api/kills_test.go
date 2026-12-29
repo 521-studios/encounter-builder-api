@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/521studios/encounter-builder-api/internal/model"
+	"github.com/521studios/encounter-builder-api/internal/store"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -61,6 +63,82 @@ func TestMarkKill(t *testing.T) {
 	_ = seedEnc(t, h, stored)
 	if rec := do(t, router, http.MethodPost, base+"/kills", `{"eb_monster_key":"m1:1","killed":true}`); rec.Code != http.StatusConflict {
 		t.Fatalf("released = %d, want 409", rec.Code)
+	}
+}
+
+// ribnv: a kill marked in EB goes to lets-roll while the linked room is executing,
+// and is saved whatever lets-roll says. Its own reports never go back to it.
+func TestMarkKill_PushesToLetsRoll(t *testing.T) {
+	h, _ := newHandler(t, true, 0)
+	pusher := &stubPusher{killResults: map[string]string{"m1:2": "applied"}}
+	h.cfg.CombatPush = pusher
+	me, m, id, run := newRun(t, h)
+	do(t, me, http.MethodPut, "/api/app/modules/"+m.ID+"/encounters/"+id, goblins)
+	base := "/api/app/runs/" + run.ID + "/encounters/" + id
+	kill := func(killed bool, want string) model.Kill {
+		t.Helper()
+		body, _ := json.Marshal(map[string]any{"eb_monster_key": "m1:2", "killed": killed})
+		rec := do(t, me, http.MethodPost, base+"/kills", string(body))
+		if got := decodeJSON[killAnswer](t, rec); rec.Code != http.StatusOK || got.LetsRollKill != want || got.ID != id || got.Kills["m1:2"].Killed != killed {
+			t.Fatalf("kill %v = %d %s, want lets_roll_kill %q", killed, rec.Code, rec.Body, want)
+		}
+		k := decodeJSON[model.Encounter](t, do(t, me, http.MethodGet, base, "")).Kills["m1:2"]
+		if k.Killed != killed {
+			t.Fatalf("stored kill = %+v, want %v", k, killed)
+		}
+		return k
+	}
+	sc := store.Scope{Module: m.ID, Run: run.ID, Mode: store.Progress}
+	setStatus := func(s model.Status) {
+		t.Helper()
+		e, err := h.cfg.Store.Get(t.Context(), sc, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.Status = s
+		if err := h.cfg.Store.Put(t.Context(), sc, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	setStatus(model.StatusExecuting)
+	kill(true, "") // no linked game
+	_ = do(t, me, http.MethodPut, "/api/app/runs/"+run.ID, `{"lets_roll_game_id":"g1"}`)
+	for _, s := range []model.Status{model.StatusPrepared, model.StatusComplete} {
+		setStatus(s)
+		kill(true, "")
+	}
+	setStatus(model.StatusExecuting)
+	h.cfg.CombatPush = nil
+	kill(true, "") // push not configured
+	h.cfg.CombatPush = pusher
+	if len(pusher.kills) != 0 {
+		t.Fatalf("pushed %+v, want nothing yet", pusher.kills)
+	}
+
+	for i, killed := range []bool{true, false} {
+		k := kill(killed, "applied")
+		if len(pusher.kills) != i+1 || pusher.game != "g1" {
+			t.Fatalf("pushes = %+v to %q", pusher.kills, pusher.game)
+		}
+		if p := pusher.kills[i]; p.RunID != run.ID || p.EncounterID != id || len(p.Kills) != 1 || p.Kills[0].Key != "m1:2" || p.Kills[0].Killed != killed || !p.Kills[0].At.Equal(k.At) {
+			t.Fatalf("push = %+v, want the saved kill %+v", p, k)
+		}
+	}
+	pusher.killResults = map[string]string{}
+	kill(true, "failed") // an answer without the creature
+	pusher.err = errors.New("down")
+	kill(false, "failed")
+
+	sent := len(pusher.kills)
+	lr := chi.NewRouter()
+	lr.With(h.letsRollRunScope).Post("/api/app/lets-roll/games/{gameID}/runs/{runID}/encounters/{encounterID}/kill-reports", h.killReports)
+	report := `{"kills":[{"eb_monster_key":"m1:2","killed":true,"at":"` + time.Now().UTC().Format(time.RFC3339Nano) + `"}]}`
+	if rec := do(t, lr, http.MethodPost, "/api/app/lets-roll/games/g1/runs/"+run.ID+"/encounters/"+id+"/kill-reports", report); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "applied") {
+		t.Fatalf("report = %d %s", rec.Code, rec.Body)
+	}
+	if len(pusher.kills) != sent {
+		t.Fatal("a kill lets-roll reported was sent back to it")
 	}
 }
 

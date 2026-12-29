@@ -230,25 +230,58 @@ func (c *Client) identityHeader(ctx context.Context, bodyHash string) (string, e
 	return base64.StdEncoding.EncodeToString(raw), nil
 }
 
-// Push upserts the encounter's combat into lets-roll game gameID, as the GM
-// (bearer) and as EB (the STS identity). Non-2xx is an error. 201 (created) and
-// 200 (replay or sync) are both success.
+// Push upserts the encounter's combat into lets-roll game gameID. 201 (created)
+// and 200 (replay or sync) are both success.
 func (c *Client) Push(ctx context.Context, bearer, gameID string, in Input) (Receipt, error) {
+	var out Receipt
+	err := c.post(ctx, bearer, gameID, "eb_encounters", in, &out)
+	return out, err
+}
+
+// Kill is one creature the GM marked killed or alive in EB.
+type Kill struct {
+	Key    string    `json:"eb_monster_key"`
+	Killed bool      `json:"killed"`
+	At     time.Time `json:"at"` // lets-roll applies it only if newer than what it has
+}
+
+// Kills is the eb_kills body.
+type Kills struct {
+	RunID       string `json:"eb_run_id"`
+	EncounterID string `json:"eb_encounter_id"`
+	Kills       []Kill `json:"kills"`
+}
+
+// PushKills tells lets-roll game gameID about kills marked in EB (ribnv): killed
+// takes the monster out of the turn order, alive brings it back. The answer is
+// applied, stale or unknown by eb_monster_key.
+func (c *Client) PushKills(ctx context.Context, bearer, gameID string, in Kills) (map[string]string, error) {
+	var out struct {
+		Results map[string]string `json:"results"`
+	}
+	err := c.post(ctx, bearer, gameID, "eb_kills", in, &out)
+	return out.Results, err
+}
+
+// post sends in to a lets-roll game's route as the GM (bearer) and as EB (the
+// service token or the STS identity), and decodes the answer into out. Non-2xx is
+// an error.
+func (c *Client) post(ctx context.Context, bearer, gameID, route string, in, out any) error {
 	body, err := json.Marshal(in)
 	if err != nil {
-		return Receipt{}, fmt.Errorf("combatpush: marshal: %w", err)
+		return fmt.Errorf("combatpush: marshal: %w", err)
 	}
-	target := fmt.Sprintf("%s/api/v1/games/%s/eb_encounters", c.baseURL, url.PathEscape(gameID))
+	target := fmt.Sprintf("%s/api/v1/games/%s/%s", c.baseURL, url.PathEscape(gameID), route)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(body))
 	if err != nil {
-		return Receipt{}, err
+		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 	if c.Tokens != nil {
 		svc, err := c.Tokens.Token(ctx)
 		if err != nil {
-			return Receipt{}, fmt.Errorf("combatpush: service token: %w", err)
+			return fmt.Errorf("combatpush: service token: %w", err)
 		}
 		req.Header.Set("X-Service-Token", svc)
 		req.Header.Set("X-Access-Token", bearer)
@@ -256,7 +289,7 @@ func (c *Client) Push(ctx context.Context, bearer, gameID string, in Input) (Rec
 		sum := sha256.Sum256(body)
 		ident, err := c.identityHeader(ctx, hex.EncodeToString(sum[:]))
 		if err != nil {
-			return Receipt{}, err
+			return err
 		}
 		req.Header.Set("X-EB-Identity", ident)
 		req.Header.Set("Authorization", "Bearer "+bearer)
@@ -264,16 +297,15 @@ func (c *Client) Push(ctx context.Context, bearer, gameID string, in Input) (Rec
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return Receipt{}, fmt.Errorf("combatpush: do: %w", err)
+		return fmt.Errorf("combatpush: do: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return Receipt{}, fmt.Errorf("combatpush: lets-roll returned %d: %s", resp.StatusCode, strings.TrimSpace(string(snippet)))
+		return fmt.Errorf("combatpush: lets-roll returned %d: %s", resp.StatusCode, strings.TrimSpace(string(snippet)))
 	}
-	var out Receipt
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out); err != nil {
-		return Receipt{}, fmt.Errorf("combatpush: decode receipt: %w", err)
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(out); err != nil {
+		return fmt.Errorf("combatpush: decode answer: %w", err)
 	}
-	return out, nil
+	return nil
 }

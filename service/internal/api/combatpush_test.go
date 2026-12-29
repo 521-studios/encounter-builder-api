@@ -16,6 +16,13 @@ type stubPusher struct {
 	bearer, game string
 	in           combatpush.Input
 	err          error
+	kills        []combatpush.Kills
+	killResults  map[string]string
+}
+
+func (s *stubPusher) PushKills(_ context.Context, bearer, game string, in combatpush.Kills) (map[string]string, error) {
+	s.bearer, s.game, s.kills = bearer, game, append(s.kills, in)
+	return s.killResults, s.err
 }
 
 func (s *stubPusher) Push(_ context.Context, bearer, game string, in combatpush.Input) (combatpush.Receipt, error) {

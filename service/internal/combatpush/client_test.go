@@ -176,3 +176,31 @@ func TestPush_ServiceTokenMode(t *testing.T) {
 		t.Fatalf("err = %v, want a service token error", err)
 	}
 }
+
+// ribnv: the eb_kills route and body, as agreed with lets-roll.
+func TestPushKills(t *testing.T) {
+	status := http.StatusOK
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		want := `{"eb_run_id":"r1","eb_encounter_id":"e1","kills":[{"eb_monster_key":"m1:2","killed":false,"at":"2026-12-29T16:00:00.5Z"}]}`
+		if r.Method != http.MethodPost || r.URL.Path != "/api/v1/games/42/eb_kills" || string(body) != want {
+			t.Errorf("%s %s %s", r.Method, r.URL.Path, body)
+		}
+		if r.Header.Get("X-Service-Token") != "svc-tok" || r.Header.Get("X-Access-Token") != "gm-token" {
+			t.Error("want the service token and the GM's")
+		}
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(`{"results":{"m1:2":"stale"}}`))
+	}))
+	defer srv.Close()
+	c := New(srv.URL, "staging", aws.AnonymousCredentials{}, "us-east-2")
+	c.Tokens = fixedTokens{tok: "svc-tok"}
+	in := Kills{RunID: "r1", EncounterID: "e1", Kills: []Kill{{Key: "m1:2", At: time.Date(2026, 12, 29, 16, 0, 0, 5e8, time.UTC)}}}
+	if got, err := c.PushKills(context.Background(), "gm-token", "42", in); err != nil || got["m1:2"] != "stale" {
+		t.Fatalf("PushKills = %v %v", got, err)
+	}
+	status = http.StatusNotFound
+	if _, err := c.PushKills(context.Background(), "gm-token", "42", in); err == nil {
+		t.Fatal("a 404 must be an error")
+	}
+}
