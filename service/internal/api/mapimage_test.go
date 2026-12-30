@@ -18,7 +18,24 @@ type fakeMaps struct {
 	heads   []string
 	cleared []string
 	// Set to make the matching S3 call fail.
-	presignErr, headErr, clearErr, putErr error
+	presignErr, headErr, clearErr, putErr, listErr, delErr error
+}
+
+func (f *fakeMaps) List(_ context.Context, prefix string) ([]string, error) {
+	var keys []string
+	for k := range f.objects {
+		if strings.HasPrefix(k, prefix) {
+			keys = append(keys, k)
+		}
+	}
+	return keys, f.listErr
+}
+
+func (f *fakeMaps) Delete(_ context.Context, key string) error {
+	if f.delErr == nil {
+		delete(f.objects, key)
+	}
+	return f.delErr
 }
 
 func (f *fakeMaps) Put(_ context.Context, key, ct string, _ []byte) error {

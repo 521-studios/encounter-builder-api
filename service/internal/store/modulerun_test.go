@@ -119,3 +119,25 @@ func TestUpdateRunMovesTheGamePointer(t *testing.T) {
 		t.Fatal("the game pointer didn't move with the link")
 	}
 }
+
+// t72cl: a delete that dies in the play state leaves the run, so it can be tried again.
+func TestDeleteRunCanBeFinishedAfterAFailure(t *testing.T) {
+	ctx := context.Background()
+	f := &flakyDelete{fakeDynamo: newFake(), left: 1}
+	st := New(f, "t")
+	run := model.Run{ID: "r1", ModuleID: "m1", GMSub: "u7"}
+	_ = st.PutRun(ctx, run)
+	for _, id := range []string{"e1", "e2"} {
+		_ = st.PutProgress(ctx, "r1", model.Progress{EncounterID: id})
+	}
+	if err := st.DeleteRun(ctx, run); err == nil {
+		t.Fatal("a failed delete reported success")
+	}
+	if _, err := st.GetRun(ctx, "r1"); err != nil || f.items["GM#u7\x00RUN#r1"] == nil {
+		t.Fatalf("the run went before its play state: %v", err)
+	}
+	f.left = -1
+	if err := st.DeleteRun(ctx, run); err != nil || len(f.items) != 0 {
+		t.Fatalf("second try: %v, left %v", err, f.items)
+	}
+}

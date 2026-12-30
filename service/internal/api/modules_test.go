@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -274,5 +275,42 @@ func TestModules_PrintedThreat(t *testing.T) {
 	}
 	if rec := do(t, me, http.MethodPut, encs+"/"+e.ID, `{"name":"Chase","printed_threat":"deadly"}`); rec.Code != http.StatusBadRequest {
 		t.Fatalf("bad threat = %d", rec.Code)
+	}
+}
+
+// t72cl: a module's images go with it, nobody else's do, and a delete S3 fails keeps the
+// module so it can be tried again.
+func TestModules_DeleteTakesItsImages(t *testing.T) {
+	h, _ := newHandler(t, true, 0)
+	fm := &fakeMaps{objects: map[string]string{}}
+	h.cfg.Maps = fm
+	me, m, _, run := newRun(t, h)
+	path := "/api/app/modules/" + m.ID
+	mine := []string{"maps/" + m.ID + "/c1/a.png", "maps/" + m.ID + "/encounters/e1/b.png"}
+	other := "maps/" + m.ID + "0/c1/a.png"
+	for _, k := range append(mine, other) {
+		fm.objects[k] = "image/png"
+	}
+	if rec := do(t, me, http.MethodDelete, path, ""); rec.Code != http.StatusConflict || len(fm.objects) != 3 {
+		t.Fatalf("with a run: %d, %d images left, want 409 and all 3", rec.Code, len(fm.objects))
+	}
+	if rec := do(t, me, http.MethodDelete, "/api/app/runs/"+run.ID, ""); rec.Code != http.StatusNoContent {
+		t.Fatalf("delete run = %d", rec.Code)
+	}
+	for _, f := range []*error{&fm.listErr, &fm.delErr} {
+		*f = errors.New("s3 down")
+		if rec := do(t, me, http.MethodDelete, path, ""); rec.Code != http.StatusInternalServerError {
+			t.Fatalf("S3 failing = %d, want 500", rec.Code)
+		}
+		*f = nil
+		if rec := do(t, me, http.MethodGet, path, ""); rec.Code != http.StatusOK {
+			t.Fatalf("module after a failed delete = %d, want it kept", rec.Code)
+		}
+	}
+	if rec := do(t, me, http.MethodDelete, path, ""); rec.Code != http.StatusNoContent {
+		t.Fatalf("delete = %d %s", rec.Code, rec.Body)
+	}
+	if len(fm.objects) != 1 || fm.objects[other] == "" {
+		t.Fatalf("images left = %v, want only %s", fm.objects, other)
 	}
 }
