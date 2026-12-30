@@ -167,7 +167,6 @@ func TestRouter_KillReportsDispatchOnServiceToken(t *testing.T) {
 	}
 }
 
-// Where the STS sign-in is on, it judges a call without a service token, and only that.
 func TestRouter_LetsRollCallerWithSTS(t *testing.T) {
 	keys := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"keys":[]}`))
