@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"reflect"
@@ -221,9 +222,13 @@ func TestPullRows(t *testing.T) {
 		{ID: "h", Type: model.ContentHazard, Monster: &model.MonsterEntry{Ref: model.ContentRef{GameID: "pit"}, Count: 1}},
 		{ID: "f", Type: model.ContentMonster, Monster: &model.MonsterEntry{Nickname: "Cutter", Count: 4, Adjustment: model.AdjustmentElite,
 			Ref: model.ContentRef{Base: &model.ContentRef{EntryID: "golem"}, JSON: []byte(`{"name":"Glass Cutter"}`)}}},
+		{ID: "g", Type: model.ContentMonster, Monster: &model.MonsterEntry{Count: 1, LabRecord: []byte(`{}`), // ng97m: Elite is only in its Mods
+			Ref: model.ContentRef{Base: &model.ContentRef{EntryID: "gob1"}, JSON: []byte(`{"name":"Goblin Warrior"}`),
+				Modifications: []json.RawMessage{[]byte(`{"kind":"template","params":{"name":"Elite"}}`)}}}},
 	}}
-	want := []pullRow{{GameID: "gob", Count: 2}, {Name: "Mud Wight", Count: 1}, {Name: "Glass Cutter", EntryID: "golem", Nickname: "Cutter", Count: 4}}
-	if got, n := pullRows(e); n != 7 || !slices.Equal(got, want) {
-		t.Fatalf("pullRows = %+v, %d; want %+v, 7", got, n, want)
+	want := []pullRow{{GameID: "gob", Count: 2}, {Name: "Mud Wight", Count: 1}, {Name: "Glass Cutter", EntryID: "golem", Nickname: "Cutter", Count: 4},
+		{Name: "Elite Goblin Warrior", EntryID: "gob1", Count: 1}}
+	if got, n := pullRows(e); n != 8 || !slices.Equal(got, want) {
+		t.Fatalf("pullRows = %+v, %d; want %+v, 8", got, n, want)
 	}
 }

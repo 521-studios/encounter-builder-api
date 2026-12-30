@@ -2,7 +2,6 @@ package api
 
 import (
 	"cmp"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -146,13 +145,7 @@ func pullRows(e model.Encounter) (rows []pullRow, n int) {
 			n += count
 			row := pullRow{EntryID: m.Ref.EntryID, GameID: m.Ref.GameID, Nickname: m.Nickname, Adjustment: m.Adjustment, Count: count}
 			if row.EntryID == "" && row.GameID == "" { // changed or custom: its own name, and what it's built from
-				var own struct {
-					Name string `json:"name"`
-				}
-				if len(m.Ref.JSON) > 0 {
-					_ = json.Unmarshal(m.Ref.JSON, &own) // no name: the base's ids still name it
-				}
-				row.Name, row.Adjustment = own.Name, "" // a push ignores elite/weak on these
+				row.Name, row.Adjustment = m.RowName(), "" // a push ignores elite/weak on these
 				if b := m.Ref.Base; b != nil {
 					row.EntryID, row.GameID = b.EntryID, b.GameID
 				}
