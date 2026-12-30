@@ -153,6 +153,7 @@ func TestVerify_RejectsBadCases(t *testing.T) {
 		"wrong audience":  tp.mint(t, func(b *jwt.Builder) *jwt.Builder { return b.Audience([]string{"some-other-app"}) }),
 		"wrong issuer":    tp.mint(t, func(b *jwt.Builder) *jwt.Builder { return b.Issuer("https://evil.example.com") }),
 		"expired":         tp.mint(t, func(b *jwt.Builder) *jwt.Builder { return b.Expiration(time.Now().Add(-1 * time.Hour)) }),
+		"ID token":        tp.mint(t, func(b *jwt.Builder) *jwt.Builder { return b.Claim("azp", tp.audience) }),
 	}
 	for name, raw := range cases {
 		if _, err := v.Verify(context.Background(), raw); err == nil {
@@ -177,9 +178,18 @@ func TestMiddleware_401WithoutValidToken(t *testing.T) {
 		t.Fatalf("no token: status = %d, want 401", rec.Code)
 	}
 
-	// Valid token -> 200 and the subject reaches the handler.
+	// An ID token, which differs from a good one only by azp -> 401 (29nkw).
 	rec = httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("X-Access-Token", tp.mint(t, func(b *jwt.Builder) *jwt.Builder { return b.Claim("azp", tp.audience) }))
+	protected.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("ID token: status = %d, want 401", rec.Code)
+	}
+
+	// Valid token -> 200 and the subject reaches the handler.
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodGet, "/", nil)
 	req.Header.Set("Authorization", "Bearer "+tp.mint(t, nil))
 	protected.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
