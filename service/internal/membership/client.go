@@ -30,7 +30,11 @@ type Client struct {
 
 // New builds a client; baseURL is lets-roll's host. With nil tokens every call fails.
 func New(baseURL string, tokens Tokens) *Client {
-	return &Client{baseURL: strings.TrimRight(baseURL, "/"), tokens: tokens, http: &http.Client{Timeout: 5 * time.Second}}
+	return &Client{baseURL: strings.TrimRight(baseURL, "/"), tokens: tokens, http: &http.Client{
+		Timeout: 5 * time.Second,
+		// Following one would send X-Service-Token to wherever it points.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}}
 }
 
 // FetchGame answers the game if u is in it, else letsroll.ErrNotFound.
@@ -48,7 +52,8 @@ func (c *Client) FetchGame(ctx context.Context, u letsroll.User, gameID string) 
 // ListGames answers u's unarchived games.
 func (c *Client) ListGames(ctx context.Context, u letsroll.User) ([]letsroll.Game, error) {
 	var gs []letsroll.Game
-	return gs, c.get(ctx, "", u, &gs)
+	err := c.get(ctx, "", u, &gs)
+	return gs, err
 }
 
 func (c *Client) get(ctx context.Context, path string, u letsroll.User, out any) error {

@@ -60,3 +60,22 @@ func TestListGames(t *testing.T) {
 		t.Fatalf("source down = %d, want 502", rec.Code)
 	}
 }
+
+// Linking a run asks about the caller, by sub: membership-service has only that to go on.
+func TestLinkRun_AsksAsTheCaller(t *testing.T) {
+	for _, field := range []string{"lets_roll_game_id", "party_id"} {
+		h, _ := newHandler(t, true, 0)
+		src := &stubGames{games: []letsroll.Game{{ID: json.RawMessage(`"77"`), AmGM: true}, {ID: json.RawMessage(`"78"`)}}}
+		h.cfg.Games = src
+		me, _, _, run := newRun(t, h)
+		for id, code := range map[string]int{"77": http.StatusOK, "78": http.StatusForbidden, "79": http.StatusForbidden} {
+			src.asked = letsroll.User{}
+			if rec := do(t, me, http.MethodPut, "/api/app/runs/"+run.ID, `{"`+field+`":"`+id+`"}`); rec.Code != code {
+				t.Errorf("%s %s = %d %s, want %d", field, id, rec.Code, rec.Body, code)
+			}
+			if src.asked != (letsroll.User{Bearer: "user-bearer", Subject: "u7"}) {
+				t.Errorf("%s %s asked as %+v", field, id, src.asked)
+			}
+		}
+	}
+}

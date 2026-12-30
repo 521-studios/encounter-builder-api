@@ -79,13 +79,13 @@ func TestFetchGame_AnotherGameIsNotFound(t *testing.T) {
 }
 
 func TestListGames(t *testing.T) {
-	status := http.StatusOK
+	status, body := http.StatusOK, `[{"id":3,"name":"Vaults","am_gm":true}]`
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/v1/games" || r.Header.Get("Authorization") != "Bearer t" {
 			t.Errorf("asked %s %v", r.URL, r.Header)
 		}
 		w.WriteHeader(status)
-		_, _ = w.Write([]byte(`[{"id":3,"name":"Vaults","am_gm":true}]`))
+		_, _ = w.Write([]byte(body))
 	}))
 	defer srv.Close()
 	if gs, err := New(srv.URL).ListGames(context.Background(), User{Bearer: "t"}); err != nil || len(gs) != 1 || gs[0].Key() != "3" || !gs[0].AmGM {
@@ -94,5 +94,13 @@ func TestListGames(t *testing.T) {
 	status = http.StatusUnauthorized
 	if _, err := New(srv.URL).ListGames(context.Background(), User{Bearer: "t"}); err == nil {
 		t.Fatal("401: want an error")
+	}
+	status, body = http.StatusOK, "<html>"
+	if _, err := New(srv.URL).ListGames(context.Background(), User{Bearer: "t"}); err == nil {
+		t.Fatal("not JSON: want an error")
+	}
+	srv.Close()
+	if _, err := New(srv.URL).ListGames(context.Background(), User{Bearer: "t"}); err == nil {
+		t.Fatal("unreachable: want an error")
 	}
 }

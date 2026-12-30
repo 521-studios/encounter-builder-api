@@ -93,3 +93,35 @@ func TestGet_NeverAsksWithoutAUserOrToken(t *testing.T) {
 		t.Fatalf("asked %s", got.URL)
 	}
 }
+
+// Unreachable, cut off mid-answer, or redirected: a failure, never "not in the game",
+// and the token never follows a redirect.
+func TestFetchGame_BrokenAnswers(t *testing.T) {
+	leaked := false
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		leaked = true
+		_, _ = w.Write([]byte(`{"id":"3","am_gm":true}`))
+	}))
+	defer elsewhere.Close()
+	for name, answer := range map[string]http.HandlerFunc{
+		"unreachable": nil,
+		"cut off": func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Length", "100")
+			_, _ = w.Write([]byte(`{"id":"3"`))
+		},
+		"redirect": func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, elsewhere.URL, http.StatusFound) },
+	} {
+		srv := httptest.NewServer(answer)
+		if answer == nil {
+			srv.Close()
+		}
+		_, err := New(srv.URL, tokens{}).FetchGame(context.Background(), gm, "3")
+		if err == nil || errors.Is(err, letsroll.ErrForbidden) {
+			t.Errorf("%s: err = %v, want a failure", name, err)
+		}
+		srv.Close()
+	}
+	if leaked {
+		t.Fatal("the service token followed a redirect")
+	}
+}

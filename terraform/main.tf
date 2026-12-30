@@ -196,7 +196,8 @@ resource "aws_iam_role_policy" "party_treasure_invoke" {
 
 # we5k.2.6: EB's own client credentials for the auth service, written by
 # 521-auth's client registration (auth-service/<env>/clients/<client_id>).
-# Read for the combat push and for MEMBERSHIP (see internal/api/config.go). Secrets Manager appends a random 6-char suffix to the ARN.
+# Read for the combat push and for MEMBERSHIP (see
+# internal/api/config.go). Secrets Manager appends a random 6-char suffix to the ARN.
 data "aws_caller_identity" "current" {}
 data "aws_region" "current" {}
 

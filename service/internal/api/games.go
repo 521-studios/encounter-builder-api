@@ -24,7 +24,7 @@ func (h *handler) listGames(w http.ResponseWriter, r *http.Request) {
 	games, err := h.cfg.Games.ListGames(r.Context(), caller(r.Context()))
 	if err != nil {
 		slog.ErrorContext(r.Context(), "list games", "error", err)
-		writeJSON(w, http.StatusBadGateway, errBody("could not load your Let's Roll games"))
+		writeJSON(w, http.StatusBadGateway, errBody("the game list isn't answering"))
 		return
 	}
 	out := make([]gameSummary, len(games))

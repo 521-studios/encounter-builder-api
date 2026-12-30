@@ -71,7 +71,6 @@ func BuildConfig(ctx context.Context, envDefault string) (Config, error) {
 		Auth:            verifier,
 		Env:             env,
 		Store:           store.NewCompat(dynamodb.NewFromConfig(awsCfg), table),
-		Games:           letsroll.New(lrURL),
 		Service:         verifier,
 		ServiceAudience: "encounter-builder-" + env + "-svc",
 	}
@@ -92,17 +91,7 @@ func BuildConfig(ctx context.Context, envDefault string) (Config, error) {
 	// we5k.2.6: EB's own client credentials, for the services it calls (lr:eb-push,
 	// mem:read). Its secret is written by 521-auth's client registration.
 	secrets := secretsmanager.NewFromConfig(awsCfg)
-	// 6gju.14: "true" asks membership-service who GMs a game; anything else asks
-	// lets-roll, and switching back loses nothing. Its routes are on lets-roll's host.
-	if os.Getenv("MEMBERSHIP") == "true" {
-		var tokens membership.Tokens // nil: every game check is a 502, and the rest of EB works
-		if src, err := clientTokens(ctx, secrets, svcIssuer, env, "mem:read"); err != nil {
-			slog.Error("game checks will fail: no service client credentials", "err", err)
-		} else {
-			tokens = src
-		}
-		cfg.Games = membership.New(lrURL, tokens)
-	}
+	cfg.Games = gameSource(ctx, secrets, os.Getenv("MEMBERSHIP"), lrURL, svcIssuer, env)
 	// §5b: push released loot to party-treasure when its Function URL is configured.
 	// Empty (local/unset) leaves PartyTreasure nil and the handler skips the push.
 	if url := os.Getenv("PARTY_TREASURE_URL"); url != "" {
@@ -115,9 +104,9 @@ func BuildConfig(ctx context.Context, envDefault string) (Config, error) {
 		cfg.CombatPush = push
 		// we5k.2.6: once the service issuer is the auth service (not lets-roll),
 		// the push carries EB's client-credentials token instead of the STS
-		// identity. So the issuer flip is the one switch. If the secret can't be read the push stays
-		// off (503, and /me hides it) rather than sending a scheme lets-roll
-		// no longer takes.
+		// identity. So the issuer flip is the one switch. If the secret can't be
+		// read the push stays off (503, and /me hides it) rather than sending a
+		// scheme lets-roll no longer takes.
 		if svcIssuer != lrURL {
 			src, err := clientTokens(ctx, secrets, svcIssuer, env, "lr:eb-push")
 			if err != nil {
@@ -139,6 +128,22 @@ func BuildConfig(ctx context.Context, envDefault string) (Config, error) {
 		cfg.Images = imagefetch.New()
 	}
 	return cfg, nil
+}
+
+// gameSource picks who is asked about games (6gju.14): membership-service when
+// setting is "true", else lets-roll. Both are on lets-roll's host, and switching
+// back loses nothing.
+func gameSource(ctx context.Context, sm secretGetter, setting, lrURL, issuer, env string) GameSource {
+	if setting != "true" {
+		return letsroll.New(lrURL)
+	}
+	var tokens membership.Tokens // nil: every game check is a 502, and the rest of EB works
+	if src, err := clientTokens(ctx, sm, issuer, env, "mem:read"); err != nil {
+		slog.Error("game checks will fail: no service client credentials", "err", err)
+	} else {
+		tokens = src
+	}
+	return membership.New(lrURL, tokens)
 }
 
 type secretGetter interface {
