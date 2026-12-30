@@ -351,9 +351,15 @@ func (h *handler) retryReleasePush(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, errBody("encounter is not released"))
 		return
 	}
-	h.pushRelease(r, &enc)
+	// It arrived: a stale tab's retry mustn't replace the receipt with an error.
+	if enc.ReleasePush == nil || enc.ReleasePush.LedgerID == "" {
+		h.pushRelease(r, &enc)
+	}
 	writeJSON(w, http.StatusOK, scopeOf(r).encounter(enc))
 }
+
+// pushTimeout bounds a release's GM check and push together. A var for tests.
+var pushTimeout = 15 * time.Second
 
 // pushRelease sends enc's loot to party-treasure and stores the receipt or error
 // on enc.ReleasePush. A failure to persist that record is logged, not returned:
@@ -361,7 +367,7 @@ func (h *handler) retryReleasePush(w http.ResponseWriter, r *http.Request) {
 func (h *handler) pushRelease(r *http.Request, enc *model.Encounter) {
 	// A client that hangs up mid-push must not lose the receipt of a push that
 	// landed, so detach from the request, but still bound the push + Put.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 15*time.Second)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), pushTimeout)
 	defer cancel()
 	sc := scopeOf(r)
 	items, coins := partytreasure.ReleasePayloadFromEncounter(enc.Active())
@@ -387,7 +393,10 @@ func (h *handler) pushRelease(r *http.Request, enc *model.Encounter) {
 		push.LedgerID, push.ItemCount = rcpt.LedgerID, rcpt.ItemCount
 	}
 	enc.ReleasePush = &push
-	if err := h.cfg.Store.Put(ctx, sc.Scope, *enc); err != nil {
+	// Its own time: a push that ran out of it still needs its error saved.
+	saveCtx, cancelSave := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
+	defer cancelSave()
+	if err := h.cfg.Store.Put(saveCtx, sc.Scope, *enc); err != nil {
 		slog.ErrorContext(ctx, "could not save release push result",
 			"encounter", enc.ID, "party", sc.party, "error", err)
 	}

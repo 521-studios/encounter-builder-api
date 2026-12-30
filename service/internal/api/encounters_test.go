@@ -992,7 +992,72 @@ func TestRelease_ToAPartyHandedToAnotherGM(t *testing.T) {
 			if p := getEnc(t, g, enc.ID).ReleasePush; c.rel.calls != 1 || p == nil || p.Error != "" || p.LedgerID == "" {
 				t.Fatalf("retry as the GM: %d calls, release_push = %+v", c.rel.calls, p)
 			}
+
+			// It arrived. A stale tab's retry, even by a GM who has lost the party, keeps the receipt.
+			h.cfg.Games = c.games
+			do(t, g.me, http.MethodPost, g.runEnc+"/"+enc.ID+"/release/retry", "")
+			if p := getEnc(t, g, enc.ID).ReleasePush; c.rel.calls != 1 || p == nil || p.LedgerID == "" || p.Error != "" {
+				t.Fatalf("retry after it arrived: %d calls, release_push = %+v", c.rel.calls, p)
+			}
 		})
+	}
+}
+
+// Parties lets-roll doesn't know as a game: party-treasure says who GMs them.
+func TestRelease_ToAPartyTreasureParty(t *testing.T) {
+	for name, rel := range map[string]*stubReleaser{
+		"their own":               {gmAm: "true"},
+		"adopted into their game": {gmGame: "g2"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, _ := newHandler(t, true, 0)
+			h.cfg.PartyTreasure = rel
+			g := newGame(t, h)
+			rec := do(t, g.me, http.MethodPost, g.enc, lootContent)
+			var enc model.Encounter
+			_ = json.Unmarshal(rec.Body.Bytes(), &enc)
+			closeOut(t, h, enc.ID)
+			h.cfg.Games = &stubGames{games: []letsroll.Game{{ID: json.RawMessage(`"g2"`), AmGM: true}}} // not g1
+			do(t, g.me, http.MethodPost, g.runEnc+"/"+enc.ID+"/release", "")
+			if p := getEnc(t, g, enc.ID).ReleasePush; rel.calls != 1 || p == nil || p.LedgerID == "" || p.Error != "" {
+				t.Fatalf("%d calls, release_push = %+v", rel.calls, p)
+			}
+		})
+	}
+}
+
+// slowReleaser answers only when the push has run out of time.
+type slowReleaser struct{ stubReleaser }
+
+func (s *slowReleaser) PushRelease(ctx context.Context, _ string, _ partytreasure.ReleaseInput) (partytreasure.Receipt, error) {
+	<-ctx.Done()
+	return partytreasure.Receipt{}, ctx.Err()
+}
+
+// ctxStore refuses a write on a dead ctx, as DynamoDB's client does.
+type ctxStore struct{ *memDynamo }
+
+func (s ctxStore) PutItem(ctx context.Context, in *dynamodb.PutItemInput, o ...func(*dynamodb.Options)) (*dynamodb.PutItemOutput, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return s.memDynamo.PutItem(ctx, in, o...)
+}
+
+func TestRelease_APushOutOfTimeSavesItsError(t *testing.T) {
+	defer func(d time.Duration) { pushTimeout = d }(pushTimeout)
+	pushTimeout = 20 * time.Millisecond
+	h, mem := newHandler(t, true, 0)
+	h.cfg.PartyTreasure = &slowReleaser{}
+	g := newGame(t, h)
+	rec := do(t, g.me, http.MethodPost, g.enc, lootContent)
+	var enc model.Encounter
+	_ = json.Unmarshal(rec.Body.Bytes(), &enc)
+	closeOut(t, h, enc.ID)
+	h.cfg.Store = store.NewCompat(ctxStore{mem}, "t")
+	do(t, g.me, http.MethodPost, g.runEnc+"/"+enc.ID+"/release", "")
+	if p := getEnc(t, g, enc.ID).ReleasePush; p == nil || p.Error == "" {
+		t.Fatalf("release_push = %+v, want the timeout saved", p)
 	}
 }
 

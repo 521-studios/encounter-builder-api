@@ -179,6 +179,7 @@ func (h *handler) updateRun(w http.ResponseWriter, r *http.Request) {
 			// moved off that game: its pushes and releases are keyed as the game's.
 			def, err := h.cfg.Store.DefaultRun(r.Context(), run.LetsRollGameID)
 			if err != nil && !errors.Is(err, store.ErrNotFound) {
+				slog.ErrorContext(r.Context(), "load main run", "run", run.ID, "game", run.LetsRollGameID, "error", err)
 				writeJSON(w, http.StatusInternalServerError, errBody("could not save run"))
 				return
 			}
