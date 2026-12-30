@@ -15,17 +15,19 @@ import (
 type fakeItems struct {
 	d       store.PersonData
 	deleted bool
+	err     error
 }
 
 func (f *fakeItems) PersonData(context.Context, string) (store.PersonData, error) { return f.d, nil }
 func (f *fakeItems) DeletePersonItems(context.Context, store.PersonData) error {
 	f.deleted = true
-	return nil
+	return f.err
 }
 
 type fakeImages struct {
-	keys []string
-	err  error
+	keys    []string
+	err     error
+	listErr error
 }
 
 func (f *fakeImages) List(_ context.Context, prefix string) ([]string, error) {
@@ -35,7 +37,7 @@ func (f *fakeImages) List(_ context.Context, prefix string) ([]string, error) {
 			out = append(out, k)
 		}
 	}
-	return out, nil
+	return out, f.listErr
 }
 
 func (f *fakeImages) Delete(_ context.Context, key string) error {
@@ -88,6 +90,19 @@ func TestRun(t *testing.T) {
 	img.err = errors.New("denied")
 	if err := run(ctx, &out, &errOut, st, img, "4", true); err == nil || st.deleted {
 		t.Errorf("an image that stays must keep the items that lead to it: err = %v, items deleted = %v", err, st.deleted)
+	}
+
+	st, img = setup()
+	img.listErr = errors.New("denied")
+	if err := run(ctx, &out, &errOut, st, img, "4", true); err == nil || st.deleted {
+		t.Errorf("images not listed: err = %v, items deleted = %v", err, st.deleted)
+	}
+
+	st, img = setup()
+	st.err = errors.New("throttled")
+	errOut.Reset()
+	if err := run(ctx, &out, &errOut, st, img, "4", true); err == nil || errOut.Len() > 0 {
+		t.Errorf("a failed delete: err = %v, said %q", err, errOut.String())
 	}
 }
 

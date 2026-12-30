@@ -68,6 +68,10 @@ func TestForgetLeavesOnlyTheOtherPerson(t *testing.T) {
 
 	full := newFake()
 	seedPerson(t, New(full, "t"), "4", "1")
+	// Theirs, linked to the other person's game: that game's main run and old copy stay.
+	if err := New(full, "t").PutRun(ctx, model.Run{ID: "visitor", ModuleID: "m-4", GMSub: "4", LetsRollGameID: "12"}); err != nil {
+		t.Fatal(err)
+	}
 	n := len(full.items)
 	maps.Copy(full.items, other.items)
 
