@@ -1,12 +1,14 @@
 package api
 
 import (
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/521studios/encounter-builder-api/internal/auth"
 	"github.com/521studios/encounter-builder-api/internal/model"
+	"github.com/521studios/encounter-builder-api/internal/store"
 )
 
 // Modules (oxgu.1): a GM's authored content, owned by their sub, with no lets-roll
@@ -92,11 +94,23 @@ func (h *handler) deleteModule(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	err := h.cfg.Store.DeleteModule(r.Context(), m)
+	// Images go before the module, which is all that says whose they are, so a failure
+	// can be tried again; but not while a run still shows them.
+	runs, err := h.cfg.Store.ListModuleRuns(r.Context(), m.ID)
+	if err == nil && len(runs) > 0 {
+		err = &store.ErrInUse{Runs: runs}
+	}
+	if err == nil {
+		err = h.deleteModuleImages(r.Context(), m.ID)
+	}
+	if err == nil {
+		err = h.cfg.Store.DeleteModule(r.Context(), m)
+	}
 	if writeInUse(w, err, "runs still use this module; their play history keeps it") {
 		return
 	}
 	if err != nil {
+		slog.ErrorContext(r.Context(), "delete module", "module", m.ID, "error", err)
 		writeJSON(w, http.StatusInternalServerError, errBody("could not delete module"))
 		return
 	}

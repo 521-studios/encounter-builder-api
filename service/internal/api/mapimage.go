@@ -20,6 +20,8 @@ type MapStore interface {
 	ContentType(ctx context.Context, key string) (string, error)
 	ClearPending(ctx context.Context, key string) error
 	Put(ctx context.Context, key, contentType string, body []byte) error
+	List(ctx context.Context, prefix string) ([]string, error)
+	Delete(ctx context.Context, key string) error
 }
 
 var mapImageExt = map[string]string{"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}
@@ -148,10 +150,29 @@ func (h *handler) applyMapImage(w http.ResponseWriter, r *http.Request, cur **mo
 		return false
 	}
 	// ponytail: a replaced or removed image's old object stays in the bucket (and so
-	// does a deleted chapter's or encounter's). Add a DeleteObject here and in the
-	// delete handlers if storage cost ever matters.
+	// does a deleted chapter's or encounter's) until its module is deleted. Delete it
+	// here and in those handlers if storage cost ever matters.
 	*cur = &img
 	return true
+}
+
+// deleteModuleImages deletes every image under the module's prefix (t72cl).
+// ponytail: one call each inside the Lambda's 30 s; a module with more than that
+// takes a second try, which carries on where this one stopped.
+func (h *handler) deleteModuleImages(ctx context.Context, moduleID string) error {
+	if h.cfg.Maps == nil {
+		return nil
+	}
+	keys, err := h.cfg.Maps.List(ctx, "maps/"+moduleID+"/")
+	if err != nil {
+		return fmt.Errorf("list images: %w", err)
+	}
+	for _, k := range keys {
+		if err := h.cfg.Maps.Delete(ctx, k); err != nil {
+			return fmt.Errorf("delete image %s: %w", k, err)
+		}
+	}
+	return nil
 }
 
 // keepUpload checks that a newly referenced upload exists with an image content type

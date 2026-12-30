@@ -41,14 +41,31 @@ func seedPerson(t *testing.T, st *Store, sub, game string) {
 	must(st.putPayload(ctx, key(campaignPK(game), settingsSK), model.CampaignSettings{}))
 }
 
-// flakyDelete fails once left deletes have gone through.
+// flakyDelete fails one delete, after left have gone through, so a swallowed error shows.
 type flakyDelete struct {
 	*fakeDynamo
-	left int
+	left      int
+	failQuery bool
+	failTx    bool
+}
+
+func (f *flakyDelete) TransactWriteItems(ctx context.Context, in *dynamodb.TransactWriteItemsInput, o ...func(*dynamodb.Options)) (*dynamodb.TransactWriteItemsOutput, error) {
+	if f.failTx {
+		return nil, errors.New("throttled")
+	}
+	return f.fakeDynamo.TransactWriteItems(ctx, in, o...)
+}
+
+func (f *flakyDelete) Query(ctx context.Context, in *dynamodb.QueryInput, o ...func(*dynamodb.Options)) (*dynamodb.QueryOutput, error) {
+	if f.failQuery {
+		return nil, errors.New("throttled")
+	}
+	return f.fakeDynamo.Query(ctx, in, o...)
 }
 
 func (f *flakyDelete) DeleteItem(ctx context.Context, in *dynamodb.DeleteItemInput, o ...func(*dynamodb.Options)) (*dynamodb.DeleteItemOutput, error) {
 	if f.left == 0 {
+		f.left = -1
 		return nil, errors.New("throttled")
 	}
 	f.left--

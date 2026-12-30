@@ -119,3 +119,44 @@ func TestUpdateRunMovesTheGamePointer(t *testing.T) {
 		t.Fatal("the game pointer didn't move with the link")
 	}
 }
+
+// t72cl: a delete that dies midway, wherever that is, leaves no run to release from
+// again, and what it leaves is still found as the GM's.
+func TestDeleteRunThatDiesMidwayIsStillFound(t *testing.T) {
+	ctx := context.Background()
+	run := model.Run{ID: "r1", ModuleID: "m1", GMSub: "u7", LetsRollGameID: "42"}
+	for fail := range 4 { // the sweep's list, either play state, or the GM's pointer
+		f := &flakyDelete{fakeDynamo: newFake(), left: fail - 1}
+		st := New(f, "t")
+		_ = st.PutRun(ctx, run)
+		_ = st.PutProgress(ctx, "r1", model.Progress{EncounterID: "e1", Status: model.StatusReleased})
+		_ = st.PutProgress(ctx, "r1", model.Progress{EncounterID: "e2"})
+		if fail == 0 {
+			f.failQuery = true
+		}
+		if err := st.DeleteRun(ctx, run); err == nil {
+			t.Fatalf("fail %d: a failed delete reported success", fail)
+		}
+		f.left, f.failQuery = -1, false
+		if _, err := st.GetRun(ctx, "r1"); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("fail %d: the run is still there: %v", fail, err)
+		}
+		d, err := st.PersonData(ctx, "u7")
+		if err != nil || len(d.Items) != len(f.items) {
+			t.Fatalf("fail %d: found %d of the %d items left, err %v", fail, len(d.Items), len(f.items), err)
+		}
+	}
+	f := &flakyDelete{fakeDynamo: newFake(), left: -1}
+	st := New(f, "t")
+	_ = st.PutRun(ctx, run)
+	_ = st.PutProgress(ctx, "r1", model.Progress{EncounterID: "e1"})
+	n := len(f.items)
+	f.failTx = true
+	if err := st.DeleteRun(ctx, run); err == nil || len(f.items) != n {
+		t.Fatalf("the run wouldn't go: err %v, %d of %d items left, want them all", err, len(f.items), n)
+	}
+	f.failTx = false
+	if err := st.DeleteRun(ctx, run); err != nil || len(f.items) != 0 {
+		t.Fatalf("delete: %v, left %v", err, f.items)
+	}
+}

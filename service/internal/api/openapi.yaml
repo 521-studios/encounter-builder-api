@@ -139,7 +139,10 @@ paths:
     delete:
       tags: [modules]
       summary: Delete a module and its content
-      description: Refused while any run of it exists (runs hold play history); delete those runs first.
+      description: |
+        Refused while any run of it exists (runs hold play history); delete those runs first.
+        Its images go too, so a creature already sent to Let's Roll loses its picture there.
+        After a 500, send it again.
       x-scopes: [eb.write]
       responses:
         "204": { description: Deleted }

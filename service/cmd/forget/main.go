@@ -11,7 +11,8 @@
 // Before -delete: the person's account in auth-service is gone, 15 minutes have passed (their
 // last token has expired), and, in production, Devon has said yes. What they released to
 // Party Treasure or sent to Let's Roll is deleted there. Images of a module they deleted
-// in the app earlier can't be found: nothing says whose they were.
+// in the app before that deleted its images too (t72cl) can't be found: nothing says whose
+// they were. Production had none.
 package main
 
 import (

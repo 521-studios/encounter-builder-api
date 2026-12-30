@@ -30,6 +30,7 @@ type memDynamo struct {
 	// afterGet, when set, runs once after the next GetItem: a write that lands
 	// between a handler's load and its Put.
 	afterGet func()
+	queryErr error
 }
 
 func newMem() *memDynamo {
@@ -105,6 +106,9 @@ func (m *memDynamo) DeleteItem(_ context.Context, in *dynamodb.DeleteItemInput, 
 	return &dynamodb.DeleteItemOutput{}, nil
 }
 func (m *memDynamo) Query(_ context.Context, in *dynamodb.QueryInput, _ ...func(*dynamodb.Options)) (*dynamodb.QueryOutput, error) {
+	if m.queryErr != nil {
+		return nil, m.queryErr
+	}
 	pk := av(in.ExpressionAttributeValues[":pk"])
 	prefix := av(in.ExpressionAttributeValues[":sk"])
 	var out []map[string]types.AttributeValue

@@ -119,13 +119,15 @@ data "aws_iam_policy_document" "maps" {
   statement {
     # PutObject + PutObjectTagging sign the presigned POST (which sets the tag).
     # GetObject backs HeadObject. PutObjectTagging also clears the tag on save.
-    actions   = ["s3:PutObject", "s3:PutObjectTagging", "s3:GetObject"]
+    # DeleteObject: a deleted module's images go with it.
+    actions   = ["s3:PutObject", "s3:PutObjectTagging", "s3:GetObject", "s3:DeleteObject"]
     resources = ["${aws_s3_bucket.maps.arn}/maps/*"]
   }
   statement {
     # Without ListBucket, S3 answers HeadObject on a missing key with 403, not 404,
     # so "not uploaded" would look like an S3 failure. No s3:prefix condition:
     # HeadObject carries no prefix, so one would deny the very call this is for.
+    # Deleting a module lists its images with it too.
     actions   = ["s3:ListBucket"]
     resources = [aws_s3_bucket.maps.arn]
   }
