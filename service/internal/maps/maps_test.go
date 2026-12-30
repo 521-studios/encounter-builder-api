@@ -136,3 +136,35 @@ func TestClearPending_SendsAnEmptyTagSet(t *testing.T) {
 		t.Fatalf("tagging body = %q, want an empty TagSet", *tagging)
 	}
 }
+
+func TestListPagesAndDelete(t *testing.T) {
+	var deleted string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodDelete {
+			deleted = r.URL.Path
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if got := r.URL.Query().Get("prefix"); got != "maps/1/" {
+			t.Errorf("prefix = %q", got)
+		}
+		w.Header().Set("Content-Type", "application/xml")
+		if r.URL.Query().Get("continuation-token") == "" {
+			_, _ = io.WriteString(w, `<ListBucketResult><IsTruncated>true</IsTruncated><NextContinuationToken>n</NextContinuationToken><Contents><Key>maps/1/a</Key></Contents></ListBucketResult>`)
+			return
+		}
+		_, _ = io.WriteString(w, `<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>maps/1/b</Key></Contents></ListBucketResult>`)
+	}))
+	defer srv.Close()
+	st := New(s3.New(s3.Options{
+		Region: "us-east-2", BaseEndpoint: aws.String(srv.URL), UsePathStyle: true,
+		Credentials: credentials.NewStaticCredentialsProvider("AKID", "SECRET", ""),
+	}), "b")
+	keys, err := st.List(context.Background(), "maps/1/")
+	if err != nil || strings.Join(keys, " ") != "maps/1/a maps/1/b" {
+		t.Fatalf("keys = %v, %v", keys, err)
+	}
+	if err := st.Delete(context.Background(), "maps/1/a"); err != nil || deleted != "/b/maps/1/a" {
+		t.Fatalf("deleted %q, %v", deleted, err)
+	}
+}

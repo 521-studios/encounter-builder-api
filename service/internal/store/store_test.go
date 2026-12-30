@@ -109,7 +109,10 @@ func (f *fakeDynamo) DeleteItem(_ context.Context, in *dynamodb.DeleteItemInput,
 
 func (f *fakeDynamo) Query(_ context.Context, in *dynamodb.QueryInput, _ ...func(*dynamodb.Options)) (*dynamodb.QueryOutput, error) {
 	pk := s(in.ExpressionAttributeValues[":pk"])
-	skPrefix := s(in.ExpressionAttributeValues[":sk"])
+	skPrefix := ""
+	if v := in.ExpressionAttributeValues[":sk"]; v != nil {
+		skPrefix = s(v)
+	}
 	var out []map[string]types.AttributeValue
 	for _, item := range f.items {
 		if s(item["pk"]) == pk && strings.HasPrefix(s(item["sk"]), skPrefix) {
