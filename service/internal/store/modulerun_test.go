@@ -146,10 +146,16 @@ func TestDeleteRunThatDiesMidwayIsStillFound(t *testing.T) {
 			t.Fatalf("fail %d: found %d of the %d items left, err %v", fail, len(d.Items), len(f.items), err)
 		}
 	}
-	f := newFake()
+	f := &flakyDelete{fakeDynamo: newFake(), left: -1}
 	st := New(f, "t")
 	_ = st.PutRun(ctx, run)
 	_ = st.PutProgress(ctx, "r1", model.Progress{EncounterID: "e1"})
+	n := len(f.items)
+	f.failTx = true
+	if err := st.DeleteRun(ctx, run); err == nil || len(f.items) != n {
+		t.Fatalf("the run wouldn't go: err %v, %d of %d items left, want them all", err, len(f.items), n)
+	}
+	f.failTx = false
 	if err := st.DeleteRun(ctx, run); err != nil || len(f.items) != 0 {
 		t.Fatalf("delete: %v, left %v", err, f.items)
 	}
