@@ -145,7 +145,7 @@ func pullRows(e model.Encounter) (rows []pullRow, n int) {
 			n += count
 			row := pullRow{EntryID: m.Ref.EntryID, GameID: m.Ref.GameID, Nickname: m.Nickname, Adjustment: m.Adjustment, Count: count}
 			if row.EntryID == "" && row.GameID == "" { // changed or custom: its own name, and what it's built from
-				row.Name, row.Adjustment = m.RowName(), "" // no name: the base's ids still name it. A push ignores elite/weak on these
+				row.Name, row.Adjustment = m.RowName(), "" // a push ignores elite/weak on these
 				if b := m.Ref.Base; b != nil {
 					row.EntryID, row.GameID = b.EntryID, b.GameID
 				}
