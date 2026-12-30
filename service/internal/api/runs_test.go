@@ -313,7 +313,7 @@ func TestRuns_LinkStubParty(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, _ := newHandler(t, true, 0)
-			h.cfg.LetsRoll = letsroll.New(lr.URL)
+			h.cfg.Games = letsroll.New(lr.URL)
 			if tc.pt != nil {
 				h.cfg.PartyTreasure = tc.pt
 			}

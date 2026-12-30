@@ -196,8 +196,8 @@ resource "aws_iam_role_policy" "party_treasure_invoke" {
 
 # we5k.2.6: EB's own client credentials for the auth service, written by
 # 521-auth's client registration (auth-service/<env>/clients/<client_id>).
-# Read only after the issuer flips (see internal/api/config.go); granting it now
-# changes nothing. Secrets Manager appends a random 6-char suffix to the ARN.
+# Read for the combat push and for MEMBERSHIP (see
+# internal/api/config.go). Secrets Manager appends a random 6-char suffix to the ARN.
 data "aws_caller_identity" "current" {}
 data "aws_region" "current" {}
 
@@ -268,6 +268,7 @@ resource "aws_lambda_function" "api" {
       PARTY_TREASURE_URL    = data.terraform_remote_state.party_treasure.outputs.lambda_function_url
       MAPS_BUCKET           = aws_s3_bucket.maps.id
       LETS_ROLL_COMBAT_PUSH = var.lets_roll_combat_push
+      MEMBERSHIP            = var.membership
     }
   }
 

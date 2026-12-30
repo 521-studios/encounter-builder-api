@@ -20,7 +20,7 @@ func TestFetchGame_ForwardsBearerAndParsesGM(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	g, err := New(srv.URL).FetchGame(context.Background(), "tok-abc", "3")
+	g, err := New(srv.URL).FetchGame(context.Background(), User{Bearer: "tok-abc"}, "3")
 	if err != nil {
 		t.Fatalf("FetchGame: %v", err)
 	}
@@ -43,7 +43,7 @@ func TestFetchGame_ForbiddenAndNotFoundCollapse(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(code)
 		}))
-		_, err := New(srv.URL).FetchGame(context.Background(), "t", "g1")
+		_, err := New(srv.URL).FetchGame(context.Background(), User{Bearer: "t"}, "g1")
 		if !errors.Is(err, ErrForbidden) || errors.Is(err, ErrNotFound) != (code == http.StatusNotFound) {
 			t.Fatalf("status %d: err = %v, want ErrForbidden (ErrNotFound only for 404)", code, err)
 		}
@@ -56,7 +56,7 @@ func TestFetchGame_UnexpectedStatusErrors(t *testing.T) {
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	defer srv.Close()
-	if _, err := New(srv.URL).FetchGame(context.Background(), "t", "g1"); err == nil || err == ErrForbidden {
+	if _, err := New(srv.URL).FetchGame(context.Background(), User{Bearer: "t"}, "g1"); err == nil || err == ErrForbidden {
 		t.Fatalf("err = %v, want a non-forbidden error", err)
 	}
 }
@@ -69,11 +69,38 @@ func TestFetchGame_AnotherGameIsNotFound(t *testing.T) {
 	}))
 	defer srv.Close()
 	for _, id := range []string{"01MA3F3A8ZSJMMQEZ95VK9XZZH", "1abc", "01", " 1"} {
-		if _, err := New(srv.URL).FetchGame(context.Background(), "t", id); !errors.Is(err, ErrNotFound) {
+		if _, err := New(srv.URL).FetchGame(context.Background(), User{Bearer: "t"}, id); !errors.Is(err, ErrNotFound) {
 			t.Fatalf("%q: err = %v, want ErrNotFound", id, err)
 		}
 	}
-	if g, err := New(srv.URL).FetchGame(context.Background(), "t", "1"); err != nil || !g.AmGM {
+	if g, err := New(srv.URL).FetchGame(context.Background(), User{Bearer: "t"}, "1"); err != nil || !g.AmGM {
 		t.Fatalf("game 1 itself: %+v %v", g, err)
+	}
+}
+
+func TestListGames(t *testing.T) {
+	status, body := http.StatusOK, `[{"id":3,"name":"Vaults","am_gm":true}]`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/games" || r.Header.Get("Authorization") != "Bearer t" {
+			t.Errorf("asked %s %v", r.URL, r.Header)
+		}
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(body))
+	}))
+	defer srv.Close()
+	if gs, err := New(srv.URL).ListGames(context.Background(), User{Bearer: "t"}); err != nil || len(gs) != 1 || gs[0].Key() != "3" || !gs[0].AmGM {
+		t.Fatalf("games = %+v, %v", gs, err)
+	}
+	status = http.StatusUnauthorized
+	if _, err := New(srv.URL).ListGames(context.Background(), User{Bearer: "t"}); err == nil {
+		t.Fatal("401: want an error")
+	}
+	status, body = http.StatusOK, "<html>"
+	if _, err := New(srv.URL).ListGames(context.Background(), User{Bearer: "t"}); err == nil {
+		t.Fatal("not JSON: want an error")
+	}
+	srv.Close()
+	if _, err := New(srv.URL).ListGames(context.Background(), User{Bearer: "t"}); err == nil {
+		t.Fatal("unreachable: want an error")
 	}
 }
