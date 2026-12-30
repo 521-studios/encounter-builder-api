@@ -949,6 +949,118 @@ func TestRelease_PushFailureStillSucceeds(t *testing.T) {
 	}
 }
 
+// 1wp3x: whoever GMs the party now decides, not who did when the run was linked. The room
+// is released, nothing is sent, and after linking a party of their own a retry sends it.
+func TestRelease_ToAPartyHandedToAnotherGM(t *testing.T) {
+	for name, c := range map[string]struct {
+		games GameSource
+		rel   stubReleaser
+		says  string
+	}{
+		"another GM's game":       {games: &stubGames{games: []letsroll.Game{{ID: json.RawMessage(`"g1"`)}}}, says: "no longer GM"},
+		"no longer in the game":   {games: &stubGames{}, says: "no longer GM"},
+		"the check fails":         {games: letsroll.New("http://127.0.0.1:1"), says: "could not check"},
+		"the party's check fails": {games: &stubGames{}, rel: stubReleaser{gmErr: errBoom}, says: "could not check"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, _ := newHandler(t, true, 0)
+			h.cfg.PartyTreasure = &c.rel
+			g := newGame(t, h)
+			rec := do(t, g.me, http.MethodPost, g.enc, lootContent)
+			var enc model.Encounter
+			_ = json.Unmarshal(rec.Body.Bytes(), &enc)
+			closeOut(t, h, enc.ID)
+			theirs := h.cfg.Games
+			h.cfg.Games = c.games
+
+			for _, path := range []string{"/release", "/release/retry"} {
+				rec := do(t, g.me, http.MethodPost, g.runEnc+"/"+enc.ID+path, "")
+				got := getEnc(t, g, enc.ID)
+				if rec.Code != http.StatusOK || got.Status != model.StatusReleased {
+					t.Fatalf("%s = %d %s, status %q", path, rec.Code, rec.Body, got.Status)
+				}
+				if p := got.ReleasePush; p == nil || p.LedgerID != "" || !strings.Contains(p.Error, c.says) {
+					t.Fatalf("%s: release_push = %+v, want an error with %q", path, p, c.says)
+				}
+			}
+			if c.rel.calls != 0 {
+				t.Fatalf("sent %d times to a party they don't GM", c.rel.calls)
+			}
+
+			h.cfg.Games = theirs
+			do(t, g.me, http.MethodPost, g.runEnc+"/"+enc.ID+"/release/retry", "")
+			if p := getEnc(t, g, enc.ID).ReleasePush; c.rel.calls != 1 || p == nil || p.Error != "" || p.LedgerID == "" {
+				t.Fatalf("retry as the GM: %d calls, release_push = %+v", c.rel.calls, p)
+			}
+
+			// It arrived. A stale tab's retry, even by a GM who has lost the party, keeps the receipt.
+			h.cfg.Games = c.games
+			do(t, g.me, http.MethodPost, g.runEnc+"/"+enc.ID+"/release/retry", "")
+			if p := getEnc(t, g, enc.ID).ReleasePush; c.rel.calls != 1 || p == nil || p.LedgerID == "" || p.Error != "" {
+				t.Fatalf("retry after it arrived: %d calls, release_push = %+v", c.rel.calls, p)
+			}
+		})
+	}
+}
+
+// Parties lets-roll doesn't know as a game: party-treasure says who GMs them.
+func TestRelease_ToAPartyTreasureParty(t *testing.T) {
+	for name, rel := range map[string]*stubReleaser{
+		"their own":               {gmAm: "true"},
+		"adopted into their game": {gmGame: "g2"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, _ := newHandler(t, true, 0)
+			h.cfg.PartyTreasure = rel
+			g := newGame(t, h)
+			rec := do(t, g.me, http.MethodPost, g.enc, lootContent)
+			var enc model.Encounter
+			_ = json.Unmarshal(rec.Body.Bytes(), &enc)
+			closeOut(t, h, enc.ID)
+			h.cfg.Games = &stubGames{games: []letsroll.Game{{ID: json.RawMessage(`"g2"`), AmGM: true}}} // not g1
+			do(t, g.me, http.MethodPost, g.runEnc+"/"+enc.ID+"/release", "")
+			if p := getEnc(t, g, enc.ID).ReleasePush; rel.calls != 1 || p == nil || p.LedgerID == "" || p.Error != "" {
+				t.Fatalf("%d calls, release_push = %+v", rel.calls, p)
+			}
+		})
+	}
+}
+
+// slowReleaser answers only when the push has run out of time.
+type slowReleaser struct{ stubReleaser }
+
+func (s *slowReleaser) PushRelease(ctx context.Context, _ string, _ partytreasure.ReleaseInput) (partytreasure.Receipt, error) {
+	<-ctx.Done()
+	return partytreasure.Receipt{}, ctx.Err()
+}
+
+// ctxStore refuses a write on a dead ctx, as DynamoDB's client does.
+type ctxStore struct{ *memDynamo }
+
+func (s ctxStore) PutItem(ctx context.Context, in *dynamodb.PutItemInput, o ...func(*dynamodb.Options)) (*dynamodb.PutItemOutput, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return s.memDynamo.PutItem(ctx, in, o...)
+}
+
+func TestRelease_APushOutOfTimeSavesItsError(t *testing.T) {
+	defer func(d time.Duration) { pushTimeout = d }(pushTimeout)
+	pushTimeout = 20 * time.Millisecond
+	h, mem := newHandler(t, true, 0)
+	h.cfg.PartyTreasure = &slowReleaser{}
+	g := newGame(t, h)
+	rec := do(t, g.me, http.MethodPost, g.enc, lootContent)
+	var enc model.Encounter
+	_ = json.Unmarshal(rec.Body.Bytes(), &enc)
+	closeOut(t, h, enc.ID)
+	h.cfg.Store = store.NewCompat(ctxStore{mem}, "t")
+	do(t, g.me, http.MethodPost, g.runEnc+"/"+enc.ID+"/release", "")
+	if p := getEnc(t, g, enc.ID).ReleasePush; p == nil || p.Error == "" {
+		t.Fatalf("release_push = %+v, want the timeout saved", p)
+	}
+}
+
 // Retry after a failed push re-sends with the SAME client_ulid and replaces the
 // stored error with the receipt.
 func TestRetryReleasePush_ReplacesErrorWithReceipt(t *testing.T) {
@@ -1027,7 +1139,7 @@ func routed(t *testing.T, ctx context.Context, g game, id string) *http.Request 
 // A client that hangs up mid-retry still gets its push and receipt recorded:
 // the push runs detached from the request context.
 func TestRetryReleasePush_SurvivesCancelledRequest(t *testing.T) {
-	h, _ := newHandler(t, true, 0)
+	h, mem := newHandler(t, true, 0)
 	rel := &stubReleaser{err: errBoom}
 	h.cfg.PartyTreasure = rel
 	g := newGame(t, h)
@@ -1040,6 +1152,7 @@ func TestRetryReleasePush_SurvivesCancelledRequest(t *testing.T) {
 	do(t, router, http.MethodPost, g.runEnc+"/"+enc.ID+"/release", "")
 
 	rel.err = nil
+	h.cfg.Store = store.NewCompat(ctxStore{mem}, "t")
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	h.retryReleasePush(httptest.NewRecorder(), routed(t, ctx, g, enc.ID))

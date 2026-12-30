@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"github.com/521studios/encounter-builder-api/internal/letsroll"
 	"github.com/521studios/encounter-builder-api/internal/model"
 	"github.com/521studios/encounter-builder-api/internal/store"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 )
 
 // newRun makes a module with one encounter (A1) as u7 and starts a run of it.
@@ -392,5 +394,27 @@ func TestRuns_DeleteRefusesAGamesMainRun(t *testing.T) {
 	}
 	if rec := do(t, g.me, http.MethodGet, "/api/app/runs/"+g.runID, ""); rec.Code != http.StatusOK {
 		t.Fatalf("main run after refused delete = %d", rec.Code)
+	}
+}
+
+// noDefault fails only the read of a game's DEFAULT.
+type noDefault struct{ *memDynamo }
+
+func (n noDefault) GetItem(ctx context.Context, in *dynamodb.GetItemInput, o ...func(*dynamodb.Options)) (*dynamodb.GetItemOutput, error) {
+	if av(in.Key["sk"]) == "DEFAULT" {
+		return nil, errBoom
+	}
+	return n.memDynamo.GetItem(ctx, in, o...)
+}
+
+func TestRuns_UnlinkNeedsToKnowTheMainRun(t *testing.T) {
+	h, mem := newHandler(t, true, 0)
+	g := newGame(t, h)
+	h.cfg.Store = store.NewCompat(noDefault{mem}, "t")
+	if rec := do(t, g.me, http.MethodPut, "/api/app/runs/"+g.runID, `{"lets_roll_game_id":""}`); rec.Code != http.StatusInternalServerError {
+		t.Fatalf("unlink = %d %s, want 500", rec.Code, rec.Body)
+	}
+	if r, err := h.cfg.Store.GetRun(context.Background(), g.runID); err != nil || r.LetsRollGameID != "g1" {
+		t.Fatalf("run = %+v, %v, want it still linked", r, err)
 	}
 }

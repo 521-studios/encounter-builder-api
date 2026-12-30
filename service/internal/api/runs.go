@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -176,7 +177,13 @@ func (h *handler) updateRun(w http.ResponseWriter, r *http.Request) {
 		if run.LetsRollGameID != "" {
 			// A game's main run (its DEFAULT, from the CAMPAIGN# migration) can't be
 			// moved off that game: its pushes and releases are keyed as the game's.
-			if def, err := h.cfg.Store.DefaultRun(r.Context(), run.LetsRollGameID); err == nil && def == run.ID {
+			def, err := h.cfg.Store.DefaultRun(r.Context(), run.LetsRollGameID)
+			if err != nil && !errors.Is(err, store.ErrNotFound) {
+				slog.ErrorContext(r.Context(), "load main run", "run", run.ID, "game", run.LetsRollGameID, "error", err)
+				writeJSON(w, http.StatusInternalServerError, errBody("could not save run"))
+				return
+			}
+			if def == run.ID {
 				writeJSON(w, http.StatusConflict, errBody("this run is its Let's Roll game's campaign; it stays linked to that game"))
 				return
 			}
@@ -233,54 +240,74 @@ func (h *handler) deleteRun(w http.ResponseWriter, r *http.Request) {
 // (game-keyed parties), or, when lets-roll doesn't know the id, a party-treasure
 // stub party that party-treasure says they GM (zgky). A stub adopted into a
 // lets-roll game is checked as that game and stored as its id (party-treasure's
-// release route follows it to the party). It is the only guard against
-// releasing into someone else's party. "" unlinks and needs no check.
+// release route follows it to the party). "" unlinks and needs no check.
 func (h *handler) checkParty(w http.ResponseWriter, r *http.Request, partyID string) (string, bool) {
-	if partyID == "" {
-		return "", true
+	party, refused := h.gmParty(r.Context(), partyID)
+	if refused != nil {
+		writeJSON(w, refused.status, errBody(refused.msg))
+		return "", false
 	}
-	ctx := r.Context()
+	return party, true
+}
+
+// refusal is why a caller can't use a game or party: a 403 if they don't GM it, a 502 if
+// it couldn't be checked.
+type refusal struct {
+	status int
+	msg    string
+}
+
+// gmParty is checkParty's check. Party-treasure takes a release from us without asking who
+// GMs the party, so this is the only guard against releasing into someone else's:
+// pushRelease asks again, as the GM may have changed since the run was linked (1wp3x).
+func (h *handler) gmParty(ctx context.Context, partyID string) (string, *refusal) {
+	if partyID == "" {
+		return "", nil
+	}
 	game, err := h.cfg.Games.FetchGame(ctx, caller(ctx), partyID)
 	switch {
 	case err == nil && game.AmGM:
-		return partyID, true
+		return partyID, nil
 	case errors.Is(err, letsroll.ErrNotFound) && h.cfg.PartyTreasure != nil && auth.Subject(ctx) != "":
 		am, gameID, err := h.cfg.PartyTreasure.PartyGM(ctx, partyID, auth.Subject(ctx))
 		if err != nil {
-			slog.ErrorContext(ctx, "link run: party-treasure check failed", "party", partyID, "error", err)
-			writeJSON(w, http.StatusBadGateway, errBody("could not check the party"))
-			return "", false
+			slog.ErrorContext(ctx, "party-treasure GM check failed", "party", partyID, "error", err)
+			return "", &refusal{http.StatusBadGateway, "could not check the party"}
 		}
 		if gameID != "" {
-			return gameID, h.checkGM(w, r, gameID)
+			return gameID, h.gmGame(ctx, gameID)
 		}
 		if am {
-			return partyID, true
+			return partyID, nil
 		}
 	case err != nil && !errors.Is(err, letsroll.ErrForbidden):
-		slog.ErrorContext(ctx, "link run: lets-roll check failed", "party", partyID, "error", err)
-		writeJSON(w, http.StatusBadGateway, errBody("could not check the Let's Roll game"))
-		return "", false
+		slog.ErrorContext(ctx, "party's game check failed", "party", partyID, "error", err)
+		return "", &refusal{http.StatusBadGateway, "could not check the Let's Roll game"}
 	}
-	writeJSON(w, http.StatusForbidden, errBody("you can only link a party you GM"))
-	return "", false
+	return "", &refusal{http.StatusForbidden, "you can only link a party you GM"}
 }
 
 // checkGM answers false (having written the response) unless the caller GMs the
 // lets-roll game gameID. "" unlinks and needs no check.
 func (h *handler) checkGM(w http.ResponseWriter, r *http.Request, gameID string) bool {
-	if gameID == "" {
-		return true
-	}
-	game, err := h.cfg.Games.FetchGame(r.Context(), caller(r.Context()), gameID)
-	if errors.Is(err, letsroll.ErrForbidden) || (err == nil && !game.AmGM) {
-		writeJSON(w, http.StatusForbidden, errBody("you can only link a Let's Roll game you GM"))
-		return false
-	}
-	if err != nil {
-		slog.ErrorContext(r.Context(), "link run: lets-roll check failed", "game", gameID, "error", err)
-		writeJSON(w, http.StatusBadGateway, errBody("could not check the Let's Roll game"))
+	if refused := h.gmGame(r.Context(), gameID); refused != nil {
+		writeJSON(w, refused.status, errBody(refused.msg))
 		return false
 	}
 	return true
+}
+
+func (h *handler) gmGame(ctx context.Context, gameID string) *refusal {
+	if gameID == "" {
+		return nil
+	}
+	game, err := h.cfg.Games.FetchGame(ctx, caller(ctx), gameID)
+	if errors.Is(err, letsroll.ErrForbidden) || (err == nil && !game.AmGM) {
+		return &refusal{http.StatusForbidden, "you can only link a Let's Roll game you GM"}
+	}
+	if err != nil {
+		slog.ErrorContext(ctx, "game check failed", "game", gameID, "error", err)
+		return &refusal{http.StatusBadGateway, "could not check the Let's Roll game"}
+	}
+	return nil
 }
