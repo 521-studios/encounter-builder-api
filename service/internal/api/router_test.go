@@ -4,11 +4,13 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/521studios/encounter-builder-api/internal/auth"
 	"github.com/521studios/encounter-builder-api/internal/letsroll"
+	"github.com/521studios/encounter-builder-api/internal/lrident"
 	"github.com/521studios/encounter-builder-api/internal/store"
 	"github.com/go-chi/chi/v5"
 )
@@ -162,5 +164,43 @@ func TestRouter_KillReportsDispatchOnServiceToken(t *testing.T) {
 	r.ServeHTTP(rec, req)
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("bad service token: %d, want 401", rec.Code)
+	}
+}
+
+// Where the STS sign-in is on, it judges a call without a service token, and only that.
+func TestRouter_LetsRollCallerWithSTS(t *testing.T) {
+	keys := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"keys":[]}`))
+	}))
+	defer keys.Close()
+	v, err := auth.NewVerifier(context.Background(), auth.Config{Issuer: "https://issuer.test", JWKSURL: keys.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sts, err := lrident.New("arn:aws:iam::123456789012:role/lets-roll", "test", "us-east-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const bySTS, byToken = `{"error":"unauthorized"}`, "invalid service token"
+	for _, c := range []struct {
+		name, token, want string
+		service           *auth.Verifier
+	}{
+		{"both on, no token", "", bySTS, v},
+		{"both on, bad token", "not-a-jwt", byToken, v},
+		{"only STS, no token", "", bySTS, nil},
+		{"only STS, bad token", "not-a-jwt", bySTS, nil},
+	} {
+		cfg := Config{LetsRollIdentity: sts, Service: c.service, ServiceAudience: "encounter-builder-test-svc"}
+		h := cfg.letsRollCaller("eb:pull")(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Errorf("%s: admitted", c.name) }))
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		if c.token != "" {
+			req.Header.Set(auth.ServiceTokenHeader, c.token)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), c.want) {
+			t.Errorf("%s: %d %s, want 401 %s", c.name, rec.Code, rec.Body, c.want)
+		}
 	}
 }

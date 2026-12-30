@@ -88,8 +88,7 @@ func NewRouter(cfg Config) *chi.Mux {
 
 	// lets-roll's server-to-server calls (we5k.2.4): its service identity, never
 	// a user token, and only on these routes. It sends an auth-service service token
-	// with the route's scope; a call without one
-	// is a 503 (or judged by lrident, which no environment turns on).
+	// with the route's scope.
 	// Its picker lists a game's encounters and pulls one (we5k.2.2.1); its fights
 	// report kills. All keyed by game: a run linked to another game is a 404, so a
 	// copy left in the old game can't change it (t0bu8).
