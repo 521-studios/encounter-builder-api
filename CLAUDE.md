@@ -21,7 +21,7 @@ encounter-builder-api/
 Every non-health route requires a valid bearer access token minted by
 auth-service. `internal/auth` fetches the provider's JWKS (via OIDC
 discovery from `OIDC_ISSUER`), caches it, and verifies RS256 signature + `iss`
-+ `exp` + (optional) `aud` offline on the request path. The verified `sub` is on
++ `exp` + (optional) `aud` offline on the request path, and refuses an ID token (it has `azp`). The verified `sub` is on
 the request context (`auth.Subject(ctx)`). This is app-level authZ on top of the
 Function URL's AWS_IAM/CloudFront-OAC network gate.
 

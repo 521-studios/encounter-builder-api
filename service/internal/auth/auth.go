@@ -297,7 +297,16 @@ func (v *Verifier) verify(ctx context.Context, raw, audience string) (jwt.Token,
 	if audience != "" {
 		opts = append(opts, jwt.WithAudience(audience))
 	}
-	return jwt.ParseString(raw, opts...)
+	tok, err := jwt.ParseString(raw, opts...)
+	if err != nil {
+		return nil, err
+	}
+	// An ID token has the same iss, aud and key; only it has azp. It travels in the
+	// sign-out URL (id_token_hint), so it must not work as a bearer (29nkw).
+	if _, ok := tok.Get("azp"); ok {
+		return nil, errors.New("auth: an ID token is not a bearer token")
+	}
+	return tok, nil
 }
 
 // ServiceTokenHeader carries a service (client-credentials) token. User tokens
