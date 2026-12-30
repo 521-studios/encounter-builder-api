@@ -120,24 +120,37 @@ func TestUpdateRunMovesTheGamePointer(t *testing.T) {
 	}
 }
 
-// t72cl: a delete that dies in the play state leaves the run, so it can be tried again.
-func TestDeleteRunCanBeFinishedAfterAFailure(t *testing.T) {
+// t72cl: a delete that dies midway, wherever that is, leaves no run to release from
+// again, and what it leaves is still found as the GM's.
+func TestDeleteRunThatDiesMidwayIsStillFound(t *testing.T) {
 	ctx := context.Background()
-	f := &flakyDelete{fakeDynamo: newFake(), left: 1}
+	run := model.Run{ID: "r1", ModuleID: "m1", GMSub: "u7", LetsRollGameID: "42"}
+	for fail := range 4 { // the sweep's list, either play state, or the GM's pointer
+		f := &flakyDelete{fakeDynamo: newFake(), left: fail - 1}
+		st := New(f, "t")
+		_ = st.PutRun(ctx, run)
+		_ = st.PutProgress(ctx, "r1", model.Progress{EncounterID: "e1", Status: model.StatusReleased})
+		_ = st.PutProgress(ctx, "r1", model.Progress{EncounterID: "e2"})
+		if fail == 0 {
+			f.failQuery = true
+		}
+		if err := st.DeleteRun(ctx, run); err == nil {
+			t.Fatalf("fail %d: a failed delete reported success", fail)
+		}
+		f.left, f.failQuery = -1, false
+		if _, err := st.GetRun(ctx, "r1"); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("fail %d: the run is still there: %v", fail, err)
+		}
+		d, err := st.PersonData(ctx, "u7")
+		if err != nil || len(d.Items) != len(f.items) {
+			t.Fatalf("fail %d: found %d of the %d items left, err %v", fail, len(d.Items), len(f.items), err)
+		}
+	}
+	f := newFake()
 	st := New(f, "t")
-	run := model.Run{ID: "r1", ModuleID: "m1", GMSub: "u7"}
 	_ = st.PutRun(ctx, run)
-	for _, id := range []string{"e1", "e2"} {
-		_ = st.PutProgress(ctx, "r1", model.Progress{EncounterID: id})
-	}
-	if err := st.DeleteRun(ctx, run); err == nil {
-		t.Fatal("a failed delete reported success")
-	}
-	if _, err := st.GetRun(ctx, "r1"); err != nil || f.items["GM#u7\x00RUN#r1"] == nil {
-		t.Fatalf("the run went before its play state: %v", err)
-	}
-	f.left = -1
+	_ = st.PutProgress(ctx, "r1", model.Progress{EncounterID: "e1"})
 	if err := st.DeleteRun(ctx, run); err != nil || len(f.items) != 0 {
-		t.Fatalf("second try: %v, left %v", err, f.items)
+		t.Fatalf("delete: %v, left %v", err, f.items)
 	}
 }

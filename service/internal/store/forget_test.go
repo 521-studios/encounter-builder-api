@@ -44,7 +44,15 @@ func seedPerson(t *testing.T, st *Store, sub, game string) {
 // flakyDelete fails once left deletes have gone through.
 type flakyDelete struct {
 	*fakeDynamo
-	left int
+	left      int
+	failQuery bool
+}
+
+func (f *flakyDelete) Query(ctx context.Context, in *dynamodb.QueryInput, o ...func(*dynamodb.Options)) (*dynamodb.QueryOutput, error) {
+	if f.failQuery {
+		return nil, errors.New("throttled")
+	}
+	return f.fakeDynamo.Query(ctx, in, o...)
 }
 
 func (f *flakyDelete) DeleteItem(ctx context.Context, in *dynamodb.DeleteItemInput, o ...func(*dynamodb.Options)) (*dynamodb.DeleteItemOutput, error) {

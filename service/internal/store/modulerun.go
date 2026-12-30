@@ -186,19 +186,22 @@ func (s *Store) UpdateRun(ctx context.Context, old, r model.Run) error {
 	return s.transact(ctx, items...)
 }
 
-// DeleteRun removes a run: its play state (PROGRESS#, release receipts included)
-// first, then its META and every pointer to it (the GM's list, its module's runs,
-// its lets-roll game's) in one transaction. So one that dies midway leaves a run
-// that can be deleted again, not play state nothing leads to (t72cl). Loot already
-// released stays in party-treasure, and encounters already pushed stay in lets-roll.
+// DeleteRun removes a run. Its META and its module's and lets-roll game's pointers
+// go in one transaction, so it vanishes at once and can't release again with its
+// receipts gone; then its play state (PROGRESS#, release receipts included) is
+// swept. The GM's pointer goes last: if the sweep dies midway no route reaches what
+// is left, but PersonData still finds it (t72cl). Loot already released stays in
+// party-treasure, and encounters already pushed stay in lets-roll.
 func (s *Store) DeleteRun(ctx context.Context, r model.Run) error {
 	del := func(pk, sk string) types.TransactWriteItem {
 		return types.TransactWriteItem{Delete: &types.Delete{TableName: aws.String(s.table), Key: key(pk, sk)}}
 	}
-	tx := []types.TransactWriteItem{del(runPK(r.ID), metaSK), del(gmPK(r.GMSub), runSKPrefix+r.ID),
-		del(modulePK(r.ModuleID), runSKPrefix+r.ID)}
+	tx := []types.TransactWriteItem{del(runPK(r.ID), metaSK), del(modulePK(r.ModuleID), runSKPrefix+r.ID)}
 	if r.LetsRollGameID != "" {
 		tx = append(tx, del(lrGamePK(r.LetsRollGameID), runSKPrefix+r.ID))
+	}
+	if err := s.transact(ctx, tx...); err != nil {
+		return err
 	}
 	ids, err := s.listSKs(ctx, runPK(r.ID), progressSK)
 	if err != nil {
@@ -209,7 +212,7 @@ func (s *Store) DeleteRun(ctx context.Context, r model.Run) error {
 			return err
 		}
 	}
-	return s.transact(ctx, tx...)
+	return s.del(ctx, gmPK(r.GMSub), runSKPrefix+r.ID)
 }
 
 // GetRun returns a run's META, or ErrNotFound.

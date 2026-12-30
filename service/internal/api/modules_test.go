@@ -281,7 +281,7 @@ func TestModules_PrintedThreat(t *testing.T) {
 // t72cl: a module's images go with it, nobody else's do, and a delete S3 fails keeps the
 // module so it can be tried again.
 func TestModules_DeleteTakesItsImages(t *testing.T) {
-	h, _ := newHandler(t, true, 0)
+	h, mem := newHandler(t, true, 0)
 	fm := &fakeMaps{objects: map[string]string{}}
 	h.cfg.Maps = fm
 	me, m, _, run := newRun(t, h)
@@ -297,10 +297,13 @@ func TestModules_DeleteTakesItsImages(t *testing.T) {
 	if rec := do(t, me, http.MethodDelete, "/api/app/runs/"+run.ID, ""); rec.Code != http.StatusNoContent {
 		t.Fatalf("delete run = %d", rec.Code)
 	}
-	for _, f := range []*error{&fm.listErr, &fm.delErr} {
-		*f = errors.New("s3 down")
+	for _, f := range []*error{&mem.queryErr, &fm.listErr, &fm.delErr} {
+		*f = errors.New("down")
 		if rec := do(t, me, http.MethodDelete, path, ""); rec.Code != http.StatusInternalServerError {
-			t.Fatalf("S3 failing = %d, want 500", rec.Code)
+			t.Fatalf("a failing call = %d, want 500", rec.Code)
+		}
+		if len(fm.objects) != 3 {
+			t.Fatalf("a failed delete took images: %v", fm.objects)
 		}
 		*f = nil
 		if rec := do(t, me, http.MethodGet, path, ""); rec.Code != http.StatusOK {
