@@ -1139,7 +1139,7 @@ func routed(t *testing.T, ctx context.Context, g game, id string) *http.Request 
 // A client that hangs up mid-retry still gets its push and receipt recorded:
 // the push runs detached from the request context.
 func TestRetryReleasePush_SurvivesCancelledRequest(t *testing.T) {
-	h, _ := newHandler(t, true, 0)
+	h, mem := newHandler(t, true, 0)
 	rel := &stubReleaser{err: errBoom}
 	h.cfg.PartyTreasure = rel
 	g := newGame(t, h)
@@ -1152,6 +1152,7 @@ func TestRetryReleasePush_SurvivesCancelledRequest(t *testing.T) {
 	do(t, router, http.MethodPost, g.runEnc+"/"+enc.ID+"/release", "")
 
 	rel.err = nil
+	h.cfg.Store = store.NewCompat(ctxStore{mem}, "t")
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	h.retryReleasePush(httptest.NewRecorder(), routed(t, ctx, g, enc.ID))
