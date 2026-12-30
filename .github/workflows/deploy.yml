@@ -132,8 +132,8 @@ jobs:
       # register encounter-builder-production with lr:eb-push; until its secret is
       # readable, the push stays off.
       LETS_ROLL_COMBAT_PUSH: "true"
-      # 6gju.14: "true" once Devon OKs it; until then the game checks ask lets-roll.
-      MEMBERSHIP: "false"
+      # 6gju.14: on (Devon, 2026-12-30). "false" goes back to lets-roll.
+      MEMBERSHIP: "true"
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-go@v5
