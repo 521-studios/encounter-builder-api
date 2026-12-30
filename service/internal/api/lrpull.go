@@ -202,17 +202,59 @@ func (h *handler) pullEncounter(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, roomAnswer{Input: in, Status: model.StatusExecuting, Reopened: reopened})
 }
 
-// pullReceipt records which lets-roll encounter a pull became, as a push's
-// receipt. It never moves state, and only an executing encounter takes one.
-func (h *handler) pullReceipt(w http.ResponseWriter, r *http.Request) {
+// putBack undoes a pull whose creatures were all taken out of the fight unhurt
+// (z0t85): the room goes back to prepared. The body names the lets-roll encounter,
+// so a late call about an earlier pull can't undo a newer one. A room already
+// prepared is the same 204; one with a creature down is a 409.
+func (h *handler) putBack(w http.ResponseWriter, r *http.Request) {
+	id, ok := lrEncounterID(w, r)
+	if !ok {
+		return
+	}
+	enc, ok := h.loadEncounter(w, r)
+	if !ok {
+		return
+	}
+	if enc.Status.Canonical() == model.StatusPrepared {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	touched := false
+	for _, k := range enc.Kills {
+		touched = touched || k.Killed
+	}
+	if touched || enc.Status.Canonical() != model.StatusExecuting || enc.CombatPush == nil || enc.CombatPush.LetsRollEncounterID != id {
+		writeJSON(w, http.StatusConflict, errBody("only an untouched room, still in play as that encounter, can be put back"))
+		return
+	}
+	enc.Status, enc.CombatPush, enc.UpdatedAt = model.StatusPrepared, nil, time.Now().UTC()
+	if err := h.cfg.Store.Put(r.Context(), scopeOf(r).Scope, enc); err != nil {
+		writeSaveError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// lrEncounterID reads the body's lets-roll encounter id, or answers 400.
+func lrEncounterID(w http.ResponseWriter, r *http.Request) (int, bool) {
 	var in struct {
 		LetsRollEncounterID int `json:"lets_roll_encounter_id"`
 	}
 	if !decodeBody(w, r, &in) {
-		return
+		return 0, false
 	}
 	if in.LetsRollEncounterID < 1 {
 		writeJSON(w, http.StatusBadRequest, errBody("lets_roll_encounter_id is required"))
+		return 0, false
+	}
+	return in.LetsRollEncounterID, true
+}
+
+// pullReceipt records which lets-roll encounter a pull became, as a push's
+// receipt. It never moves state, and only an executing encounter takes one.
+func (h *handler) pullReceipt(w http.ResponseWriter, r *http.Request) {
+	id, ok := lrEncounterID(w, r)
+	if !ok {
 		return
 	}
 	enc, ok := h.loadEncounter(w, r)
@@ -224,7 +266,7 @@ func (h *handler) pullReceipt(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now().UTC()
-	enc.CombatPush = &model.CombatPush{At: now, LetsRollEncounterID: in.LetsRollEncounterID}
+	enc.CombatPush = &model.CombatPush{At: now, LetsRollEncounterID: id}
 	enc.UpdatedAt = now
 	if err := h.cfg.Store.Put(r.Context(), scopeOf(r).Scope, enc); err != nil {
 		writeSaveError(w, err)

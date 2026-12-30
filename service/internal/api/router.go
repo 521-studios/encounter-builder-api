@@ -99,6 +99,7 @@ func NewRouter(cfg Config) *chi.Mux {
 		pull.Get("/", h.readRoom)
 		pull.Post("/pull", h.pullEncounter)
 		pull.Post("/receipt", h.pullReceipt)
+		pull.Post("/put-back", h.putBack)
 		r.With(cfg.letsRollCaller("eb:kill-report"), h.letsRollRunScope).Post("/kill-reports", h.killReports)
 	})
 
