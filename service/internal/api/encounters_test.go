@@ -949,6 +949,53 @@ func TestRelease_PushFailureStillSucceeds(t *testing.T) {
 	}
 }
 
+// 1wp3x: whoever GMs the party now decides, not who did when the run was linked. The room
+// is released, nothing is sent, and after linking a party of their own a retry sends it.
+func TestRelease_ToAPartyHandedToAnotherGM(t *testing.T) {
+	for name, c := range map[string]struct {
+		games GameSource
+		rel   stubReleaser
+		says  string
+	}{
+		"another GM's game":       {games: &stubGames{games: []letsroll.Game{{ID: json.RawMessage(`"g1"`)}}}, says: "no longer GM"},
+		"no longer in the game":   {games: &stubGames{}, says: "no longer GM"},
+		"the check fails":         {games: letsroll.New("http://127.0.0.1:1"), says: "could not check"},
+		"the party's check fails": {games: &stubGames{}, rel: stubReleaser{gmErr: errBoom}, says: "could not check"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, _ := newHandler(t, true, 0)
+			h.cfg.PartyTreasure = &c.rel
+			g := newGame(t, h)
+			rec := do(t, g.me, http.MethodPost, g.enc, lootContent)
+			var enc model.Encounter
+			_ = json.Unmarshal(rec.Body.Bytes(), &enc)
+			closeOut(t, h, enc.ID)
+			theirs := h.cfg.Games
+			h.cfg.Games = c.games
+
+			for _, path := range []string{"/release", "/release/retry"} {
+				rec := do(t, g.me, http.MethodPost, g.runEnc+"/"+enc.ID+path, "")
+				got := getEnc(t, g, enc.ID)
+				if rec.Code != http.StatusOK || got.Status != model.StatusReleased {
+					t.Fatalf("%s = %d %s, status %q", path, rec.Code, rec.Body, got.Status)
+				}
+				if p := got.ReleasePush; p == nil || p.LedgerID != "" || !strings.Contains(p.Error, c.says) {
+					t.Fatalf("%s: release_push = %+v, want an error with %q", path, p, c.says)
+				}
+			}
+			if c.rel.calls != 0 {
+				t.Fatalf("sent %d times to a party they don't GM", c.rel.calls)
+			}
+
+			h.cfg.Games = theirs
+			do(t, g.me, http.MethodPost, g.runEnc+"/"+enc.ID+"/release/retry", "")
+			if p := getEnc(t, g, enc.ID).ReleasePush; c.rel.calls != 1 || p == nil || p.Error != "" || p.LedgerID == "" {
+				t.Fatalf("retry as the GM: %d calls, release_push = %+v", c.rel.calls, p)
+			}
+		})
+	}
+}
+
 // Retry after a failed push re-sends with the SAME client_ulid and replaces the
 // stored error with the receipt.
 func TestRetryReleasePush_ReplacesErrorWithReceipt(t *testing.T) {

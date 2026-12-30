@@ -425,7 +425,8 @@ paths:
       description: |
         The encounter must be complete or skipped. Unfinished content rows block it (422,
         listing them) unless ?force=true. On a run, it needs a party (409 otherwise).
-        The result of the party-treasure push is in `release_push`. From then on the run
+        The result of the party-treasure push is in `release_push`. Nothing is sent, and it
+        says so, if you no longer GM the run's party. From then on the run
         serves the encounter as released: later module edits don't change it, except its
         chapter, exits and map.
       x-scopes: [eb.write]

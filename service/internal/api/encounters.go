@@ -370,6 +370,11 @@ func (h *handler) pushRelease(r *http.Request, enc *model.Encounter) {
 		// Nothing moves (a monster-only room, or everything excluded): don't write an
 		// empty ledger entry into party-treasure (tdqh).
 		push.Empty = true
+	} else if _, refused := h.gmParty(ctx, sc.party); refused != nil {
+		push.Error = refused.msg
+		if refused.status == http.StatusForbidden {
+			push.Error = "you no longer GM the party this run releases to; link the run to a party you GM, then retry"
+		}
 	} else if rcpt, err := h.cfg.PartyTreasure.PushRelease(ctx, sc.party, partytreasure.ReleaseInput{
 		ClientULID: sc.releaseKey(enc.ID),
 		Items:      items,
