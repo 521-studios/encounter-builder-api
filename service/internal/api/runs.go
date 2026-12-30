@@ -240,7 +240,7 @@ func (h *handler) checkParty(w http.ResponseWriter, r *http.Request, partyID str
 		return "", true
 	}
 	ctx := r.Context()
-	game, err := h.cfg.LetsRoll.FetchGame(ctx, auth.RawToken(ctx), partyID)
+	game, err := h.cfg.Games.FetchGame(ctx, caller(ctx), partyID)
 	switch {
 	case err == nil && game.AmGM:
 		return partyID, true
@@ -272,7 +272,7 @@ func (h *handler) checkGM(w http.ResponseWriter, r *http.Request, gameID string)
 	if gameID == "" {
 		return true
 	}
-	game, err := h.cfg.LetsRoll.FetchGame(r.Context(), auth.RawToken(r.Context()), gameID)
+	game, err := h.cfg.Games.FetchGame(r.Context(), caller(r.Context()), gameID)
 	if errors.Is(err, letsroll.ErrForbidden) || (err == nil && !game.AmGM) {
 		writeJSON(w, http.StatusForbidden, errBody("you can only link a Let's Roll game you GM"))
 		return false

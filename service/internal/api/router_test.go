@@ -37,7 +37,7 @@ func TestRouter_ProtectedRoutesRequireToken(t *testing.T) {
 		t.Fatalf("NewVerifier: %v", err)
 	}
 	st, lr := testDeps()
-	r := NewRouter(Config{Auth: v, Env: "test", Store: st, LetsRoll: lr})
+	r := NewRouter(Config{Auth: v, Env: "test", Store: st, Games: lr})
 
 	cases := map[string]struct {
 		method, path string
@@ -87,7 +87,7 @@ func TestNewRouter_PanicsWithoutStoreOrLetsRoll(t *testing.T) {
 	}
 	st, lr := testDeps()
 	cases := map[string]Config{
-		"nil store":    {Auth: v, Env: "test", LetsRoll: lr},
+		"nil store":    {Auth: v, Env: "test", Games: lr},
 		"nil letsroll": {Auth: v, Env: "test", Store: st},
 	}
 	for name, cfg := range cases {
@@ -114,7 +114,7 @@ func TestNewRouter_MountsMapImageUploadRoutes(t *testing.T) {
 	}
 	st, lr := testDeps()
 	got := map[string]bool{}
-	err = chi.Walk(NewRouter(Config{Auth: v, Env: "test", Store: st, LetsRoll: lr}),
+	err = chi.Walk(NewRouter(Config{Auth: v, Env: "test", Store: st, Games: lr}),
 		func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
 			got[method+" "+route] = true
 			return nil
@@ -148,7 +148,7 @@ func TestRouter_KillReportsDispatchOnServiceToken(t *testing.T) {
 		t.Fatalf("NewVerifier: %v", err)
 	}
 	st, lr := testDeps()
-	r := NewRouter(Config{Auth: v, Env: "test", Store: st, LetsRoll: lr, Service: v, ServiceAudience: "encounter-builder-test-svc"})
+	r := NewRouter(Config{Auth: v, Env: "test", Store: st, Games: lr, Service: v, ServiceAudience: "encounter-builder-test-svc"})
 	const path = "/api/app/lets-roll/games/g1/runs/r1/encounters/e1/kill-reports"
 
 	rec := httptest.NewRecorder()

@@ -23,10 +23,12 @@ import (
 
 // Config injects the service's dependencies into the router.
 type Config struct {
-	Auth     *auth.Verifier
-	Env      string
-	Store    *store.Compat
-	LetsRoll *letsroll.Client
+	Auth  *auth.Verifier
+	Env   string
+	Store *store.Compat
+	// Games says who GMs a lets-roll game: membership-service, or lets-roll itself
+	// while MEMBERSHIP isn't "true" (6gju.14).
+	Games GameSource
 	// PartyTreasure, when non-nil, receives a released encounter's loot (best-effort,
 	// §5b). Nil disables the push (no PARTY_TREASURE_URL — local/unconfigured).
 	PartyTreasure partytreasure.Releaser
@@ -48,6 +50,13 @@ type Config struct {
 	ServiceAudience string
 }
 
+// GameSource is letsroll.Client or membership.Client. "Not in this game" is
+// letsroll.ErrForbidden or ErrNotFound; any other error means it couldn't be asked.
+type GameSource interface {
+	FetchGame(ctx context.Context, u letsroll.User, gameID string) (letsroll.Game, error)
+	ListGames(ctx context.Context, u letsroll.User) ([]letsroll.Game, error)
+}
+
 // CombatPusher is the lets-roll combat push (internal/combatpush.Client).
 type CombatPusher interface {
 	Push(ctx context.Context, bearer, gameID string, in combatpush.Input) (combatpush.Receipt, error)
@@ -62,8 +71,8 @@ func NewRouter(cfg Config) *chi.Mux {
 		// on the first request — every protected route depends on it.
 		panic("api: NewRouter requires a non-nil Auth verifier")
 	}
-	if cfg.Store == nil || cfg.LetsRoll == nil {
-		panic("api: NewRouter requires a non-nil Store and LetsRoll client")
+	if cfg.Store == nil || cfg.Games == nil {
+		panic("api: NewRouter requires a non-nil Store and Games source")
 	}
 	h := &handler{cfg: cfg}
 
@@ -97,6 +106,7 @@ func NewRouter(cfg Config) *chi.Mux {
 	r.Group(func(r chi.Router) {
 		r.Use(cfg.Auth.Middleware)
 		r.Get("/api/app/me", h.me)
+		r.Get("/api/app/games", h.listGames)
 
 		h.mountModules(r)
 		h.mountRuns(r)

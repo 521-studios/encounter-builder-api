@@ -51,7 +51,7 @@ func TestOpenAPICoversEveryRoute(t *testing.T) {
 		t.Fatal(err)
 	}
 	st, lr := testDeps()
-	router := NewRouter(Config{Auth: v, Env: "test", Store: st, LetsRoll: lr})
+	router := NewRouter(Config{Auth: v, Env: "test", Store: st, Games: lr})
 
 	spec := specOperations(t)
 	served := map[string]bool{}

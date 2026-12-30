@@ -56,11 +56,11 @@ func (f fakeSecrets) GetSecretValue(_ context.Context, in *secretsmanager.GetSec
 // complete {client_id, client_secret} is an error (the push then stays off).
 func TestClientTokens(t *testing.T) {
 	str := func(s string) *string { return &s }
-	if _, err := clientTokens(context.Background(), fakeSecrets{str(`{"client_id":"encounter-builder-staging","client_secret":"x"}`)}, "https://auth.test", "staging"); err != nil {
+	if _, err := clientTokens(context.Background(), fakeSecrets{str(`{"client_id":"encounter-builder-staging","client_secret":"x"}`)}, "https://auth.test", "staging", "lr:eb-push"); err != nil {
 		t.Fatalf("valid secret: %v", err)
 	}
 	for name, v := range map[string]*string{"missing": nil, "not json": str("x"), "no secret": str(`{"client_id":"c"}`)} {
-		if _, err := clientTokens(context.Background(), fakeSecrets{v}, "https://auth.test", "staging"); err == nil {
+		if _, err := clientTokens(context.Background(), fakeSecrets{v}, "https://auth.test", "staging", "lr:eb-push"); err == nil {
 			t.Errorf("%s: want an error", name)
 		}
 	}

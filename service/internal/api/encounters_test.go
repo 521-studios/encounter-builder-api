@@ -185,9 +185,9 @@ func newHandler(t *testing.T, amGM bool, status int) (*handler, *memDynamo) {
 	t.Cleanup(srv.Close)
 	mem := newMem()
 	return &handler{cfg: Config{
-		Env:      "test",
-		Store:    store.NewCompat(mem, "t"),
-		LetsRoll: letsroll.New(srv.URL),
+		Env:   "test",
+		Store: store.NewCompat(mem, "t"),
+		Games: letsroll.New(srv.URL),
 	}}, mem
 }
 

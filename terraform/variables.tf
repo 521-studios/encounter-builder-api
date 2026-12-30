@@ -38,6 +38,12 @@ variable "svc_oidc_issuer" {
   default     = ""
 }
 
+variable "membership" {
+  description = "\"true\" asks membership-service who GMs a lets-roll game (6gju.14). Anything else asks lets-roll's /api/v1; switching back loses nothing."
+  type        = string
+  default     = "false"
+}
+
 variable "lets_roll_combat_push" {
   description = "\"true\" turns on the EB -> lets-roll combat push (we5k.2.3). Anything else leaves it off (503, /me hides it)."
   type        = string

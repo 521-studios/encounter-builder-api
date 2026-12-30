@@ -22,7 +22,7 @@ func TestAnswersAreGzippedThroughLambda(t *testing.T) {
 		t.Fatal(err)
 	}
 	st, lr := testDeps()
-	lambda := chiproxy.NewV2(NewRouter(Config{Auth: v, Env: "test", Store: st, LetsRoll: lr}))
+	lambda := chiproxy.NewV2(NewRouter(Config{Auth: v, Env: "test", Store: st, Games: lr}))
 	get := func(headers map[string]string) events.APIGatewayV2HTTPResponse {
 		req := events.APIGatewayV2HTTPRequest{RawPath: "/api/app/healthz", Headers: headers}
 		req.RequestContext.HTTP.Method = "GET"

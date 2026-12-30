@@ -37,6 +37,10 @@ func New(baseURL string) *Client {
 	}
 }
 
+// User is who a game is asked about: their bearer, which lets-roll is sent, and their
+// sub, which membership-service is asked on behalf of.
+type User struct{ Bearer, Subject string }
+
 // Game is the subset of lets-roll's /api/v1/games/:id we care about.
 type Game struct {
 	ID   json.RawMessage `json:"id"` // lets-roll sends an integer; FetchGame checks it is the id asked for
@@ -44,19 +48,14 @@ type Game struct {
 	AmGM bool            `json:"am_gm"`
 }
 
+// Key is the id as text; lets-roll sends a number, membership-service a string.
+func (g Game) Key() string { return strings.Trim(string(g.ID), `"`) }
+
 // FetchGame calls GET /api/v1/games/:id as the user (forwarding their bearer).
 // 401/403 are ErrForbidden and 404 is ErrNotFound (also ErrForbidden): either
 // way the caller has no business with this game.
-func (c *Client) FetchGame(ctx context.Context, bearer, gameID string) (Game, error) {
-	url := fmt.Sprintf("%s/api/v1/games/%s", c.baseURL, neturl.PathEscape(gameID))
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return Game{}, err
-	}
-	req.Header.Set("Authorization", "Bearer "+bearer)
-	req.Header.Set("Accept", "application/json")
-
-	resp, err := c.http.Do(req)
+func (c *Client) FetchGame(ctx context.Context, u User, gameID string) (Game, error) {
+	resp, err := c.get(ctx, u, "/"+neturl.PathEscape(gameID))
 	if err != nil {
 		return Game{}, fmt.Errorf("letsroll: fetch game: %w", err)
 	}
@@ -71,7 +70,7 @@ func (c *Client) FetchGame(ctx context.Context, bearer, gameID string) (Game, er
 		// Rails casts the path id to an integer, so "01MA3F…" (any ULID, i.e. a
 		// party-treasure stub party) or "1abc" finds game 1. Only the game we
 		// asked for counts; anything else is lets-roll not knowing the id.
-		if strings.Trim(string(g.ID), `"`) != gameID {
+		if g.Key() != gameID {
 			return Game{}, ErrNotFound
 		}
 		return g, nil
@@ -84,4 +83,31 @@ func (c *Client) FetchGame(ctx context.Context, bearer, gameID string) (Game, er
 	default:
 		return Game{}, fmt.Errorf("letsroll: unexpected status %d fetching game", resp.StatusCode)
 	}
+}
+
+// ListGames calls GET /api/v1/games as the user: the games they are in.
+func (c *Client) ListGames(ctx context.Context, u User) ([]Game, error) {
+	resp, err := c.get(ctx, u, "")
+	if err != nil {
+		return nil, fmt.Errorf("letsroll: list games: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("letsroll: unexpected status %d listing games", resp.StatusCode)
+	}
+	var gs []Game
+	if err := json.NewDecoder(resp.Body).Decode(&gs); err != nil {
+		return nil, fmt.Errorf("letsroll: decode games: %w", err)
+	}
+	return gs, nil
+}
+
+func (c *Client) get(ctx context.Context, u User, path string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/api/v1/games"+path, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+u.Bearer)
+	req.Header.Set("Accept", "application/json")
+	return c.http.Do(req)
 }

@@ -46,6 +46,9 @@ Env: `OIDC_ISSUER` (required), `OIDC_AUDIENCE` (the SPA client_id), `ENV`,
 `LETS_ROLL_URL` (lets-roll's API host; set it, as unset it falls back to
 `OIDC_ISSUER`, which is auth-service), `SVC_OIDC_ISSUER` (service-token
 issuer; defaults to `OIDC_ISSUER`),
+`MEMBERSHIP` (6gju.14; "true" asks membership-service who GMs a game and which games a
+user has, `internal/membership`, on `LETS_ROLL_URL`'s host with EB's `mem:read` token;
+otherwise lets-roll's `/api/v1/games` with the user's own token),
 `ENCOUNTERS_TABLE`, `MAPS_BUCKET` (optional; unset makes map uploads 503),
 `PARTY_TREASURE_URL` (optional; unset disables the release push, retry 503s, and
 `/me` reports `party_treasure: false` so the SPA hides Release),

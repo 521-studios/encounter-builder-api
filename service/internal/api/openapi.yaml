@@ -74,6 +74,30 @@ paths:
                   combat_push: { type: boolean, description: "false: push-combat answers 503" }
         "401": { $ref: "#/components/responses/Unauthorized" }
 
+  /api/app/games:
+    get:
+      tags: [me]
+      summary: List the Let's Roll games you're in
+      description: A run can be linked to the ones with `am_gm`.
+      x-scopes: [eb.read]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [id, name, am_gm]
+                  properties:
+                    id: { type: string }
+                    name: { type: string }
+                    am_gm: { type: boolean, description: "you run it" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/InsufficientScope" }
+        "502": { $ref: "#/components/responses/Upstream" }
+
   # ---- modules ----
   /api/app/modules:
     get:
