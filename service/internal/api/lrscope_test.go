@@ -63,7 +63,7 @@ func TestRouter_LetsRollScopes(t *testing.T) {
 		{http.MethodPost, room + "/put-back", pull, kill},
 		{http.MethodPost, room + "/kill-reports", kill, pull},
 	} {
-		for scope, want := range map[string]int{c.scope: http.StatusNotFound, c.other: http.StatusUnauthorized, "": http.StatusServiceUnavailable} {
+		for scope, want := range map[string]int{c.scope: http.StatusNotFound, c.other: http.StatusUnauthorized, "": http.StatusUnauthorized} {
 			req := httptest.NewRequest(c.method, c.path, nil)
 			if scope != "" {
 				req.Header.Set(auth.ServiceTokenHeader, token(scope))

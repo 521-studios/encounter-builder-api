@@ -4,11 +4,13 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/521studios/encounter-builder-api/internal/auth"
 	"github.com/521studios/encounter-builder-api/internal/letsroll"
+	"github.com/521studios/encounter-builder-api/internal/lrident"
 	"github.com/521studios/encounter-builder-api/internal/store"
 	"github.com/go-chi/chi/v5"
 )
@@ -49,7 +51,7 @@ func TestRouter_ProtectedRoutesRequireToken(t *testing.T) {
 		"chapter map upload requires a token":   {http.MethodPost, "/api/app/modules/m1/chapters/ch1/map-image/upload-url", http.StatusUnauthorized},
 		"encounter map upload requires a token": {http.MethodPost, "/api/app/modules/m1/encounters/e1/map-image/upload-url", http.StatusUnauthorized},
 		// we5k.2.4: lets-roll's inbound route takes no user token; it's dark until
-		// LETS_ROLL_TASK_ROLE_ARN is set, and the GM kill route still needs one.
+		// service tokens or LETS_ROLL_TASK_ROLE_ARN are configured, and the GM kill route still needs one.
 		"kill reports are dark":      {http.MethodPost, "/api/app/lets-roll/games/g1/runs/r1/encounters/e1/kill-reports", http.StatusServiceUnavailable},
 		"GM kills require a token":   {http.MethodPost, "/api/app/runs/r1/encounters/e1/kills", http.StatusUnauthorized},
 		"run encounter protected":    {http.MethodGet, "/api/app/runs/r1/encounters/e1", http.StatusUnauthorized},
@@ -133,8 +135,8 @@ func TestNewRouter_MountsMapImageUploadRoutes(t *testing.T) {
 }
 
 // we5k.2.6: a kill report carrying X-Service-Token is judged only as a service
-// token (a bad one is a 401, never a fall-through to lrident); one without it
-// keeps today's path (503 while lrident is unset).
+// token (a bad one is a 401, never a fall-through to lrident), and so is one
+// without it while lrident is unset (9ccjc).
 func TestRouter_KillReportsDispatchOnServiceToken(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
@@ -153,8 +155,8 @@ func TestRouter_KillReportsDispatchOnServiceToken(t *testing.T) {
 
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, path, nil))
-	if rec.Code != http.StatusServiceUnavailable {
-		t.Fatalf("no service token: %d, want 503", rec.Code)
+	if rec.Code != http.StatusUnauthorized { // a 503 here would let anyone set off the 5xx alarm
+		t.Fatalf("no service token: %d, want 401", rec.Code)
 	}
 	req := httptest.NewRequest(http.MethodPost, path, nil)
 	req.Header.Set(auth.ServiceTokenHeader, "not-a-jwt")
@@ -162,5 +164,42 @@ func TestRouter_KillReportsDispatchOnServiceToken(t *testing.T) {
 	r.ServeHTTP(rec, req)
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("bad service token: %d, want 401", rec.Code)
+	}
+}
+
+func TestRouter_LetsRollCallerWithSTS(t *testing.T) {
+	keys := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"keys":[]}`))
+	}))
+	defer keys.Close()
+	v, err := auth.NewVerifier(context.Background(), auth.Config{Issuer: "https://issuer.test", JWKSURL: keys.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sts, err := lrident.New("arn:aws:iam::123456789012:role/lets-roll", "test", "us-east-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const bySTS, byToken = `{"error":"unauthorized"}`, "invalid service token"
+	for _, c := range []struct {
+		name, token, want string
+		service           *auth.Verifier
+	}{
+		{"both on, no token", "", bySTS, v},
+		{"both on, bad token", "not-a-jwt", byToken, v},
+		{"only STS, no token", "", bySTS, nil},
+		{"only STS, bad token", "not-a-jwt", bySTS, nil},
+	} {
+		cfg := Config{LetsRollIdentity: sts, Service: c.service, ServiceAudience: "encounter-builder-test-svc"}
+		h := cfg.letsRollCaller("eb:pull")(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Errorf("%s: admitted", c.name) }))
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		if c.token != "" {
+			req.Header.Set(auth.ServiceTokenHeader, c.token)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), c.want) {
+			t.Errorf("%s: %d %s, want 401 %s", c.name, rec.Code, rec.Body, c.want)
+		}
 	}
 }

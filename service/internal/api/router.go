@@ -42,7 +42,7 @@ type Config struct {
 	// report combat_push: false so the SPA hides the button.
 	CombatPush CombatPusher
 	// LetsRollIdentity, when non-nil, admits lets-roll's server-to-server calls
-	// (kill reports, we5k.2.4). Nil (LETS_ROLL_TASK_ROLE_ARN unset) makes them 503.
+	// (kill reports, we5k.2.4). Nil (LETS_ROLL_TASK_ROLE_ARN unset) leaves only Service.
 	LetsRollIdentity *lrident.Verifier
 	// Service verifies service (client-credentials) tokens from X-Service-Token
 	// against ServiceAudience (we5k.2.6). Nil disables that path.
@@ -88,8 +88,7 @@ func NewRouter(cfg Config) *chi.Mux {
 
 	// lets-roll's server-to-server calls (we5k.2.4): its service identity, never
 	// a user token, and only on these routes. It sends an auth-service service token
-	// with the route's scope; a call without one
-	// is a 503 (or judged by lrident, which no environment turns on).
+	// with the route's scope.
 	// Its picker lists a game's encounters and pulls one (we5k.2.2.1); its fights
 	// report kills. All keyed by game: a run linked to another game is a 404, so a
 	// copy left in the old game can't change it (t0bu8).
@@ -154,8 +153,8 @@ func (w *statusWriter) Write(b []byte) (int, error) {
 // letsRollCaller admits lets-roll's server-to-server calls. A request carrying
 // X-Service-Token is judged only as a service token with this route's scope
 // (we5k.2.6, the auth-service cut-over); anything else falls back to the
-// X-LR-Identity STS proof (lrident, deleted at the cut-over), or 503 when that
-// isn't configured either.
+// X-LR-Identity STS proof (lrident, deleted at the cut-over). Where only service
+// tokens are configured, a call without one is a 401; with neither, a 503.
 func (cfg Config) letsRollCaller(scope string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		var svc http.Handler
@@ -167,6 +166,8 @@ func (cfg Config) letsRollCaller(scope string) func(http.Handler) http.Handler {
 		}))
 		if cfg.LetsRollIdentity != nil {
 			lr = cfg.LetsRollIdentity.Middleware(next)
+		} else if svc != nil {
+			return svc
 		}
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if svc != nil && r.Header.Get(auth.ServiceTokenHeader) != "" {
