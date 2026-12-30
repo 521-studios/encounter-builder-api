@@ -54,7 +54,7 @@ otherwise lets-roll's `/api/v1/games` with the user's own token),
 `/me` reports `party_treasure: false` so the SPA hides Release),
 `LETS_ROLL_TASK_ROLE_ARN` (optional; lets-roll's ECS task role, whose STS
 identity in `X-LR-Identity` admits calls that carry no
-service token; unset, as in staging and production, makes those 503).
+service token; unset, as in staging and production, makes those a 401).
 
 Kill reports: lets-roll posts them to `/lets-roll/games/{gid}/runs/{rid}/encounters/{eid}/kill-reports`
 (only a run linked to that game resolves). The `/campaigns` routes are gone (ujm4).
