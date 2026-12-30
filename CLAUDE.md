@@ -95,6 +95,9 @@ authored edit is a 400), push and release only once the run is linked to a lets-
 game or party. Handlers read the route's scope (`api/scope.go`), not URL ids. The old `CAMPAIGN#<game_id>` items are kept read-only
 for `cmd/migrate` and its `-reverse` rollback. Plan: docs/plans/oxgu1-module-run-split.md.
 
+`cmd/forget` lists or deletes all we hold of one person (oh8o9.3.4), from `store.PersonData`. A new kind of
+item or image that belongs to a person must be added there and to its test.
+
 Monster images (evzz): a creature row's `image.key` is an upload under the encounter's
 `maps/` prefix, from `map-image/upload-url` or `image-from-url` (`internal/imagefetch`: a pasted
 link is downloaded once under an SSRF guard and never logged). Push and pull send it as

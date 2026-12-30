@@ -6,6 +6,7 @@ import (
 	"errors"
 	"maps"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -109,14 +110,26 @@ func (f *fakeDynamo) DeleteItem(_ context.Context, in *dynamodb.DeleteItemInput,
 
 func (f *fakeDynamo) Query(_ context.Context, in *dynamodb.QueryInput, _ ...func(*dynamodb.Options)) (*dynamodb.QueryOutput, error) {
 	pk := s(in.ExpressionAttributeValues[":pk"])
-	skPrefix := s(in.ExpressionAttributeValues[":sk"])
+	skPrefix := ""
+	if v := in.ExpressionAttributeValues[":sk"]; v != nil {
+		skPrefix = s(v)
+	}
 	var out []map[string]types.AttributeValue
 	for _, item := range f.items {
 		if s(item["pk"]) == pk && strings.HasPrefix(s(item["sk"]), skPrefix) {
 			out = append(out, item)
 		}
 	}
-	return &dynamodb.QueryOutput{Items: out}, nil
+	// In sk order, two to a page, so a caller that reads only the first page is caught.
+	slices.SortFunc(out, func(a, b map[string]types.AttributeValue) int { return strings.Compare(s(a["sk"]), s(b["sk"])) })
+	if in.ExclusiveStartKey != nil {
+		out = slices.DeleteFunc(out, func(it map[string]types.AttributeValue) bool { return s(it["sk"]) <= s(in.ExclusiveStartKey["sk"]) })
+	}
+	res := &dynamodb.QueryOutput{Items: out}
+	if len(out) > 2 {
+		res.Items, res.LastEvaluatedKey = out[:2], key(pk, s(out[1]["sk"]))
+	}
+	return res, nil
 }
 
 func sampleEncounter() model.Encounter {
