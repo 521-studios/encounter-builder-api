@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 
+	"github.com/521studios/encounter-builder-api/internal/model"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
@@ -24,9 +25,29 @@ func PayloadJSON(item map[string]types.AttributeValue) (json.RawMessage, error) 
 // only if no one has saved the encounter since it was read; else it reads and edits again.
 // Unlike a Get and Put, it keeps fields that model.Encounter doesn't know.
 func (s *Store) EditModuleEncounter(ctx context.Context, moduleID, id string, edit func(json.RawMessage) (json.RawMessage, error)) error {
+	return s.edit(ctx, key(modulePK(moduleID), encounterSK(id)), edit)
+}
+
+// EditProgress changes a run's play state of one encounter, reading and editing again if
+// someone saved in between, so edit's checks hold when it's written. An error from edit
+// stops it. ErrNotFound: never played.
+func (s *Store) EditProgress(ctx context.Context, runID, encounterID string, edit func(*model.Progress) error) error {
+	return s.edit(ctx, key(runPK(runID), progressSK+encounterID), func(b json.RawMessage) (json.RawMessage, error) {
+		var p model.Progress
+		if err := json.Unmarshal(b, &p); err != nil {
+			return nil, err
+		}
+		if err := edit(&p); err != nil {
+			return nil, err
+		}
+		return json.Marshal(p)
+	})
+}
+
+func (s *Store) edit(ctx context.Context, key map[string]types.AttributeValue, edit func(json.RawMessage) (json.RawMessage, error)) error {
 	err := ErrConflict
 	for i := 0; i < editTries && errors.Is(err, ErrConflict); i++ {
-		err = s.editOnce(ctx, key(modulePK(moduleID), encounterSK(id)), edit)
+		err = s.editOnce(ctx, key, edit)
 	}
 	return err
 }

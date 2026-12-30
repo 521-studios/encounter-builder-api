@@ -232,3 +232,118 @@ func TestPullRows(t *testing.T) {
 		t.Fatalf("pullRows = %+v, %d; want %+v, 8", got, n, want)
 	}
 }
+
+// z0t85: a room whose creatures were all taken out unhurt goes back to prepared,
+// but not for a late call about another fight, or once a creature is down.
+func TestLetsRollPutBack(t *testing.T) {
+	h, mem := newHandler(t, true, 0)
+	me, m, id, run := newRun(t, h)
+	lr := chi.NewRouter()
+	lr.Route("/api/app/lets-roll/games/{gameID}/runs/{runID}/encounters/{encounterID}", func(r chi.Router) {
+		r.Use(h.letsRollRunScope)
+		r.Post("/pull", h.pullEncounter)
+		r.Post("/receipt", h.pullReceipt)
+		r.Post("/put-back", h.putBack)
+	})
+	do(t, me, http.MethodPut, "/api/app/modules/"+m.ID+"/encounters/"+id, `{"name":"A1","content":`+goblinsContent+`}`)
+	do(t, me, http.MethodPut, "/api/app/runs/"+run.ID, `{"lets_roll_game_id":"g9"}`)
+	at := func(game string) string {
+		return "/api/app/lets-roll/games/" + game + "/runs/" + run.ID + "/encounters/" + id
+	}
+	post := func(path, body string, want int) {
+		t.Helper()
+		if rec := do(t, lr, http.MethodPost, path, body); rec.Code != want {
+			t.Fatalf("%s %s = %d %s, want %d", path, body, rec.Code, rec.Body, want)
+		}
+	}
+	room := func() model.Encounter {
+		return decodeJSON[model.Encounter](t, do(t, me, http.MethodGet, "/api/app/runs/"+run.ID+"/encounters/"+id, ""))
+	}
+	still := func(want model.Status) {
+		t.Helper()
+		if s := room().Status.Canonical(); s != want {
+			t.Fatalf("status = %s, want %s", s, want)
+		}
+	}
+
+	post(at("g9")+"/put-back", `{"lets_roll_encounter_id":5}`, http.StatusNoContent) // never played
+	post(at("g9")+"/pull", "", http.StatusOK)
+	post(at("g9")+"/put-back", `{"lets_roll_encounter_id":5}`, http.StatusConflict) // no receipt yet
+	post(at("g9")+"/receipt", `{"lets_roll_encounter_id":5}`, http.StatusNoContent)
+	post(at("g9")+"/put-back", `{}`, http.StatusBadRequest)
+	post(at("g8")+"/put-back", `{"lets_roll_encounter_id":5}`, http.StatusNotFound)
+	post(at("g9")+"/put-back", `{"lets_roll_encounter_id":4}`, http.StatusConflict)
+	still(model.StatusExecuting)
+
+	enc := room()
+	enc.MarkKill("m1:1", model.Kill{Killed: true, At: time.Now().UTC(), Source: model.KillSourceLetsRoll})
+	sc := store.Scope{Module: m.ID, Run: run.ID, Mode: store.Progress}
+	if err := h.cfg.Store.Put(t.Context(), sc, enc); err != nil {
+		t.Fatal(err)
+	}
+	post(at("g9")+"/put-back", `{"lets_roll_encounter_id":5}`, http.StatusConflict)
+	still(model.StatusExecuting)
+
+	enc.MarkKill("m1:1", model.Kill{At: time.Now().UTC().Add(time.Second), Source: model.KillSourceLetsRoll}) // it got back up
+	if err := h.cfg.Store.Put(t.Context(), sc, enc); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 { // asking twice is the same answer
+		post(at("g9")+"/put-back", `{"lets_roll_encounter_id":5}`, http.StatusNoContent)
+		still(model.StatusPrepared)
+	}
+	if p := room().CombatPush; p != nil {
+		t.Fatalf("combat push = %+v, want none", p)
+	}
+
+	// A closed-out room stays closed out, and pulling it again drops the old fight's receipt.
+	post(at("g9")+"/pull", "", http.StatusOK)
+	post(at("g9")+"/receipt", `{"lets_roll_encounter_id":5}`, http.StatusNoContent)
+	enc = room()
+	enc.Status = model.StatusComplete
+	if err := h.cfg.Store.Put(t.Context(), sc, enc); err != nil {
+		t.Fatal(err)
+	}
+	post(at("g9")+"/put-back", `{"lets_roll_encounter_id":5}`, http.StatusConflict)
+	still(model.StatusComplete)
+	post(at("g9")+"/pull", "", http.StatusOK)
+	post(at("g9")+"/put-back", `{"lets_roll_encounter_id":5}`, http.StatusConflict)
+	still(model.StatusExecuting)
+	post(at("g9")+"/receipt", `{"lets_roll_encounter_id":5}`, http.StatusNoContent)
+
+	// A kill saved while the put-back is under way wins, whichever read it lands after.
+	alive := room()
+	fired := 0
+	for nth := 1; ; nth++ {
+		if err := h.cfg.Store.Put(t.Context(), sc, alive); err != nil {
+			t.Fatal(err)
+		}
+		landed, left := false, nth
+		var hook func()
+		hook = func() {
+			if left--; left > 0 {
+				mem.afterGet = hook
+				return
+			}
+			landed = true
+			dead := alive
+			dead.Kills = map[string]model.Kill{"m1:1": {Killed: true, At: time.Now().UTC(), Source: model.KillSourceLetsRoll}}
+			if err := h.cfg.Store.Put(t.Context(), sc, dead); err != nil {
+				t.Fatal(err)
+			}
+		}
+		mem.afterGet = hook
+		rec := do(t, lr, http.MethodPost, at("g9")+"/put-back", `{"lets_roll_encounter_id":5}`)
+		mem.afterGet = nil
+		if !landed {
+			break
+		}
+		fired++
+		if e := room(); rec.Code != http.StatusConflict || e.Status != model.StatusExecuting || !e.Kills["m1:1"].Killed {
+			t.Fatalf("kill after read %d: put-back = %d, room %s %+v", nth, rec.Code, e.Status, e.Kills)
+		}
+	}
+	if fired < 2 {
+		t.Fatalf("the kill landed during %d reads, want at least the load and the edit", fired)
+	}
+}

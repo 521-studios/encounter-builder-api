@@ -76,7 +76,7 @@ func TestOpenAPICoversEveryRoute(t *testing.T) {
 
 	// Internal routes aren't in the spec, so name lets-roll's here (t0bu8).
 	const room = "/api/app/lets-roll/games/{gameID}/runs/{runID}/encounters/{encounterID}"
-	for _, op := range []string{"GET /api/app/lets-roll/games/{gameID}/encounters", "GET " + room, "POST " + room + "/pull", "POST " + room + "/receipt", "POST " + room + "/kill-reports"} {
+	for _, op := range []string{"GET /api/app/lets-roll/games/{gameID}/encounters", "GET " + room, "POST " + room + "/pull", "POST " + room + "/receipt", "POST " + room + "/put-back", "POST " + room + "/kill-reports"} {
 		if !served[op] {
 			t.Errorf("%s isn't served", op)
 		}

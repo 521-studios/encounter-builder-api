@@ -7,6 +7,7 @@ import (
 	"github.com/lestrrat-go/jwx/v2/jwt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -38,11 +39,15 @@ func av(v types.AttributeValue) string            { return v.(*types.AttributeVa
 func ck(k map[string]types.AttributeValue) string { return av(k["pk"]) + "\x00" + av(k["sk"]) }
 
 func (m *memDynamo) PutItem(_ context.Context, in *dynamodb.PutItemInput, _ ...func(*dynamodb.Options)) (*dynamodb.PutItemOutput, error) {
-	// Conditions: attribute_not_exists(#released) (the released guard) or
-	// attribute_not_exists(pk) (create-only).
+	// Conditions: attribute_not_exists(#released) (the released guard),
+	// attribute_not_exists(pk) (create-only) or payload = :was (an edit).
 	if c := in.ConditionExpression; c != nil {
 		cur := m.items[ck(in.Item)]
-		if (strings.Contains(*c, "(pk)") && cur != nil) || cur["released"] != nil {
+		if was, edit := in.ExpressionAttributeValues[":was"]; edit {
+			if !reflect.DeepEqual(cur["payload"], was) {
+				return nil, &types.ConditionalCheckFailedException{}
+			}
+		} else if (strings.Contains(*c, "(pk)") && cur != nil) || cur["released"] != nil {
 			return nil, &types.ConditionalCheckFailedException{}
 		}
 	}

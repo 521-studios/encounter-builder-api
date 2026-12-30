@@ -60,6 +60,7 @@ func TestRouter_LetsRollScopes(t *testing.T) {
 		{http.MethodGet, room, pull, kill},
 		{http.MethodPost, room + "/pull", pull, kill},
 		{http.MethodPost, room + "/receipt", pull, kill},
+		{http.MethodPost, room + "/put-back", pull, kill},
 		{http.MethodPost, room + "/kill-reports", kill, pull},
 	} {
 		for scope, want := range map[string]int{c.scope: http.StatusNotFound, c.other: http.StatusUnauthorized, "": http.StatusServiceUnavailable} {
