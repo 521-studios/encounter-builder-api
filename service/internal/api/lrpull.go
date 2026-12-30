@@ -193,7 +193,8 @@ func (h *handler) pullEncounter(w http.ResponseWriter, r *http.Request) {
 			}
 			in = combatBody(enc, scopeOf(r))
 		}
-		enc.Status, enc.CompletedAt, enc.UpdatedAt = model.StatusExecuting, nil, now
+		// The old fight's receipt goes: its put-back mustn't undo this one.
+		enc.Status, enc.CompletedAt, enc.CombatPush, enc.UpdatedAt = model.StatusExecuting, nil, nil, now
 		if err := h.cfg.Store.Put(r.Context(), scopeOf(r).Scope, enc); err != nil {
 			writeSaveError(w, err)
 			return
@@ -202,10 +203,13 @@ func (h *handler) pullEncounter(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, roomAnswer{Input: in, Status: model.StatusExecuting, Reopened: reopened})
 }
 
+var errTouched = errors.New("touched")
+
 // putBack undoes a pull whose creatures were all taken out of the fight unhurt
-// (z0t85): the room goes back to prepared. The body names the lets-roll encounter,
-// so a late call about an earlier pull can't undo a newer one. A room already
-// prepared is the same 204; one with a creature down is a 409.
+// (z0t85): the room goes back to prepared. lets-roll judges "unhurt"; EB refuses
+// (409) once a creature is down, the room is closed out, or the body's encounter
+// isn't its receipt's. lets-roll reuses its encounter for a room pulled again, so
+// the id doesn't tell two fights of one room apart. Already prepared is a 204.
 func (h *handler) putBack(w http.ResponseWriter, r *http.Request) {
 	id, ok := lrEncounterID(w, r)
 	if !ok {
@@ -215,24 +219,29 @@ func (h *handler) putBack(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if enc.Status.Canonical() == model.StatusPrepared {
-		w.WriteHeader(http.StatusNoContent)
-		return
-	}
-	touched := false
-	for _, k := range enc.Kills {
-		touched = touched || k.Killed
-	}
-	if touched || enc.Status.Canonical() != model.StatusExecuting || enc.CombatPush == nil || enc.CombatPush.LetsRollEncounterID != id {
+	err := h.cfg.Store.EditProgress(r.Context(), scopeOf(r).Run, enc.ID, func(p *model.Progress) error {
+		if p.Status.Canonical() == model.StatusPrepared {
+			return nil
+		}
+		if p.Status.Canonical() != model.StatusExecuting || p.CombatPush == nil || p.CombatPush.LetsRollEncounterID != id {
+			return errTouched
+		}
+		for _, k := range p.Kills {
+			if k.Killed {
+				return errTouched
+			}
+		}
+		p.Status, p.CombatPush, p.UpdatedAt = model.StatusPrepared, nil, time.Now().UTC()
+		return nil
+	})
+	switch {
+	case errors.Is(err, errTouched), errors.Is(err, store.ErrConflict):
 		writeJSON(w, http.StatusConflict, errBody("only an untouched room, still in play as that encounter, can be put back"))
-		return
-	}
-	enc.Status, enc.CombatPush, enc.UpdatedAt = model.StatusPrepared, nil, time.Now().UTC()
-	if err := h.cfg.Store.Put(r.Context(), scopeOf(r).Scope, enc); err != nil {
+	case err != nil && !errors.Is(err, store.ErrNotFound): // not found: never played
 		writeSaveError(w, err)
-		return
+	default:
+		w.WriteHeader(http.StatusNoContent)
 	}
-	w.WriteHeader(http.StatusNoContent)
 }
 
 // lrEncounterID reads the body's lets-roll encounter id, or answers 400.
