@@ -29,6 +29,9 @@ func (in *EncounterInput) checkLabRecords() error {
 		at := fmt.Sprintf("content[%d]", i)
 		if c.Table != nil {
 			for j, r := range c.Table.Rows {
+				if r.Monster != nil && c.Type != ContentTable {
+					r.Monster.LabRecord = nil
+				}
 				if err := r.Monster.checkLabRecord(fmt.Sprintf("%s.table.rows[%d]", at, j)); err != nil {
 					return err
 				}

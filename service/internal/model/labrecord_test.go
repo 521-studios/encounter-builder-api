@@ -15,7 +15,7 @@ func TestCheckLabRecords(t *testing.T) {
 		Content: []ContentItem{
 			{ID: "m", Type: ContentMonster, Monster: row()},
 			{ID: "h", Type: ContentHazard, Monster: row()},
-			{ID: "a", Type: ContentAffliction, Monster: row()},
+			{ID: "a", Type: ContentAffliction, Monster: row(), Table: &Table{Rows: []TableRow{{Monster: row()}}}},
 			{ID: "t", Type: ContentTable, Table: &Table{Die: "d4", Rows: []TableRow{{Min: 1, Max: 4, Monster: row()}}}},
 		},
 	}
