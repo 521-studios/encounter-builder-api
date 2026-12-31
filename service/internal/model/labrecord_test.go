@@ -15,7 +15,7 @@ func TestCheckLabRecords(t *testing.T) {
 		Content: []ContentItem{
 			{ID: "m", Type: ContentMonster, Monster: row()},
 			{ID: "h", Type: ContentHazard, Monster: row()},
-			{ID: "a", Type: ContentAffliction, Monster: row()},
+			{ID: "a", Type: ContentAffliction, Monster: row(), Table: &Table{Rows: []TableRow{{Monster: row()}}}},
 			{ID: "t", Type: ContentTable, Table: &Table{Die: "d4", Rows: []TableRow{{Min: 1, Max: 4, Monster: row()}}}},
 		},
 	}
@@ -25,7 +25,10 @@ func TestCheckLabRecords(t *testing.T) {
 	if string(in.Content[0].Monster.LabRecord) != string(rec) {
 		t.Fatalf("creature row lost its record: %s", in.Content[0].Monster.LabRecord)
 	}
-	in.Content[0].Monster.LabRecord = nil
+	if string(in.Content[3].Table.Rows[0].Monster.LabRecord) != string(rec) {
+		t.Fatal("a table's creature lost its record")
+	}
+	in.Content[0].Monster.LabRecord, in.Content[3].Table.Rows[0].Monster.LabRecord = nil, nil
 	if b, _ := json.Marshal(in); strings.Contains(string(b), "lab_record") {
 		t.Fatalf("a record stayed on another kind of row: %s", b)
 	}
@@ -45,6 +48,12 @@ func TestCheckLabRecords(t *testing.T) {
 		in := EncounterInput{Name: "Den", Content: []ContentItem{{ID: "m", Type: ContentMonster, Monster: m}}}
 		if err := in.Validate(); (err == nil) != c.ok || (c.ok && (len(m.LabRecord) > 0) != c.kept) {
 			t.Errorf("%s: err %v, kept %d bytes", name, err, len(m.LabRecord))
+		}
+		m = row()
+		m.LabRecord = json.RawMessage(c.rec)
+		in = EncounterInput{Name: "Den", Content: []ContentItem{{ID: "t", Type: ContentTable, Table: &Table{Rows: []TableRow{{}, {Monster: m}}}}}}
+		if err := in.Validate(); (err == nil) != c.ok || (c.ok && (len(m.LabRecord) > 0) != c.kept) || (err != nil && !strings.HasPrefix(err.Error(), "content[0].table.rows[1]: lab_record ")) {
+			t.Errorf("in a table, %s: err %v, kept %d bytes", name, err, len(m.LabRecord))
 		}
 	}
 }
@@ -106,6 +115,52 @@ func TestDropStaleLabRecords_IdentityOverrides(t *testing.T) {
 		DropStaleLabRecords(row(c.prev), next)
 		if got := len(next.Content[0].Monster.LabRecord) > 0; got != c.kept {
 			t.Errorf("%s: kept = %v, want %v", name, got, c.kept)
+		}
+	}
+}
+
+// i8je: a table's rows have no ids, so the old row is found by its record.
+func TestDropStaleLabRecords_Table(t *testing.T) {
+	row := func(id, rec string, mods ...string) TableRow {
+		m := &MonsterEntry{Ref: ContentRef{Base: &ContentRef{GameID: id}, JSON: []byte(`{"name":"` + id + `"}`)}, LabRecord: json.RawMessage(rec)}
+		for _, x := range mods {
+			m.Ref.Modifications = append(m.Ref.Modifications, []byte(x))
+		}
+		return TableRow{Monster: m}
+	}
+	const elite, weak = `{"steps":["elite"]}`, `{"steps":["weak"]}`
+	text := TableRow{Text: "nothing"}
+	for name, c := range map[string]struct {
+		prev, next []TableRow
+		kept       string // per next row: y, n, or - for no creature
+	}{
+		"two alike, one changed":  {[]TableRow{row("a", elite), row("a", elite)}, []TableRow{row("a", elite), row("b", elite)}, "yn"},
+		"reordered":               {[]TableRow{row("a", elite), row("b", weak)}, []TableRow{row("b", weak), row("a", elite)}, "yy"},
+		"one removed above":       {[]TableRow{text, row("a", elite), row("b", weak)}, []TableRow{row("a", elite), row("b", weak)}, "yy"},
+		"copied":                  {[]TableRow{row("a", elite)}, []TableRow{row("a", elite), text, row("a", elite)}, "y-y"},
+		"pronouns only":           {[]TableRow{row("a", elite)}, []TableRow{row("a", elite, `{"instance_overrides":{"pronouns":"she/her"}}`)}, "y"},
+		"changed, and its record": {[]TableRow{row("a", elite)}, []TableRow{row("b", weak)}, "y"},
+		"swapped creatures":       {[]TableRow{row("a", elite), row("b", weak)}, []TableRow{row("b", elite), row("a", weak)}, "nn"},
+	} {
+		table := func(id string, rows []TableRow) ContentItem {
+			return ContentItem{ID: id, Type: ContentTable, Table: &Table{Rows: rows}}
+		}
+		next := &Encounter{Content: []ContentItem{table("t", c.next)}}
+		// Another table with the same record and another creature has no say.
+		DropStaleLabRecords(&Encounter{Content: []ContentItem{table("u", []TableRow{row("z", elite)}), table("t", c.prev)}}, next)
+		got := ""
+		for _, r := range next.Content[0].Table.Rows {
+			switch {
+			case r.Monster == nil:
+				got += "-"
+			case len(r.Monster.LabRecord) > 0:
+				got += "y"
+			default:
+				got += "n"
+			}
+		}
+		if got != c.kept {
+			t.Errorf("%s: kept %s, want %s", name, got, c.kept)
 		}
 	}
 }

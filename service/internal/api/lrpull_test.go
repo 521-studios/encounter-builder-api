@@ -233,6 +233,22 @@ func TestPullRows(t *testing.T) {
 	}
 }
 
+// i8je: a rolled creature changed in Monster Lab's editor keeps its template words, which
+// RowName knows from its lab_record.
+func TestPullRows_RolledElite(t *testing.T) {
+	m := &model.MonsterEntry{Count: 1, LabRecord: []byte(`{}`),
+		Ref: model.ContentRef{Base: &model.ContentRef{EntryID: "gob1"}, JSON: []byte(`{"name":"Goblin Warrior"}`),
+			Modifications: []json.RawMessage{[]byte(`{"kind":"template","params":{"name":"Elite"}}`)}}}
+	e := model.Encounter{
+		Content: []model.ContentItem{{ID: "t", Type: model.ContentTable, Table: &model.Table{Die: "d4", Rows: []model.TableRow{{Min: 1, Max: 4, Monster: m}}}}},
+		Rolled:  map[string][]model.Roll{"t": {{ID: "r1", Value: 2}}},
+	}
+	want := []pullRow{{Name: "Elite Goblin Warrior", EntryID: "gob1", Count: 1}}
+	if got, _ := pullRows(e.WithRolls()); !slices.Equal(got, want) {
+		t.Fatalf("pullRows = %+v, want %+v", got, want)
+	}
+}
+
 // z0t85: a room whose creatures were all taken out unhurt goes back to prepared,
 // but not for a late call about another fight, or once a creature is down.
 func TestLetsRollPutBack(t *testing.T) {
