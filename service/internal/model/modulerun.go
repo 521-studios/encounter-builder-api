@@ -22,14 +22,20 @@ type Module struct {
 	OwnerName string `json:"owner_name,omitempty"`
 	// CopiedFrom is the module this is a copy of.
 	CopiedFrom string `json:"copied_from,omitempty"`
+	// r8kxw: Open makes it readable by everyone; see open.go for these three.
+	Open       *Open        `json:"open,omitempty"`
+	OthersWork []OthersWork `json:"others_work,omitempty"`
+	Credits    []Credit     `json:"credits,omitempty"`
 	// Access is the caller's own, in answers only.
 	Access Access `json:"access,omitempty"`
+	// Via is ViaOpen when they have it only because the module is open. In answers only.
+	Via string `json:"via,omitempty"`
 	// Rev is as Encounter.Rev, for the owner only: it covers OwnerSub, short enough to guess from a hash.
 	Rev string `json:"rev,omitempty"`
 }
 
 // Stored is what of it goes in the table: not the fields that are only in answers.
-func (m Module) Stored() any           { m.Access, m.Rev = "", ""; return m }
+func (m Module) Stored() any           { m.Access, m.Via, m.Rev = "", "", ""; return m }
 func (e Encounter) Stored() any        { e.Rev = ""; return e }
 func (c Chapter) Stored() any          { c.Rev = ""; return c }
 func (s CampaignSettings) Stored() any { s.Rev = ""; return s }

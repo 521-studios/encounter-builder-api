@@ -41,6 +41,9 @@ func moduleAnswer(m model.Module) model.Module {
 	if m.Access != model.AccessOwner {
 		m.OwnerSub, m.CopiedFrom, m.Rev = "", "", ""
 	}
+	if m.Via == model.ViaOpen { // the other name was typed for the people they invited
+		m.OwnerName = m.Open.Holder
+	}
 	return m
 }
 
@@ -156,6 +159,10 @@ func (h *handler) leaveModule(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, errBody("this module is yours; delete it instead"))
 		return
 	}
+	if sc.module.Via == model.ViaOpen {
+		writeJSON(w, http.StatusBadRequest, errBody("this module is open to everyone; there's nothing to leave"))
+		return
+	}
 	h.gone(w, r, "leave", "module not found", h.cfg.Store.RemoveMember(r.Context(), sc.moduleID, auth.Subject(r.Context())))
 }
 
@@ -251,10 +258,14 @@ func (h *handler) copyModule(w http.ResponseWriter, r *http.Request) {
 	from := scopeOf(r).module
 	now := time.Now().UTC()
 	to := model.Module{ID: newID(), OwnerSub: auth.Subject(r.Context()), Name: from.Name, Source: from.Source, CopiedFrom: from.ID, CreatedAt: now, UpdatedAt: now}
+	to.OthersWork, to.Credits = from.OthersWork, from.CopyCredits(to.OwnerSub)
 	ctx, cancel := context.WithTimeout(r.Context(), copyTime)
 	defer cancel()
 	err := h.cfg.Store.CopyModule(ctx, from, to, h.copyImage)
 	if err == nil {
+		if from.Open != nil { // so we can see how often it happens
+			slog.InfoContext(r.Context(), "copied an open module", "module", from.ID, "copy", to.ID)
+		}
 		to.Access = model.AccessOwner
 		to.Rev, _ = store.Rev(to) // it was just stored, so it marshals
 		writeJSON(w, http.StatusCreated, moduleAnswer(to))

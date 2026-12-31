@@ -71,7 +71,8 @@ func notFoundIfCanceled(err error) error {
 	return err
 }
 
-// ModuleAccess is what sub may do with m; "" is nothing.
+// ModuleAccess is what sub may do with m as its owner or a guest; "" is nothing. It leaves
+// out that m may be open to everyone, which an invite must still be able to improve on.
 func (s *Store) ModuleAccess(ctx context.Context, m model.Module, sub string) (model.Access, error) {
 	if sub == "" {
 		return "", nil
@@ -131,15 +132,7 @@ func (s *Store) Sharing(ctx context.Context, moduleID string, now time.Time) ([]
 // ErrNotFound: the module is gone.
 func (s *Store) CreateInvite(ctx context.Context, moduleID string, inv model.Invite, ownerName string) error {
 	if ownerName != "" {
-		err := s.edit(ctx, key(modulePK(moduleID), metaSK), func(b json.RawMessage) (json.RawMessage, error) {
-			var m model.Module
-			if err := json.Unmarshal(b, &m); err != nil {
-				return nil, err
-			}
-			m.OwnerName = ownerName
-			return marshal(m)
-		})
-		if err != nil {
+		if _, err := s.EditModule(ctx, moduleID, "", func(m *model.Module) { m.OwnerName = ownerName }); err != nil {
 			return err
 		}
 	}
@@ -216,6 +209,13 @@ func (s *Store) MemberSub(ctx context.Context, moduleID, memberID string) (strin
 
 // DeleteSharing removes everyone's access to a module but its owner's, and its invites.
 func (s *Store) DeleteSharing(ctx context.Context, moduleID string) error {
+	_, err := s.CloseModule(ctx, moduleID)
+	if errors.Is(err, ErrNotFound) { // its META is gone already; the list may still have it
+		err = s.del(ctx, openPK, moduleSK+moduleID)
+	}
+	if err != nil {
+		return err
+	}
 	// Invites first: once they're gone nobody new can join behind the sweep.
 	for _, prefix := range []string{inviteSK, memberSK} {
 		ids, err := s.listSKs(ctx, modulePK(moduleID), prefix)
@@ -282,7 +282,9 @@ func (s *Store) CopyModule(ctx context.Context, from, to model.Module, copyImage
 		return err
 	}
 	still := s.exists(modulePK(from.ID), metaSK)
-	if from.OwnerSub != to.OwnerSub {
+	if from.Via == model.ViaOpen {
+		still = s.exists(openPK, moduleSK+from.ID)
+	} else if from.OwnerSub != to.OwnerSub {
 		still = s.exists(modulePK(from.ID), memberSK+to.OwnerSub)
 	}
 	return notFoundIfCanceled(s.transact(ctx, put(s.table, meta), still))

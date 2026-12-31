@@ -34,6 +34,8 @@ func (h *handler) me(w http.ResponseWriter, r *http.Request) {
 		"party_treasure": h.cfg.PartyTreasure != nil,
 		// ...and "Run in lets-roll" when the combat push isn't wired up.
 		"combat_push": h.cfg.CombatPush != nil,
+		// r8kxw: may open their own modules to everyone.
+		"admin": auth.Admin(r.Context()),
 	})
 }
 

@@ -46,7 +46,7 @@ type memDynamo struct {
 // maybeStale refuses a read of who may see a module, or of what a delete sweeps, that
 // DynamoDB could answer from before the last write.
 func maybeStale(pk string, consistent *bool) error {
-	if !aws.ToBool(consistent) && (strings.HasPrefix(pk, "MODULE#") || strings.HasPrefix(pk, "MEMBER#") || strings.HasPrefix(pk, "INVITE#")) {
+	if !aws.ToBool(consistent) && (strings.HasPrefix(pk, "MODULE#") || strings.HasPrefix(pk, "MEMBER#") || strings.HasPrefix(pk, "INVITE#") || pk == "OPEN") {
 		return errors.New("not a consistent read: " + pk)
 	}
 	return nil
@@ -106,6 +106,9 @@ func (m *memDynamo) TransactWriteItems(_ context.Context, in *dynamodb.TransactW
 			cur = m.items[ck(k)]
 		}
 		if cond != nil && ((strings.Contains(*cond, "attribute_exists(pk)") && cur == nil) || (strings.Contains(*cond, "released") && cur["released"] != nil)) {
+			code, failed = "ConditionalCheckFailed", true
+		}
+		if it.Put != nil && it.Put.ExpressionAttributeValues[":was"] != nil && !reflect.DeepEqual(cur["payload"], it.Put.ExpressionAttributeValues[":was"]) {
 			code, failed = "ConditionalCheckFailed", true
 		}
 		reasons[i] = types.CancellationReason{Code: aws.String(code)}

@@ -68,6 +68,16 @@ func (sc scope) settings(cs model.CampaignSettings) model.CampaignSettings {
 	return cs
 }
 
+// withAccess is m with what the caller may do with it, and whether that's only because it's open (r8kxw).
+func (h *handler) withAccess(ctx context.Context, m model.Module) (model.Module, error) {
+	var err error
+	m.Access, err = h.cfg.Store.ModuleAccess(ctx, m, auth.Subject(ctx))
+	if err == nil && m.Access == "" && m.Open != nil {
+		m.Access, m.Via = model.AccessRead, model.ViaOpen
+	}
+	return m, err
+}
+
 // needs gates /modules/{moduleID}/… (65f2k): the caller must have at least this access.
 // None at all is a 404, the same as a module that doesn't exist, so ids don't leak; not
 // enough is a 403, as they know it's there.
@@ -75,7 +85,7 @@ func (h *handler) needs(need model.Access, next http.HandlerFunc) http.HandlerFu
 	return func(w http.ResponseWriter, r *http.Request) {
 		m, err := h.cfg.Store.GetModule(r.Context(), chi.URLParam(r, "moduleID"))
 		if err == nil {
-			m.Access, err = h.cfg.Store.ModuleAccess(r.Context(), m, auth.Subject(r.Context()))
+			m, err = h.withAccess(r.Context(), m)
 		}
 		if errors.Is(err, store.ErrNotFound) || (err == nil && m.Access == "") {
 			writeJSON(w, http.StatusNotFound, errBody("module not found"))
@@ -87,7 +97,7 @@ func (h *handler) needs(need model.Access, next http.HandlerFunc) http.HandlerFu
 			return
 		}
 		if !m.Access.Allows(need) {
-			writeJSON(w, http.StatusForbidden, errBody("this module is shared with you to read; make your own copy to change or run it"))
+			writeJSON(w, http.StatusForbidden, errBody("you can only read this module; make your own copy to change or run it"))
 			return
 		}
 		next(w, withScope(r, scope{

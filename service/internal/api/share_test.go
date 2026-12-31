@@ -83,6 +83,19 @@ func TestModuleRoutesByAccess(t *testing.T) {
 			t.Errorf("%s with no access = %d %s, want 404", op, rec.Code, rec.Body)
 		}
 		may := slices.Contains(guestMay, op)
+		// Open to everyone (r8kxw) is what a reader may do, but there's nothing to leave.
+		open := share(t)
+		if _, err := open.h.cfg.Store.OpenModule(context.Background(), open.mod, model.OpenInput{Holder: "Dee"}, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		openPath := strings.NewReplacer("{encounterID}", open.room, "{chapterID}", open.chapter).Replace(open.base + tail)
+		rec, want := do(t, open.other, method, openPath, body), http.StatusForbidden
+		if op == "DELETE /members/me" {
+			want = http.StatusBadRequest
+		}
+		if ok := may && op != "DELETE /members/me"; (ok && rec.Code >= 300) || (!ok && rec.Code != want) {
+			t.Errorf("%s on an open module = %d %s", op, rec.Code, rec.Body)
+		}
 		if may {
 			seen++
 		} else if rec := do(t, s.guest, method, path, body); rec.Code != http.StatusForbidden {
@@ -99,6 +112,9 @@ func TestModuleRoutesByAccess(t *testing.T) {
 			if method == http.MethodGet && !reflect.DeepEqual(had, s.mem.items) {
 				t.Errorf("%s by a reader changed the table", op)
 			}
+		}
+		if op == "PUT /open" { // an admin's: TestOnlyAnAdminOpensTheirOwn
+			return nil
 		}
 		if rec := do(t, s.owner, method, path, body); rec.Code == http.StatusForbidden || strings.Contains(rec.Body.String(), "module not found") {
 			t.Errorf("%s by the owner = %d %s", op, rec.Code, rec.Body)
