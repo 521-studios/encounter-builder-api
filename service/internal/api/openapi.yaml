@@ -191,7 +191,8 @@ paths:
       description: |
         The answer's `token` is shown this once; send it as
         `https://encounters.521studios.com/#join=<token>`. It lasts 14 days. A module can
-        have 20 people and open links in all.
+        have 20 people and open links in all. Revoking the API token that made a link
+        doesn't cancel it or remove the people it let in.
       x-scopes: [eb.write]
       requestBody:
         required: true

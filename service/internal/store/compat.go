@@ -289,6 +289,7 @@ func (s *Store) listSKs(ctx context.Context, pk, prefix string) ([]string, error
 	for {
 		res, err := s.db.Query(ctx, &dynamodb.QueryInput{
 			TableName:              aws.String(s.table),
+			ConsistentRead:         aws.Bool(true), // deletes sweep by it: a row just written must be in it
 			KeyConditionExpression: aws.String("pk = :pk AND begins_with(sk, :sk)"),
 			ExpressionAttributeValues: map[string]types.AttributeValue{
 				":pk": &types.AttributeValueMemberS{Value: pk},

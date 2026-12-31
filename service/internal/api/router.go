@@ -79,6 +79,7 @@ func NewRouter(cfg Config) *chi.Mux {
 
 	r := chi.NewRouter()
 	r.Use(requestLogger)
+	r.Use(middleware.StripSlashes) // /encounters/ is /encounters
 	// A Lambda answer is capped at 6 MB, and a list returns every encounter in full (hm8b).
 	r.Use(middleware.Compress(gzip.DefaultCompression, "application/json"))
 

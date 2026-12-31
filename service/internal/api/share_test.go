@@ -4,15 +4,19 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/521studios/encounter-builder-api/internal/auth"
 	"github.com/521studios/encounter-builder-api/internal/model"
 	"github.com/go-chi/chi/v5"
+	"github.com/lestrrat-go/jwx/v2/jwt"
 )
 
 // shared is u7's module, read by guest u8, with one room, one chapter and one open invite.
@@ -87,8 +91,12 @@ func TestModuleRoutesByAccess(t *testing.T) {
 			t.Errorf("%s: a refused request changed the table", op)
 		}
 		if may {
+			had := maps.Clone(s.mem.items)
 			if rec := do(t, s.guest, method, path, body); rec.Code >= 300 {
 				t.Errorf("%s by a reader = %d %s", op, rec.Code, rec.Body)
+			}
+			if method == http.MethodGet && !reflect.DeepEqual(had, s.mem.items) {
+				t.Errorf("%s by a reader changed the table", op)
 			}
 		}
 		if rec := do(t, s.owner, method, path, body); rec.Code == http.StatusForbidden || strings.Contains(rec.Body.String(), "module not found") {
@@ -162,7 +170,7 @@ func TestInvites(t *testing.T) {
 	}
 	m, _ := s.h.cfg.Store.GetModule(context.Background(), s.mod)
 	old := model.Invite{ID: inviteID("old"), ModuleID: s.mod, Name: "Late", Access: "read", ExpiresAt: time.Now().Add(-time.Minute)}
-	if err := s.h.cfg.Store.CreateInvite(context.Background(), m, old); err != nil {
+	if err := s.h.cfg.Store.CreateInvite(context.Background(), m, old, false); err != nil {
 		t.Fatal(err)
 	}
 	if rec := accept(t, fourth, "old"); rec.Code != http.StatusNotFound {
@@ -195,6 +203,78 @@ func TestInvites(t *testing.T) {
 	}
 	if rec := do(t, s.owner, http.MethodPost, s.base+"/invites", `{"name":"X","access":"read"}`); rec.Code != http.StatusConflict {
 		t.Errorf("one too many = %d", rec.Code)
+	}
+}
+
+// Whatever lands just before an accept or a cancel, only one of them wins.
+func TestInviteRaces(t *testing.T) {
+	for name, c := range map[string]struct {
+		first      func(t *testing.T, s shared, id, token string)
+		then       func(t *testing.T, s shared, id, token string) *httptest.ResponseRecorder
+		otherReads int
+	}{
+		"used, then accepted": {
+			func(t *testing.T, s shared, _, token string) { accept(t, moduleRoutes(s.h, "u5"), token) },
+			func(t *testing.T, s shared, _, token string) *httptest.ResponseRecorder {
+				return accept(t, s.other, token)
+			},
+			http.StatusNotFound,
+		},
+		"module gone, then accepted": {
+			func(_ *testing.T, s shared, _, _ string) { delete(s.mem.items, "MODULE#"+s.mod+"\x00META") },
+			func(t *testing.T, s shared, _, token string) *httptest.ResponseRecorder {
+				return accept(t, s.other, token)
+			},
+			http.StatusNotFound,
+		},
+		"accepted, then cancelled": {
+			func(t *testing.T, s shared, _, token string) { accept(t, s.other, token) },
+			func(t *testing.T, s shared, id, _ string) *httptest.ResponseRecorder {
+				return do(t, s.owner, http.MethodDelete, s.base+"/invites/"+id, "")
+			},
+			http.StatusOK,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := share(t)
+			id, token := s.invite(t, "Sam")
+			s.mem.beforeTx = func() { c.first(t, s, id, token) }
+			if rec := c.then(t, s, id, token); rec.Code != http.StatusNotFound {
+				t.Errorf("the second = %d %s, want 404", rec.Code, rec.Body)
+			}
+			if rec := do(t, s.other, http.MethodGet, s.base+"/encounters", ""); rec.Code != c.otherReads {
+				t.Errorf("then u9 reads = %d, want %d", rec.Code, c.otherReads)
+			}
+		})
+	}
+}
+
+func TestActingAsSomeoneCantShare(t *testing.T) {
+	s := share(t)
+	tok, err := jwt.NewBuilder().Subject("u7").Claim("act", map[string]any{"sub": "1"}).Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	acting := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.owner.ServeHTTP(w, r.WithContext(auth.WithToken(r.Context(), tok)))
+	})
+	had := len(s.mem.items)
+	rec := do(t, acting, http.MethodPost, s.base+"/invites", `{"name":"Me","access":"read","owner_name":"Olive"}`)
+	if rec.Code != http.StatusForbidden || len(s.mem.items) != had {
+		t.Errorf("invite while acting as the owner = %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(t, acting, http.MethodGet, s.base+"/sharing", ""); rec.Code != http.StatusOK {
+		t.Errorf("look at the sharing = %d", rec.Code)
+	}
+}
+
+// A second invite under the same name leaves a rename that landed meanwhile alone.
+func TestInviteKeepsARename(t *testing.T) {
+	s := share(t)
+	s.mem.beforeTx = func() { do(t, s.owner, http.MethodPut, s.base, `{"name":"Renamed"}`) }
+	s.invite(t, "Sam")
+	if m, _ := s.h.cfg.Store.GetModule(context.Background(), s.mod); m.Name != "Renamed" || m.OwnerName != "Olive" {
+		t.Errorf("module = %+v", m)
 	}
 }
 
@@ -256,6 +336,18 @@ func TestDeletingASharedModuleRemovesItsPeople(t *testing.T) {
 	}
 	for k := range s.mem.items {
 		t.Errorf("left %q", k)
+	}
+}
+
+// A copy under way must lose its access before the pictures start to go.
+func TestDeletingASharedModuleTakesAccessBeforePictures(t *testing.T) {
+	s := share(t)
+	s.h.cfg.Maps = &fakeMaps{objects: map[string]string{"maps/" + s.mod + "/" + s.chapter + "/a.png": "image/png"}, delErr: errors.New("s3 down")}
+	if rec := do(t, s.owner, http.MethodDelete, s.base, ""); rec.Code != http.StatusInternalServerError {
+		t.Fatalf("delete = %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(t, s.guest, http.MethodGet, s.base+"/encounters", ""); rec.Code != http.StatusNotFound {
+		t.Errorf("the guest still reads: %d", rec.Code)
 	}
 }
 

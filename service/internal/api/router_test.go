@@ -55,6 +55,7 @@ func TestRouter_ProtectedRoutesRequireToken(t *testing.T) {
 		"kill reports are dark":      {http.MethodPost, "/api/app/lets-roll/games/g1/runs/r1/encounters/e1/kill-reports", http.StatusServiceUnavailable},
 		"GM kills require a token":   {http.MethodPost, "/api/app/runs/r1/encounters/e1/kills", http.StatusUnauthorized},
 		"run encounter protected":    {http.MethodGet, "/api/app/runs/r1/encounters/e1", http.StatusUnauthorized},
+		"a slash at the end":         {http.MethodGet, "/api/app/modules/m1/encounters/", http.StatusUnauthorized},
 		"module encounter protected": {http.MethodGet, "/api/app/modules/m1/encounters/e1", http.StatusUnauthorized},
 	}
 	for name, tc := range cases {

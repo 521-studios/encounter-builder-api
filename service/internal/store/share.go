@@ -127,16 +127,22 @@ func (s *Store) Sharing(ctx context.Context, moduleID string, now time.Time) ([]
 	return members, invites, nil
 }
 
-// CreateInvite stores an invite to m, and m itself, whose OwnerName may be new.
+// CreateInvite stores an invite to m, and m itself if its OwnerName is new.
 // ErrNotFound: the module is gone.
-func (s *Store) CreateInvite(ctx context.Context, m model.Module, inv model.Invite) error {
-	m.Access = ""
-	meta, err := item(modulePK(m.ID), metaSK, m)
-	if err != nil {
-		return err
+//
+// ponytail: a rename saved in the same moment as a new OwnerName can undo it, or be undone.
+// One person does both, and the Share box asks for the name again. A version on META would end it.
+func (s *Store) CreateInvite(ctx context.Context, m model.Module, inv model.Invite, newOwnerName bool) error {
+	tx := []types.TransactWriteItem{s.exists(modulePK(m.ID), metaSK)}
+	if newOwnerName {
+		m.Access = ""
+		meta, err := item(modulePK(m.ID), metaSK, m)
+		if err != nil {
+			return err
+		}
+		tx[0] = put(s.table, meta)
+		tx[0].Put.ConditionExpression = aws.String("attribute_exists(pk)")
 	}
-	tx := []types.TransactWriteItem{put(s.table, meta)}
-	tx[0].Put.ConditionExpression = aws.String("attribute_exists(pk)")
 	for _, k := range [][2]string{{invitePK(inv.ID), "INVITE"}, {modulePK(m.ID), inviteSK + inv.ID}} {
 		it, err := item(k[0], k[1], inv)
 		if err != nil {
@@ -157,13 +163,15 @@ func (s *Store) GetInvite(ctx context.Context, id string, now time.Time) (model.
 	return inv, err
 }
 
-// CancelInvite removes a module's invite, if it's there.
+// CancelInvite removes a module's invite. ErrNotFound: it isn't there, or was used meanwhile.
 func (s *Store) CancelInvite(ctx context.Context, moduleID, id string) error {
 	// Only through the module, so an owner can't cancel another module's.
 	if _, err := getItem[model.Invite](ctx, s, modulePK(moduleID), inviteSK+id); err != nil {
 		return err
 	}
-	return s.transact(ctx, s.delTx(invitePK(id), "INVITE"), s.delTx(modulePK(moduleID), inviteSK+id))
+	open := s.delTx(invitePK(id), "INVITE")
+	open.Delete.ConditionExpression = aws.String("attribute_exists(pk)")
+	return notFoundIfCanceled(s.transact(ctx, open, s.delTx(modulePK(moduleID), inviteSK+id)))
 }
 
 // AcceptInvite turns an invite into sub's place on the module, in one transaction: a
@@ -207,7 +215,8 @@ func (s *Store) MemberSub(ctx context.Context, moduleID, memberID string) (strin
 
 // DeleteSharing removes everyone's access to a module but its owner's, and its invites.
 func (s *Store) DeleteSharing(ctx context.Context, moduleID string) error {
-	for _, prefix := range []string{memberSK, inviteSK} {
+	// Invites first: once they're gone nobody new can join behind the sweep.
+	for _, prefix := range []string{inviteSK, memberSK} {
 		ids, err := s.listSKs(ctx, modulePK(moduleID), prefix)
 		if err != nil {
 			return err

@@ -70,6 +70,11 @@ func (h *handler) getSharing(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) createInvite(w http.ResponseWriter, r *http.Request) {
+	// An administrator acting as the owner could let their own account in, and stay in.
+	if auth.Actor(auth.Token(r.Context())) != "" {
+		writeJSON(w, http.StatusForbidden, errBody("you can't share a module while acting as someone else"))
+		return
+	}
 	var in struct {
 		Name      string       `json:"name"`
 		Access    model.Access `json:"access"`
@@ -88,6 +93,7 @@ func (h *handler) createInvite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m := scopeOf(r).module
+	had := m.OwnerName
 	if strings.TrimSpace(in.OwnerName) != "" {
 		m.OwnerName = in.OwnerName
 	}
@@ -110,7 +116,7 @@ func (h *handler) createInvite(w http.ResponseWriter, r *http.Request) {
 	_, _ = rand.Read(b[:]) // as newID
 	token := base64.RawURLEncoding.EncodeToString(b[:])
 	inv := model.Invite{ID: inviteID(token), ModuleID: m.ID, Name: name, Access: in.Access, CreatedAt: now, ExpiresAt: now.Add(inviteLife)}
-	err = h.cfg.Store.CreateInvite(r.Context(), m, inv)
+	err = h.cfg.Store.CreateInvite(r.Context(), m, inv, m.OwnerName != had)
 	if errors.Is(err, store.ErrNotFound) {
 		writeJSON(w, http.StatusNotFound, errBody("module not found"))
 		return
