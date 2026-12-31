@@ -52,7 +52,7 @@ func TestCompatWritesModuleAndRunNotCampaign(t *testing.T) {
 	if err := putBoth(ctx, c, sc, enc); err != nil {
 		t.Fatal(err)
 	}
-	_ = c.PutChapter(ctx, sc, model.Chapter{ID: "c1", Name: "One"})
+	_, _ = c.SaveChapter(ctx, sc, model.Chapter{ID: "c1", Name: "One"}, "")
 	for k := range f.items {
 		if strings.HasPrefix(k, "CAMPAIGN#") {
 			t.Fatalf("compat wrote a legacy item %q", k)

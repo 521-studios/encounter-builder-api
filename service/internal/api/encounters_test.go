@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/lestrrat-go/jwx/v2/jwt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -124,7 +125,7 @@ func (m *memDynamo) GetItem(_ context.Context, in *dynamodb.GetItemInput, _ ...f
 	if err := maybeStale(av(in.Key["pk"]), in.ConsistentRead); err != nil {
 		return nil, err
 	}
-	out := &dynamodb.GetItemOutput{Item: m.items[ck(in.Key)]}
+	out := &dynamodb.GetItemOutput{Item: maps.Clone(m.items[ck(in.Key)])}
 	if f := m.afterGet; f != nil && strings.HasPrefix(av(in.Key["sk"]), "PROGRESS#") {
 		m.afterGet = nil
 		f()

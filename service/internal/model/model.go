@@ -712,6 +712,10 @@ type ContentItem struct {
 
 type Encounter struct {
 	ID string `json:"id"`
+	// Rev is the version of the module's room (never the run's play state): a hash of what
+	// is stored, in answers only. A save that sends it back is refused if someone else has
+	// saved meanwhile (65f2k); one without it writes over whatever is there.
+	Rev string `json:"rev,omitempty"`
 	// campaign_id names the lets-roll game on the /campaigns routes only; the
 	// /modules and /runs routes answer with module_id (and run_id) instead.
 	CampaignID      string          `json:"campaign_id,omitempty"`
@@ -881,6 +885,7 @@ type KeptMonster struct {
 // link is intentionally soft — see Encounter.ChapterID).
 type Chapter struct {
 	ID         string `json:"id"`
+	Rev        string `json:"rev,omitempty"`         // see Encounter.Rev
 	CampaignID string `json:"campaign_id,omitempty"` // the game, on /campaigns routes
 	ModuleID   string `json:"module_id,omitempty"`   // on /modules routes
 	Name       string `json:"name"`
@@ -1010,6 +1015,7 @@ func (in MapImageInput) Resolve(keyPrefix string) (MapImage, error) {
 // id/campaign/timestamps). Order + MapPositions are touch-only-when-supplied (omit =
 // leave unchanged) so a rename/party edit that doesn't send them can't wipe them.
 type ChapterInput struct {
+	Rev          string           `json:"rev,omitempty"`
 	Name         string           `json:"name"`
 	Order        *int             `json:"order,omitempty"`
 	PartyLevel   *int             `json:"party_level,omitempty"`
@@ -1040,11 +1046,13 @@ type CampaignSettings struct {
 	PartySize  *int       `json:"party_size,omitempty"`
 	Edition    *string    `json:"edition,omitempty"` // fe1z: "legacy" or "remastered"; nil = remastered first
 	UpdatedAt  *time.Time `json:"updated_at,omitempty"`
+	Rev        string     `json:"rev,omitempty"` // see Encounter.Rev
 }
 
 // CampaignSettingsInput is the client-writable shape (PUT replaces the settings;
 // server owns campaign id + timestamp).
 type CampaignSettingsInput struct {
+	Rev        string  `json:"rev,omitempty"`
 	PartyLevel *int    `json:"party_level,omitempty"`
 	PartySize  *int    `json:"party_size,omitempty"`
 	Edition    *string `json:"edition,omitempty"`
@@ -1308,6 +1316,7 @@ func creatureFieldLabel(t ContentType) string {
 // status lifecycle, timestamps) simply aren't in this struct, so a client can't
 // set them — the handler maps the validated input onto a server-owned Encounter.
 type EncounterInput struct {
+	Rev             string          `json:"rev,omitempty"`
 	Name            string          `json:"name"`
 	ChapterID       string          `json:"chapter_id,omitempty"`
 	Description     string          `json:"description,omitempty"`

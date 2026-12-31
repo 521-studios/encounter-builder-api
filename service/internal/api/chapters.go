@@ -43,7 +43,8 @@ func (h *handler) createChapter(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sc := scopeOf(r)
-	if err := h.cfg.Store.PutChapter(r.Context(), sc.Scope, ch); err != nil {
+	var err error
+	if ch.Rev, err = h.cfg.Store.SaveChapter(r.Context(), sc.Scope, ch, ""); err != nil {
 		writeJSON(w, http.StatusInternalServerError, errBody("could not save chapter"))
 		return
 	}
@@ -82,6 +83,10 @@ func (h *handler) updateChapter(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, errBody(err.Error()))
 		return
 	}
+	if in.Rev != "" && in.Rev != ch.Rev {
+		writeStale(w, scopeOf(r).chapter(ch))
+		return
+	}
 	ch.Name = in.Name
 	if in.Order != nil {
 		ch.Order = *in.Order
@@ -108,7 +113,15 @@ func (h *handler) updateChapter(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ch.UpdatedAt = time.Now().UTC()
-	if err := h.cfg.Store.PutChapter(r.Context(), sc.Scope, ch); err != nil {
+	var err error
+	ch.Rev, err = h.cfg.Store.SaveChapter(r.Context(), sc.Scope, ch, in.Rev)
+	if staleRev(err) {
+		if now, ok := h.loadChapter(w, r); ok {
+			writeStale(w, sc.chapter(now))
+		}
+		return
+	}
+	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, errBody("could not save chapter"))
 		return
 	}

@@ -135,7 +135,6 @@ func (s *Store) Sharing(ctx context.Context, moduleID string, now time.Time) ([]
 func (s *Store) CreateInvite(ctx context.Context, m model.Module, inv model.Invite, newOwnerName bool) error {
 	tx := []types.TransactWriteItem{s.exists(modulePK(m.ID), metaSK)}
 	if newOwnerName {
-		m.Access = ""
 		meta, err := item(modulePK(m.ID), metaSK, m)
 		if err != nil {
 			return err
@@ -276,7 +275,6 @@ func (s *Store) CopyModule(ctx context.Context, from, to model.Module, copyImage
 	if err := together(ctx, 16, writes); err != nil {
 		return err
 	}
-	to.Access = ""
 	meta, err := item(modulePK(to.ID), metaSK, to)
 	if err != nil {
 		return err

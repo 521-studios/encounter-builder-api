@@ -33,6 +33,7 @@ func TestStore_ChapterPutGetRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetChapter: %v", err)
 	}
+	got.Rev = "" // of the answer, not stored
 	wantJSON, _ := json.Marshal(want)
 	gotJSON, _ := json.Marshal(got)
 	if string(wantJSON) != string(gotJSON) {

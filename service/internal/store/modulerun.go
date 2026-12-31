@@ -119,7 +119,6 @@ func put(table string, it map[string]types.AttributeValue) types.TransactWriteIt
 
 // PutModule writes a module's META and its owner pointer together.
 func (s *Store) PutModule(ctx context.Context, m model.Module) error {
-	m.Access = ""
 	meta, err := item(modulePK(m.ID), metaSK, m)
 	if err != nil {
 		return err

@@ -52,11 +52,12 @@ func (e *ErrInUse) Error() string { return "in use by runs " + strings.Join(e.Ru
 // Progress: the run's progress only. Released stays one-way on the progress item
 // (ErrReleased), and takes a copy of the authored part it was released with (y95w).
 func (c *Compat) Put(ctx context.Context, sc Scope, enc model.Encounter) error {
-	a, p := model.SplitEncounter(enc)
-	a.CampaignID = sc.Module
 	if sc.Mode == Authored {
-		return c.PutModuleEncounter(ctx, sc.Module, a)
+		_, err := c.SaveEncounter(ctx, sc, enc, "")
+		return err
 	}
+	a, p := model.SplitEncounter(enc)
+	a.CampaignID, a.Rev = sc.Module, ""
 	if p.Status != model.StatusReleased {
 		return c.PutProgress(ctx, sc.Run, p)
 	}
@@ -160,11 +161,6 @@ func (c *Compat) Delete(ctx context.Context, sc Scope, id string) error {
 	return &ErrInUse{Runs: released}
 }
 
-func (c *Compat) PutChapter(ctx context.Context, sc Scope, ch model.Chapter) error {
-	ch.CampaignID = sc.Module
-	return c.PutModuleChapter(ctx, sc.Module, ch)
-}
-
 func (c *Compat) GetChapter(ctx context.Context, sc Scope, id string) (model.Chapter, error) {
 	return c.GetModuleChapter(ctx, sc.Module, id)
 }
@@ -190,11 +186,6 @@ func (c *Compat) DeleteChapter(ctx context.Context, sc Scope, id string) error {
 
 func (c *Compat) GetSettings(ctx context.Context, sc Scope) (model.CampaignSettings, error) {
 	return c.GetModuleSettings(ctx, sc.Module)
-}
-
-func (c *Compat) PutSettings(ctx context.Context, sc Scope, cs model.CampaignSettings) error {
-	cs.CampaignID = sc.Module
-	return c.PutModuleSettings(ctx, sc.Module, cs)
 }
 
 // ListModules returns the modules ownerSub owns, by name.

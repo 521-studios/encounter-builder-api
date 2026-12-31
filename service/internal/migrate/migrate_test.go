@@ -125,7 +125,7 @@ func TestForwardCopiesAndIsIdempotent(t *testing.T) {
 		a, _ := st.GetModuleEncounter(ctx, mid, want.ID)
 		p, _ := st.GetProgress(ctx, rid, want.ID)
 		got := model.MergeEncounter(a, p)
-		got.CampaignID = "42"
+		got.CampaignID, got.Rev = "42", ""
 		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("merged %s differs:\n got %+v\nwant %+v", want.ID, got, want)
 		}
@@ -136,7 +136,7 @@ func TestForwardCopiesAndIsIdempotent(t *testing.T) {
 	game := store.Scope{Module: mid, Run: rid, Mode: store.Progress}
 	for _, want := range orig {
 		got, err := compat.Get(ctx, game, want.ID)
-		got.CampaignID = "42" // the /campaigns presenter names the game
+		got.CampaignID, got.Rev = "42", "" // the /campaigns presenter names the game
 		if err != nil || !reflect.DeepEqual(got, want) {
 			t.Fatalf("compat %s = %+v, %v\nwant %+v", want.ID, got, err, want)
 		}

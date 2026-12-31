@@ -94,7 +94,8 @@ func (h *handler) createEncounter(w http.ResponseWriter, r *http.Request) {
 	if sc.Mode == store.Authored {
 		model.AddGearLines(&model.Encounter{}, &enc, newID) // gql1.8: creature gear is treasure
 	}
-	if err := h.cfg.Store.Put(r.Context(), sc.Scope, enc); err != nil {
+	var err error
+	if enc.Rev, err = h.cfg.Store.SaveEncounter(r.Context(), sc.Scope, enc, ""); err != nil {
 		writeSaveError(w, err)
 		return
 	}
@@ -154,6 +155,10 @@ func (h *handler) updateEncounter(w http.ResponseWriter, r *http.Request) {
 	case "", model.StatusPrepared, model.StatusExecuting, model.StatusComplete, model.StatusSkipped:
 	default:
 		writeJSON(w, http.StatusBadRequest, errBody("status must be prepared, executing, complete or skipped"))
+		return
+	}
+	if in.Rev != "" && in.Rev != existing.Rev {
+		writeStale(w, scopeOf(r).encounter(existing))
 		return
 	}
 	existing.Name = in.Name
@@ -258,7 +263,19 @@ func (h *handler) updateEncounter(w http.ResponseWriter, r *http.Request) {
 		model.AddGearLines(&orig, &existing, newID)
 		model.DropStaleLabRecords(&orig, &existing)
 	}
-	if err := h.cfg.Store.Put(r.Context(), sc.Scope, existing); err != nil {
+	var err error
+	if sc.Mode == store.Authored {
+		existing.Rev, err = h.cfg.Store.SaveEncounter(r.Context(), sc.Scope, existing, in.Rev)
+	} else {
+		err = h.cfg.Store.Put(r.Context(), sc.Scope, existing)
+	}
+	if staleRev(err) {
+		if now, ok := h.loadEncounter(w, r); ok {
+			writeStale(w, sc.encounter(now))
+		}
+		return
+	}
+	if err != nil {
 		writeSaveError(w, err)
 		return
 	}

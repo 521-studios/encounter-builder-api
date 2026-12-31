@@ -39,7 +39,7 @@ const inviteGone = "this link doesn't work any more: it was used or cancelled, o
 // moduleAnswer is m as its Access lets the caller see it.
 func moduleAnswer(m model.Module) model.Module {
 	if m.Access != model.AccessOwner {
-		m.OwnerSub, m.CopiedFrom = "", ""
+		m.OwnerSub, m.CopiedFrom, m.Rev = "", "", ""
 	}
 	return m
 }

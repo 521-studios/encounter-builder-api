@@ -16,6 +16,7 @@ import (
 // shared with them (share.go).
 
 type moduleInput struct {
+	Rev    string                    `json:"rev"`
 	Name   string                    `json:"name"`
 	Source model.Patch[model.Source] `json:"source"` // the book (gql1.1); omit keeps, null clears
 }
@@ -70,6 +71,7 @@ func (h *handler) createModule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m.Access = model.AccessOwner
+	m.Rev, _ = store.Rev(m) // it was just stored, so it marshals
 	writeJSON(w, http.StatusCreated, m)
 }
 
@@ -91,7 +93,16 @@ func (h *handler) updateModule(w http.ResponseWriter, r *http.Request) {
 		m.Source = in.Source.Value
 	}
 	m.UpdatedAt = time.Now().UTC()
-	if err := h.cfg.Store.PutModule(r.Context(), m); err != nil {
+	var err error
+	m.Rev, err = h.cfg.Store.SaveModule(r.Context(), m, in.Rev)
+	if staleRev(err) {
+		if now, err := h.cfg.Store.GetModule(r.Context(), m.ID); err == nil {
+			now.Access = m.Access
+			writeStale(w, moduleAnswer(now))
+			return
+		}
+	}
+	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, errBody("could not save module"))
 		return
 	}

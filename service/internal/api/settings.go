@@ -19,7 +19,7 @@ func (h *handler) getSettings(w http.ResponseWriter, r *http.Request) {
 	sc := scopeOf(r)
 	cs, err := h.cfg.Store.GetSettings(r.Context(), sc.Scope)
 	if errors.Is(err, store.ErrNotFound) {
-		writeJSON(w, http.StatusOK, sc.settings(model.CampaignSettings{}))
+		writeJSON(w, http.StatusOK, sc.settings(model.CampaignSettings{Rev: store.RevNone}))
 		return
 	}
 	if err != nil {
@@ -48,7 +48,15 @@ func (h *handler) putSettings(w http.ResponseWriter, r *http.Request) {
 		UpdatedAt:  &now,
 	}
 	sc := scopeOf(r)
-	if err := h.cfg.Store.PutSettings(r.Context(), sc.Scope, cs); err != nil {
+	var err error
+	cs.Rev, err = h.cfg.Store.SaveSettings(r.Context(), sc.Scope, cs, in.Rev)
+	if staleRev(err) {
+		if now, err := h.cfg.Store.GetSettings(r.Context(), sc.Scope); err == nil {
+			writeStale(w, sc.settings(now))
+			return
+		}
+	}
+	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, errBody("could not save settings"))
 		return
 	}
