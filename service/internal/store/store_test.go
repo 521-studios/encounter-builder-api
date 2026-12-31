@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,7 +21,8 @@ import (
 // fakeDynamo is an in-memory DynamoAPI keyed by "pk\x00sk".
 type fakeDynamo struct {
 	items      map[string]map[string]types.AttributeValue
-	beforeEdit func() // runs just before a conditional edit is checked, as another save would
+	beforeEdit func()     // runs just before a conditional edit is checked, as another save would
+	mu         sync.Mutex // CopyModule puts many at once
 }
 
 func newFake() *fakeDynamo {
@@ -34,6 +36,8 @@ func compositeKey(k map[string]types.AttributeValue) string {
 }
 
 func (f *fakeDynamo) PutItem(_ context.Context, in *dynamodb.PutItemInput, _ ...func(*dynamodb.Options)) (*dynamodb.PutItemOutput, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	// Conditions: attribute_not_exists(#released) (the released guard) or
 	// attribute_not_exists(pk) (create-only).
 	if c := in.ConditionExpression; c != nil {

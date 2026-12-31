@@ -22,7 +22,9 @@ info:
     Let's Roll game, owner of the module, GM of the run) apply to both kinds.
 
     **Shapes.** Two ways to reach the same encounters:
-    - `/modules/{moduleID}`: your own authored content (no play state). Answers carry `module_id`.
+    - `/modules/{moduleID}`: authored content (no play state), your own or shared with you.
+      Answers carry `module_id`. A module you have no access to is a 404. One shared with
+      you to read is a 403 for everything but reading it, copying it and leaving it.
     - `/runs/{runID}`: one play-through of a module: authored content merged with that
       run's play state; writes change play state only. Answers carry `run_id` and `module_id`.
 
@@ -36,6 +38,7 @@ security:
 tags:
   - name: me
   - name: modules
+  - name: sharing
   - name: runs
 
 paths:
@@ -102,7 +105,7 @@ paths:
   /api/app/modules:
     get:
       tags: [modules]
-      summary: List your modules (by name)
+      summary: List your modules, then those shared with you (each by name)
       x-scopes: [eb.read]
       responses:
         "200": { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Module" } } } } }
@@ -148,6 +151,158 @@ paths:
         "204": { description: Deleted }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/InUse" }
+  /api/app/modules/{moduleID}/copy:
+    parameters: [{ $ref: "#/components/parameters/moduleID" }]
+    post:
+      tags: [modules]
+      summary: Make your own copy of a module you can read
+      description: |
+        Everything its author wrote, pictures included, as a module you own. Rooms and
+        chapters keep their ids. Runs, and who it's shared with, are left out. Later
+        changes to either don't reach the other.
+      x-scopes: [eb.write]
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/Module" } } } }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/app/modules/{moduleID}/sharing:
+    parameters: [{ $ref: "#/components/parameters/moduleID" }]
+    get:
+      tags: [sharing]
+      summary: Who your module is shared with, and its open links
+      x-scopes: [eb.read]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  owner_name: { type: string, description: "what the people you invite see; empty until your first invite" }
+                  members: { type: array, items: { $ref: "#/components/schemas/Member" } }
+                  invites: { type: array, items: { $ref: "#/components/schemas/Invite" } }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/app/modules/{moduleID}/invites:
+    parameters: [{ $ref: "#/components/parameters/moduleID" }]
+    post:
+      tags: [sharing]
+      summary: Make a link that lets one person in, once
+      description: |
+        The answer's `token` is shown this once; send it as
+        `https://encounters.521studios.com/#join=<token>`. It lasts 14 days. A module can
+        have 20 people and open links in all. Revoking the API token that made a link
+        doesn't cancel it or remove the people it let in.
+      x-scopes: [eb.write]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, access]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 80, description: who it's for }
+                access: { type: string, enum: [read] }
+                owner_name: { type: string, maxLength: 80, description: "the name they'll see for you; needed the first time, then kept" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Invite"
+                  - { type: object, properties: { token: { type: string } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/app/modules/{moduleID}/invites/{inviteID}:
+    parameters:
+      - { $ref: "#/components/parameters/moduleID" }
+      - { name: inviteID, in: path, required: true, schema: { type: string } }
+    delete:
+      tags: [sharing]
+      summary: Cancel an open link
+      x-scopes: [eb.write]
+      responses:
+        "204": { description: Cancelled }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/app/modules/{moduleID}/members/{memberID}:
+    parameters:
+      - { $ref: "#/components/parameters/moduleID" }
+      - { name: memberID, in: path, required: true, schema: { type: string } }
+    delete:
+      tags: [sharing]
+      summary: End someone's access (copies they've made stay)
+      x-scopes: [eb.write]
+      responses:
+        "204": { description: Removed }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/app/modules/{moduleID}/members/me:
+    parameters: [{ $ref: "#/components/parameters/moduleID" }]
+    delete:
+      tags: [sharing]
+      summary: Leave a module shared with you
+      x-scopes: [eb.write]
+      responses:
+        "204": { description: Left }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/app/invites/look:
+    post:
+      tags: [sharing]
+      summary: See what a link offers, without using it
+      x-scopes: [eb.write]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [token], properties: { token: { type: string } } } } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  module_name: { type: string }
+                  owner_name: { type: string }
+                  name: { type: string, description: the name the owner typed for them }
+                  access: { $ref: "#/components/schemas/Access" }
+                  expires_at: { type: string, format: date-time }
+                  already: { description: "the access you have already, if any", $ref: "#/components/schemas/Access" }
+                  module_id: { type: string, description: only with `already` }
+        "404": { description: "Used, cancelled, expired or never made", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /api/app/invites/accept:
+    post:
+      tags: [sharing]
+      summary: Accept a link
+      x-scopes: [eb.write]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, name]
+              properties:
+                token: { type: string }
+                name: { type: string, minLength: 1, maxLength: 80, description: the name the owner will see }
+      responses:
+        "200": { description: The module, content: { application/json: { schema: { $ref: "#/components/schemas/Module" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { description: "Used, cancelled, expired or never made", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409":
+          description: You already have this module. The link still works for someone else.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Error"
+                  - { type: object, properties: { module_id: { type: string }, already: { $ref: "#/components/schemas/Access" } } }
   /api/app/modules/{moduleID}/encounters:
     parameters: [{ $ref: "#/components/parameters/moduleID" }]
     get:
@@ -588,7 +743,7 @@ components:
     LabAdjustment: { description: "Elite or weak on a Monster Lab creature (its level already counts its templates; add them in Monster Lab)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
     Unauthorized: { description: "Missing or invalid token (error = invalid_token)", content: { application/json: { schema: { $ref: "#/components/schemas/AuthError" } } } }
     InsufficientScope: { description: "An API token without the scope this needs (error = insufficient_scope)", content: { application/json: { schema: { $ref: "#/components/schemas/AuthError" } } } }
-    Forbidden: { description: Not your game, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    Forbidden: { description: "Not your game, or a module you may only read", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
     NotFound: { description: "Not found, or not yours", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
     Conflict: { description: Not in a state that allows this (the error says why), content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
     InUse:
@@ -627,11 +782,31 @@ components:
         error: { type: string, enum: [invalid_token, insufficient_scope, temporarily_unavailable], description: "an RFC 6750 error code, or temporarily_unavailable on a 503" }
         error_description: { type: string, description: human-readable reason }
         scope: { type: string, description: "the scope needed; only on insufficient_scope" }
+    Access: { type: string, enum: [owner, read], description: what you may do with the module }
+    Member:
+      type: object
+      properties:
+        id: { type: string, description: made for this module; not their account's }
+        name: { type: string }
+        access: { $ref: "#/components/schemas/Access" }
+        joined_at: { type: string, format: date-time }
+    Invite:
+      type: object
+      properties:
+        id: { type: string }
+        module_id: { type: string }
+        name: { type: string }
+        access: { $ref: "#/components/schemas/Access" }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
     Module:
       type: object
       properties:
         id: { type: string }
-        owner_sub: { type: string }
+        access: { $ref: "#/components/schemas/Access" }
+        owner_sub: { type: string, description: only on your own }
+        owner_name: { type: string, description: the name its owner gave for people they invite }
+        copied_from: { type: string, description: "the module it's a copy of; only on your own" }
         name: { type: string }
         source: { $ref: "#/components/schemas/Source" }
         created_at: { type: string, format: date-time }

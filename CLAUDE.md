@@ -95,6 +95,12 @@ authored edit is a 400), push and release only once the run is linked to a lets-
 game or party. Handlers read the route's scope (`api/scope.go`), not URL ids. The old `CAMPAIGN#<game_id>` items are kept read-only
 for `cmd/migrate` and its `-reverse` rollback. Plan: docs/plans/oxgu1-module-run-split.md.
 
+Sharing (65f2k, `../521-architect/docs/architecture/module-sharing.md`): the owner makes a link that works once,
+and whoever accepts it can read the module (`store/share.go`, `api/share.go`). In `mountModules` each module route
+names the access it needs; one that names none is the owner's, and `TestModuleRoutesByAccess` walks them all. Guests
+never run a shared module: `POST /modules/{id}/copy` makes it theirs (rooms as stored JSON, same ids, pictures copied).
+Invite tokens travel only in bodies, never a path or a log. No answer may carry another person's `sub`.
+
 `cmd/forget` lists or deletes all we hold of one person (oh8o9.3.4), from `store.PersonData`. A new kind of
 item or image that belongs to a person must be added there and to its test.
 

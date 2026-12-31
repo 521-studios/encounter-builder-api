@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/521studios/encounter-builder-api/internal/maps"
@@ -18,7 +19,8 @@ type fakeMaps struct {
 	heads   []string
 	cleared []string
 	// Set to make the matching S3 call fail.
-	presignErr, headErr, clearErr, putErr, listErr, delErr error
+	presignErr, headErr, clearErr, putErr, listErr, delErr, copyErr error
+	mu                                                              sync.Mutex // Copy runs many at once
 }
 
 func (f *fakeMaps) List(_ context.Context, prefix string) ([]string, error) {
@@ -479,4 +481,18 @@ func TestContentImage_BlankKeyIsAGap(t *testing.T) {
 	if len(gaps) != 1 || gaps[0].Missing[0] != "image" {
 		t.Fatalf("gaps = %+v, want one 'image' gap", gaps)
 	}
+}
+
+func (f *fakeMaps) Copy(_ context.Context, from, to string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.copyErr != nil {
+		return f.copyErr
+	}
+	ct, ok := f.objects[from]
+	if !ok {
+		return maps.ErrNotFound
+	}
+	f.objects[to] = ct
+	return nil
 }

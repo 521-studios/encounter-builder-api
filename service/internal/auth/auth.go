@@ -495,6 +495,9 @@ func Token(ctx context.Context) jwt.Token {
 
 // Actor returns act.sub (RFC 8693) for an impersonation token, or "".
 func Actor(tok jwt.Token) string {
+	if tok == nil {
+		return ""
+	}
 	v, _ := tok.Get("act")
 	m, _ := v.(map[string]interface{})
 	s, _ := m["sub"].(string)

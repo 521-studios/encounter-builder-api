@@ -8,11 +8,13 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net/url"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/aws/smithy-go"
 )
 
 // MaxBytes caps one upload (enforced by the POST policy's content-length-range).
@@ -98,6 +100,22 @@ func (s *Store) ClearPending(ctx context.Context, key string) error {
 		Key:     aws.String(key),
 		Tagging: &types.Tagging{TagSet: []types.Tag{}},
 	})
+	return err
+}
+
+// Copy copies an object, with its content type and cache header, or returns ErrNotFound.
+func (s *Store) Copy(ctx context.Context, from, to string) error {
+	_, err := s.client.CopyObject(ctx, &s3.CopyObjectInput{
+		Bucket:     aws.String(s.bucket),
+		CopySource: aws.String((&url.URL{Path: s.bucket + "/" + from}).EscapedPath()),
+		Key:        aws.String(to),
+		// No tags: a picture in use isn't pending, and copying tags needs a permission we lack.
+		TaggingDirective: types.TaggingDirectiveReplace,
+	})
+	var api smithy.APIError
+	if errors.As(err, &api) && (api.ErrorCode() == "NoSuchKey" || api.ErrorCode() == "NotFound") {
+		return ErrNotFound
+	}
 	return err
 }
 

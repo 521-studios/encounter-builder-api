@@ -1,6 +1,6 @@
 // Command forget lists everything Encounter Builder holds of one person, and deletes it only
 // when told to (oh8o9.3.4; 521-architect docs/architecture/delete-my-data.md): the modules
-// they own, the runs they GM, and the images of both.
+// they own, the runs they GM, the images of both, and their place on modules shared with them.
 //
 //	AWS_PROFILE=521-Staging-Admin go run ./cmd/forget -table encounter-builder-api-staging -sub 42 > 42.json
 //	AWS_PROFILE=521-Staging-Admin go run ./cmd/forget -table encounter-builder-api-staging -sub 42 -delete
@@ -111,12 +111,16 @@ func run(ctx context.Context, out, errOut io.Writer, st items, img images, sub s
 		}
 		verb = "deleted"
 	} else {
-		if d.Items == nil {
-			d.Items = []store.PersonItem{}
+		// Counted above, but other people's names and ids aren't this person's data.
+		theirs := []store.PersonItem{}
+		for _, it := range d.Items {
+			if !it.Others {
+				theirs = append(theirs, it)
+			}
 		}
 		enc := json.NewEncoder(out)
 		enc.SetIndent("", " ")
-		if err := enc.Encode(map[string]any{"sub": sub, "items": d.Items, "images": keys}); err != nil {
+		if err := enc.Encode(map[string]any{"sub": sub, "items": theirs, "images": keys}); err != nil {
 			return err
 		}
 	}

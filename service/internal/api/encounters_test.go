@@ -3,12 +3,14 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/lestrrat-go/jwx/v2/jwt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -31,6 +33,20 @@ type memDynamo struct {
 	// between a handler's load and its Put.
 	afterGet func()
 	queryErr error
+	// putErr, when set, can fail a PutItem (a module copy's).
+	putErr func(k string) error
+	// beforeTx, when set, runs once before the next transaction: one that lands first.
+	beforeTx func()
+	mu       sync.Mutex // a copy puts many at once
+}
+
+// maybeStale refuses a read of who may see a module, or of what a delete sweeps, that
+// DynamoDB could answer from before the last write.
+func maybeStale(pk string, consistent *bool) error {
+	if !aws.ToBool(consistent) && (strings.HasPrefix(pk, "MODULE#") || strings.HasPrefix(pk, "MEMBER#") || strings.HasPrefix(pk, "INVITE#")) {
+		return errors.New("not a consistent read: " + pk)
+	}
+	return nil
 }
 
 func newMem() *memDynamo {
@@ -40,6 +56,13 @@ func av(v types.AttributeValue) string            { return v.(*types.AttributeVa
 func ck(k map[string]types.AttributeValue) string { return av(k["pk"]) + "\x00" + av(k["sk"]) }
 
 func (m *memDynamo) PutItem(_ context.Context, in *dynamodb.PutItemInput, _ ...func(*dynamodb.Options)) (*dynamodb.PutItemOutput, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.putErr != nil {
+		if err := m.putErr(ck(in.Item)); err != nil {
+			return nil, err
+		}
+	}
 	// Conditions: attribute_not_exists(#released) (the released guard),
 	// attribute_not_exists(pk) (create-only) or payload = :was (an edit).
 	if c := in.ConditionExpression; c != nil {
@@ -56,6 +79,10 @@ func (m *memDynamo) PutItem(_ context.Context, in *dynamodb.PutItemInput, _ ...f
 	return &dynamodb.PutItemOutput{}, nil
 }
 func (m *memDynamo) TransactWriteItems(_ context.Context, in *dynamodb.TransactWriteItemsInput, _ ...func(*dynamodb.Options)) (*dynamodb.TransactWriteItemsOutput, error) {
+	if f := m.beforeTx; f != nil {
+		m.beforeTx = nil
+		f()
+	}
 	// All-or-nothing: check every condition (the released guard, or attribute_exists(pk)) first.
 	reasons := make([]types.CancellationReason, len(in.TransactItems))
 	failed := false
@@ -94,6 +121,9 @@ func (m *memDynamo) TransactWriteItems(_ context.Context, in *dynamodb.TransactW
 	return &dynamodb.TransactWriteItemsOutput{}, nil
 }
 func (m *memDynamo) GetItem(_ context.Context, in *dynamodb.GetItemInput, _ ...func(*dynamodb.Options)) (*dynamodb.GetItemOutput, error) {
+	if err := maybeStale(av(in.Key["pk"]), in.ConsistentRead); err != nil {
+		return nil, err
+	}
 	out := &dynamodb.GetItemOutput{Item: m.items[ck(in.Key)]}
 	if f := m.afterGet; f != nil && strings.HasPrefix(av(in.Key["sk"]), "PROGRESS#") {
 		m.afterGet = nil
@@ -110,7 +140,13 @@ func (m *memDynamo) Query(_ context.Context, in *dynamodb.QueryInput, _ ...func(
 		return nil, m.queryErr
 	}
 	pk := av(in.ExpressionAttributeValues[":pk"])
-	prefix := av(in.ExpressionAttributeValues[":sk"])
+	if err := maybeStale(pk, in.ConsistentRead); err != nil {
+		return nil, err
+	}
+	prefix := ""
+	if v := in.ExpressionAttributeValues[":sk"]; v != nil {
+		prefix = av(v)
+	}
 	var out []map[string]types.AttributeValue
 	for _, it := range m.items {
 		if av(it["pk"]) == pk && strings.HasPrefix(av(it["sk"]), prefix) {
