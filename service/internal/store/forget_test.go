@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/521studios/encounter-builder-api/internal/model"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
@@ -36,6 +37,17 @@ func seedPerson(t *testing.T, st *Store, sub, game string) {
 	must(st.PutProgress(ctx, second, model.Progress{EncounterID: "e1"}))
 	_, err := st.SetDefaultRun(ctx, game, main)
 	must(err)
+	// Shared with a guest, and an open invite; and they're a guest on the other person's module.
+	other := map[string]string{"4": "42", "42": "4"}[sub]
+	inv := model.Invite{ID: "used-" + sub, ModuleID: mod, ExpiresAt: time.Now().Add(time.Hour)}
+	open := model.Invite{ID: "open-" + sub, ModuleID: mod, Name: "Sam", ExpiresAt: time.Now().Add(time.Hour)}
+	m := model.Module{ID: mod, OwnerSub: sub, OwnerName: "Owner " + sub}
+	must(st.CreateInvite(ctx, m, inv))
+	must(st.AcceptInvite(ctx, inv, "guest-"+sub, model.Member{ID: "g", Name: "Guest of " + sub}))
+	must(st.CreateInvite(ctx, m, open))
+	mem, err := item(modulePK("m-"+other), memberSK+sub, model.Member{ID: "me", Name: "Me " + sub, Access: model.AccessRead})
+	must(err)
+	must(st.transact(ctx, put("t", mem), put("t", key(memberPK(sub), moduleSK+"m-"+other))))
 	must(st.putPayload(ctx, st.key(game, "e1"), model.Encounter{ID: "e1"}))
 	must(st.putPayload(ctx, st.chapterKey(game, "c1"), model.Chapter{ID: "c1"}))
 	must(st.putPayload(ctx, key(campaignPK(game), settingsSK), model.CampaignSettings{}))
@@ -89,6 +101,11 @@ func TestForgetLeavesOnlyTheOtherPerson(t *testing.T) {
 	if err := New(full, "t").PutRun(ctx, model.Run{ID: "visitor", ModuleID: "m-4", GMSub: "4", LetsRollGameID: "12"}); err != nil {
 		t.Fatal(err)
 	}
+	// 42's place on 4's module goes with the module.
+	for _, k := range []string{"MODULE#m-4\x00MEMBER#42", "MEMBER#42\x00MODULE#m-4"} {
+		full.items[k] = other.items[k]
+		delete(other.items, k)
+	}
 	n := len(full.items)
 	maps.Copy(full.items, other.items)
 
@@ -102,6 +119,13 @@ func TestForgetLeavesOnlyTheOtherPerson(t *testing.T) {
 		slices.Sort(d.ImageIDs)
 		if len(d.Items) != n || !slices.Equal(d.ImageIDs, []string{"1", "empty-4", "m-4"}) {
 			t.Fatalf("found %d items of %d, images %v", len(d.Items), n, d.ImageIDs)
+		}
+		for _, it := range d.Items { // their copy of their data names nobody else
+			about := it.PK + it.SK + string(it.Payload)
+			names := strings.Contains(about, "guest-4") || strings.Contains(about, "Guest of") || strings.Contains(about, "Sam") || strings.Contains(about, "open-4") || strings.Contains(about, "MEMBER#42")
+			if names != it.Others {
+				t.Errorf("%s %s: others = %v", it.PK, it.SK, it.Others)
+			}
 		}
 		if err := st.DeletePersonItems(ctx, d); (err != nil) != (fail < n) {
 			t.Fatalf("fail after %d: err = %v", fail, err)

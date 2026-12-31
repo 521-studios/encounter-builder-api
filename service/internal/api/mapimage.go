@@ -20,6 +20,7 @@ type MapStore interface {
 	ContentType(ctx context.Context, key string) (string, error)
 	ClearPending(ctx context.Context, key string) error
 	Put(ctx context.Context, key, contentType string, body []byte) error
+	Copy(ctx context.Context, from, to string) error
 	List(ctx context.Context, prefix string) ([]string, error)
 	Delete(ctx context.Context, key string) error
 }

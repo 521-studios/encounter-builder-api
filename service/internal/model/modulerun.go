@@ -13,11 +13,48 @@ import (
 // Module is the META item of a MODULE# partition.
 type Module struct {
 	ID        string    `json:"id"`
-	OwnerSub  string    `json:"owner_sub"`
+	OwnerSub  string    `json:"owner_sub,omitempty"` // left out of what a guest gets
 	Name      string    `json:"name"`
 	Source    *Source   `json:"source,omitempty"` // gql1.1: the book
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
+	// OwnerName is what the owner typed for the people they invite to see (65f2k).
+	OwnerName string `json:"owner_name,omitempty"`
+	// CopiedFrom is the module this is a copy of.
+	CopiedFrom string `json:"copied_from,omitempty"`
+	// Access is the caller's own, in answers only.
+	Access Access `json:"access,omitempty"`
+}
+
+// Access is what a person may do with a module (65f2k; 521-architect
+// docs/architecture/module-sharing.md). Write and comment come later.
+type Access string
+
+const (
+	AccessRead  Access = "read"
+	AccessOwner Access = "owner"
+)
+
+// Allows reports whether a holds need. An unknown or empty level allows nothing more.
+func (a Access) Allows(need Access) bool { return a != "" && (a == AccessOwner || a == need) }
+
+// Member is one person a module is shared with. ID is made for this module, so an
+// answer never carries their sub.
+type Member struct {
+	ID       string    `json:"id"`
+	Name     string    `json:"name"`
+	Access   Access    `json:"access"`
+	JoinedAt time.Time `json:"joined_at"`
+}
+
+// Invite is a link that works once. ID is the sha256 of its token, which we never keep.
+type Invite struct {
+	ID        string    `json:"id"`
+	ModuleID  string    `json:"module_id"`
+	Name      string    `json:"name"`
+	Access    Access    `json:"access"`
+	CreatedAt time.Time `json:"created_at"`
+	ExpiresAt time.Time `json:"expires_at"`
 }
 
 // Run is the META item of a RUN# partition. LetsRollGameID and PartyID are the

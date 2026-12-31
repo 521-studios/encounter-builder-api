@@ -45,6 +45,12 @@ resource "aws_dynamodb_table" "encounters" {
     type = "S"
   }
 
+  # Expired module invites (65f2k): only they carry `ttl`.
+  ttl {
+    attribute_name = "ttl"
+    enabled        = true
+  }
+
   point_in_time_recovery {
     enabled = var.env == "production"
   }

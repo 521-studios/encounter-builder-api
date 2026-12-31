@@ -40,12 +40,15 @@ const maxPayload = 399 << 10
 const maxDecoded = 16 << 20
 
 // encodePayload is v's JSON as a payload attribute: plain when it fits, else gzipped.
-func encodePayload(v any) (types.AttributeValue, error) {
+func encodePayload(v any) (types.AttributeValue, error) { return encodePayloadOver(v, maxPayload) }
+
+// encodePayloadOver gzips JSON of more than plain bytes.
+func encodePayloadOver(v any, plain int) (types.AttributeValue, error) {
 	b, err := json.Marshal(v)
 	if err != nil {
 		return nil, fmt.Errorf("store: marshal payload: %w", err)
 	}
-	if len(b) <= maxPayload {
+	if len(b) <= plain {
 		return &types.AttributeValueMemberS{Value: string(b)}, nil
 	}
 	var buf bytes.Buffer

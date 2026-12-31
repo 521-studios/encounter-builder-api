@@ -12,7 +12,8 @@ import (
 )
 
 // Modules (oxgu.1): a GM's authored content, owned by their sub, with no lets-roll
-// game needed. /api/app/modules lists and creates the caller's own.
+// game needed. /api/app/modules creates the caller's own, and lists those and what's
+// shared with them (share.go).
 
 type moduleInput struct {
 	Name   string                    `json:"name"`
@@ -39,6 +40,17 @@ func (h *handler) listModules(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, errBody("could not list modules"))
 		return
 	}
+	for i := range mods {
+		mods[i].Access = model.AccessOwner
+	}
+	shared, err := h.cfg.Store.SharedModules(r.Context(), auth.Subject(r.Context()))
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, errBody("could not list modules"))
+		return
+	}
+	for _, m := range shared {
+		mods = append(mods, moduleAnswer(m))
+	}
 	writeJSON(w, http.StatusOK, mods)
 }
 
@@ -57,24 +69,21 @@ func (h *handler) createModule(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, errBody("could not save module"))
 		return
 	}
+	m.Access = model.AccessOwner
 	writeJSON(w, http.StatusCreated, m)
 }
 
 func (h *handler) getModule(w http.ResponseWriter, r *http.Request) {
-	if m, ok := h.loadModule(w, r); ok {
-		writeJSON(w, http.StatusOK, m)
-	}
+	writeJSON(w, http.StatusOK, moduleAnswer(scopeOf(r).module))
 }
 
 func (h *handler) updateModule(w http.ResponseWriter, r *http.Request) {
-	m, ok := h.loadModule(w, r)
-	if !ok {
-		return
-	}
+	m := scopeOf(r).module
 	var in moduleInput
 	if !decodeBody(w, r, &in) {
 		return
 	}
+	var ok bool
 	if m.Name, ok = in.name(w); !ok {
 		return
 	}
@@ -90,15 +99,17 @@ func (h *handler) updateModule(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) deleteModule(w http.ResponseWriter, r *http.Request) {
-	m, ok := h.loadModule(w, r)
-	if !ok {
-		return
-	}
+	m := scopeOf(r).module
 	// Images go before the module, which is all that says whose they are, so a failure
 	// can be tried again; but not while a run still shows them.
 	runs, err := h.cfg.Store.ListModuleRuns(r.Context(), m.ID)
 	if err == nil && len(runs) > 0 {
 		err = &store.ErrInUse{Runs: runs}
+	}
+	if err == nil {
+		// Guests before images, so a copy being made of a module that's going can't
+		// finish without its pictures: its last write needs the access.
+		err = h.cfg.Store.DeleteSharing(r.Context(), m.ID)
 	}
 	if err == nil {
 		err = h.deleteModuleImages(r.Context(), m.ID)

@@ -7,6 +7,7 @@ package store
 //	OWNER#<sub>  MODULE#<id>       (pointer)
 //	GM#<sub>     RUN#<id>          (pointer)
 //	LRGAME#<gid> RUN#<id> | DEFAULT (pointers; DEFAULT holds the compat run)
+//	(sharing: see share.go)
 
 import (
 	"context"
@@ -59,7 +60,10 @@ func item(pk, sk string, v any) (map[string]types.AttributeValue, error) {
 
 func getItem[T any](ctx context.Context, s *Store, pk, sk string) (T, error) {
 	var zero T
-	out, err := s.db.GetItem(ctx, &dynamodb.GetItemInput{TableName: aws.String(s.table), Key: key(pk, sk)})
+	out, err := s.db.GetItem(ctx, &dynamodb.GetItemInput{
+		TableName: aws.String(s.table), Key: key(pk, sk),
+		ConsistentRead: aws.Bool(true), // so taking someone's access away works at once (65f2k)
+	})
 	if err != nil {
 		return zero, err
 	}
@@ -114,6 +118,7 @@ func put(table string, it map[string]types.AttributeValue) types.TransactWriteIt
 
 // PutModule writes a module's META and its owner pointer together.
 func (s *Store) PutModule(ctx context.Context, m model.Module) error {
+	m.Access = ""
 	meta, err := item(modulePK(m.ID), metaSK, m)
 	if err != nil {
 		return err

@@ -217,8 +217,8 @@ func (c *Compat) ListModules(ctx context.Context, ownerSub string) ([]model.Modu
 	return mods, nil
 }
 
-// DeleteModule removes a module's META, owner pointer and authored content.
-// Refused with ErrInUse while runs point at it: runs hold play history and are
+// DeleteModule removes a module's META, owner pointer, authored content, and the
+// people it's shared with. Refused with ErrInUse while runs point at it: runs hold play history and are
 // never cascade-deleted.
 func (c *Compat) DeleteModule(ctx context.Context, m model.Module) error {
 	runs, err := c.ListModuleRuns(ctx, m.ID)
@@ -243,6 +243,10 @@ func (c *Compat) DeleteModule(ctx context.Context, m model.Module) error {
 		if err := c.del(ctx, modulePK(m.ID), sk); err != nil {
 			return err
 		}
+	}
+	// After META, without which nobody can be invited or accept.
+	if err := c.DeleteSharing(ctx, m.ID); err != nil {
+		return err
 	}
 	return c.del(ctx, ownerPK(m.OwnerSub), "MODULE#"+m.ID)
 }

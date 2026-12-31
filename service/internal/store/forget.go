@@ -18,6 +18,9 @@ type PersonItem struct {
 	PK      string          `json:"pk"`
 	SK      string          `json:"sk"`
 	Payload json.RawMessage `json:"payload,omitempty"`
+	// Others: it's about someone else (a guest, an invite), so it is deleted with the
+	// rest but isn't part of the person's copy of their data.
+	Others bool `json:"-"`
 }
 
 // PersonData is everything the table holds of one person (cmd/forget). Items are in the
@@ -43,6 +46,22 @@ func (s *Store) PersonData(ctx context.Context, sub string) (PersonData, error) 
 	runs, err := s.partition(ctx, gmPK(sub))
 	if err != nil {
 		return d, err
+	}
+	// The modules shared with them: their name and access on each, then the pointer to it.
+	shared, err := s.partition(ctx, memberPK(sub))
+	if err != nil {
+		return d, err
+	}
+	var guest []PersonItem
+	for _, ptr := range shared {
+		mod := modulePK(strings.TrimPrefix(ptr.SK, moduleSK))
+		payload, err := getItem[json.RawMessage](ctx, s, mod, memberSK+sub)
+		if errors.Is(err, ErrNotFound) {
+			continue
+		} else if err != nil {
+			return d, err
+		}
+		guest = append(guest, PersonItem{PK: mod, SK: memberSK + sub, Payload: payload})
 	}
 	var contents, metas []PersonItem
 	theirs := map[string]bool{} // run ids
@@ -86,6 +105,11 @@ func (s *Store) PersonData(ctx context.Context, sub string) (PersonData, error) 
 				if run, ok := strings.CutPrefix(it.SK, runSKPrefix); ok && !theirs[run] {
 					return d, fmt.Errorf("module %s has run %s, which another person GMs", id, run)
 				}
+				// What points at a guest or an invite goes before the item that names it.
+				if ptr, ok := sharingPointer(id, it.SK); ok {
+					contents = append(contents, PersonItem{PK: ptr[0], SK: ptr[1], Others: true})
+					it.Others = true
+				}
 				contents = append(contents, it)
 				continue
 			}
@@ -99,7 +123,7 @@ func (s *Store) PersonData(ctx context.Context, sub string) (PersonData, error) 
 			}
 		}
 	}
-	for _, part := range [][]PersonItem{contents, metas, runs, mods} {
+	for _, part := range [][]PersonItem{guest, shared, contents, metas, runs, mods} {
 		d.Items = append(d.Items, part...)
 	}
 	return d, nil
@@ -159,6 +183,7 @@ func (s *Store) partition(ctx context.Context, pk string) ([]PersonItem, error) 
 			KeyConditionExpression:    aws.String("pk = :pk"),
 			ExpressionAttributeValues: map[string]types.AttributeValue{":pk": &types.AttributeValueMemberS{Value: pk}},
 			ExclusiveStartKey:         start,
+			ConsistentRead:            aws.Bool(true),
 		})
 		if err != nil {
 			return nil, err

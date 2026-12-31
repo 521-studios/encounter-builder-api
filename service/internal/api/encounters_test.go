@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -31,6 +32,9 @@ type memDynamo struct {
 	// between a handler's load and its Put.
 	afterGet func()
 	queryErr error
+	// putErr, when set, can fail a PutItem (a module copy's).
+	putErr func(k string) error
+	mu     sync.Mutex // a copy puts many at once
 }
 
 func newMem() *memDynamo {
@@ -40,6 +44,13 @@ func av(v types.AttributeValue) string            { return v.(*types.AttributeVa
 func ck(k map[string]types.AttributeValue) string { return av(k["pk"]) + "\x00" + av(k["sk"]) }
 
 func (m *memDynamo) PutItem(_ context.Context, in *dynamodb.PutItemInput, _ ...func(*dynamodb.Options)) (*dynamodb.PutItemOutput, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.putErr != nil {
+		if err := m.putErr(ck(in.Item)); err != nil {
+			return nil, err
+		}
+	}
 	// Conditions: attribute_not_exists(#released) (the released guard),
 	// attribute_not_exists(pk) (create-only) or payload = :was (an edit).
 	if c := in.ConditionExpression; c != nil {
@@ -110,7 +121,10 @@ func (m *memDynamo) Query(_ context.Context, in *dynamodb.QueryInput, _ ...func(
 		return nil, m.queryErr
 	}
 	pk := av(in.ExpressionAttributeValues[":pk"])
-	prefix := av(in.ExpressionAttributeValues[":sk"])
+	prefix := ""
+	if v := in.ExpressionAttributeValues[":sk"]; v != nil {
+		prefix = av(v)
+	}
 	var out []map[string]types.AttributeValue
 	for _, it := range m.items {
 		if av(it["pk"]) == pk && strings.HasPrefix(av(it["sk"]), prefix) {

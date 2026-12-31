@@ -16,8 +16,9 @@ import (
 // everything the handlers used to take from a campaign id.
 type scope struct {
 	store.Scope
-	moduleID string // set on /modules and /runs routes: answers carry module_id
-	runID    string // set on /runs routes: answers carry run_id
+	module   model.Module // set on /modules/{moduleID} routes, with the caller's Access
+	moduleID string       // set on /modules and /runs routes: answers carry module_id
+	runID    string       // set on /runs routes: answers carry run_id
 	// letsRollGame and party are where a push and a release go; "" = not linked.
 	letsRollGame, party string
 	mapPrefix           string // the id new map-image keys sit under
@@ -67,35 +68,35 @@ func (sc scope) settings(cs model.CampaignSettings) model.CampaignSettings {
 	return cs
 }
 
-// requireModuleOwner gates /modules/{moduleID}/…: the caller must own the module.
-func (h *handler) requireModuleOwner(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		m, ok := h.loadModule(w, r)
-		if !ok {
+// needs gates /modules/{moduleID}/… (65f2k): the caller must have at least this access.
+// None at all is a 404, the same as a module that doesn't exist, so ids don't leak; not
+// enough is a 403, as they know it's there.
+func (h *handler) needs(need model.Access, next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		m, err := h.cfg.Store.GetModule(r.Context(), chi.URLParam(r, "moduleID"))
+		if err == nil {
+			m.Access, err = h.cfg.Store.ModuleAccess(r.Context(), m, auth.Subject(r.Context()))
+		}
+		if errors.Is(err, store.ErrNotFound) || (err == nil && m.Access == "") {
+			writeJSON(w, http.StatusNotFound, errBody("module not found"))
 			return
 		}
-		next.ServeHTTP(w, withScope(r, scope{
+		if err != nil {
+			slog.ErrorContext(r.Context(), "load module", "module", chi.URLParam(r, "moduleID"), "error", err)
+			writeJSON(w, http.StatusInternalServerError, errBody("could not load module"))
+			return
+		}
+		if !m.Access.Allows(need) {
+			writeJSON(w, http.StatusForbidden, errBody("this module is shared with you to read; make your own copy to change or run it"))
+			return
+		}
+		next(w, withScope(r, scope{
 			Scope:     store.Scope{Module: m.ID, Mode: store.Authored},
+			module:    m,
 			moduleID:  m.ID,
 			mapPrefix: m.ID,
 		}))
-	})
-}
-
-// loadModule fetches the path's module. A module the caller doesn't own is a 404,
-// the same as one that doesn't exist (as lets-roll answers), so ids don't leak.
-func (h *handler) loadModule(w http.ResponseWriter, r *http.Request) (model.Module, bool) {
-	m, err := h.cfg.Store.GetModule(r.Context(), chi.URLParam(r, "moduleID"))
-	if errors.Is(err, store.ErrNotFound) || (err == nil && m.OwnerSub != auth.Subject(r.Context())) {
-		writeJSON(w, http.StatusNotFound, errBody("module not found"))
-		return model.Module{}, false
 	}
-	if err != nil {
-		slog.ErrorContext(r.Context(), "load module", "module", chi.URLParam(r, "moduleID"), "error", err)
-		writeJSON(w, http.StatusInternalServerError, errBody("could not load module"))
-		return m, false
-	}
-	return m, true
 }
 
 // writeInUse answers a delete that ErrInUse refused (409, listing the runs).

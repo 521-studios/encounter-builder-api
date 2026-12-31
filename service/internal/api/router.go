@@ -15,6 +15,7 @@ import (
 	"github.com/521studios/encounter-builder-api/internal/combatpush"
 	"github.com/521studios/encounter-builder-api/internal/letsroll"
 	"github.com/521studios/encounter-builder-api/internal/lrident"
+	"github.com/521studios/encounter-builder-api/internal/model"
 	"github.com/521studios/encounter-builder-api/internal/partytreasure"
 	"github.com/521studios/encounter-builder-api/internal/store"
 	"github.com/go-chi/chi/v5"
@@ -179,38 +180,51 @@ func (cfg Config) letsRollCaller(scope string) func(http.Handler) http.Handler {
 	}
 }
 
-// mountModules adds the /modules routes (oxgu.1): the caller's own authored
-// content, no lets-roll game needed. Same handlers as the run routes,
+// mountModules adds the /modules routes (oxgu.1): the caller's own authored content and
+// what's shared with them, no lets-roll game needed. Same handlers as the run routes,
 // authored fields only; play state (release, push, kills) belongs to a run.
 func (h *handler) mountModules(r chi.Router) {
 	r.Get("/api/app/modules", h.listModules)
 	r.Post("/api/app/modules", h.createModule)
-	r.Get("/api/app/modules/{moduleID}", h.getModule)
-	r.Put("/api/app/modules/{moduleID}", h.updateModule)
-	r.Delete("/api/app/modules/{moduleID}", h.deleteModule)
-	r.Route("/api/app/modules/{moduleID}/encounters", func(r chi.Router) {
-		r.Use(h.requireModuleOwner)
-		r.Post("/", h.createEncounter)
-		r.Get("/", h.listEncounters)
-		r.Get("/{encounterID}", h.getEncounter)
-		r.Put("/{encounterID}", h.updateEncounter)
-		r.Delete("/{encounterID}", h.deleteEncounter)
-		r.Post("/{encounterID}/map-image/upload-url", h.encounterMapImageUploadURL)
-		r.Post("/{encounterID}/image-from-url", h.encounterImageFromURL)
-	})
-	r.Route("/api/app/modules/{moduleID}/chapters", func(r chi.Router) {
-		r.Use(h.requireModuleOwner)
-		r.Post("/", h.createChapter)
-		r.Get("/", h.listChapters)
-		r.Put("/{chapterID}", h.updateChapter)
-		r.Delete("/{chapterID}", h.deleteChapter)
-		r.Post("/{chapterID}/map-image/upload-url", h.mapImageUploadURL)
-	})
-	r.Route("/api/app/modules/{moduleID}/settings", func(r chi.Router) {
-		r.Use(h.requireModuleOwner)
-		r.Get("/", h.getSettings)
-		r.Put("/", h.putSettings)
-	})
+	r.Post("/api/app/invites/look", h.lookAtInvite)
+	r.Post("/api/app/invites/accept", h.acceptInvite)
+
+	// A module's own routes. Each names who may use it; one that doesn't is the owner's.
+	// TestModuleRoutesByAccess walks them all.
+	on := func(method, path string, f http.HandlerFunc, access ...model.Access) {
+		need := model.AccessOwner
+		if len(access) > 0 {
+			need = access[0]
+		}
+		r.Method(method, "/api/app/modules/{moduleID}"+path, h.needs(need, f))
+	}
+	on("GET", "", h.getModule, model.AccessRead)
+	on("PUT", "", h.updateModule)
+	on("DELETE", "", h.deleteModule)
+
+	on("GET", "/encounters", h.listEncounters, model.AccessRead)
+	on("POST", "/encounters", h.createEncounter)
+	on("GET", "/encounters/{encounterID}", h.getEncounter, model.AccessRead)
+	on("PUT", "/encounters/{encounterID}", h.updateEncounter)
+	on("DELETE", "/encounters/{encounterID}", h.deleteEncounter)
+	on("POST", "/encounters/{encounterID}/map-image/upload-url", h.encounterMapImageUploadURL)
+	on("POST", "/encounters/{encounterID}/image-from-url", h.encounterImageFromURL)
+
+	on("GET", "/chapters", h.listChapters, model.AccessRead)
+	on("POST", "/chapters", h.createChapter)
+	on("PUT", "/chapters/{chapterID}", h.updateChapter)
+	on("DELETE", "/chapters/{chapterID}", h.deleteChapter)
+	on("POST", "/chapters/{chapterID}/map-image/upload-url", h.mapImageUploadURL)
+
+	on("GET", "/settings", h.getSettings, model.AccessRead)
+	on("PUT", "/settings", h.putSettings)
+
+	on("POST", "/copy", h.copyModule, model.AccessRead)
+	on("DELETE", "/members/me", h.leaveModule, model.AccessRead)
+	on("GET", "/sharing", h.getSharing)
+	on("POST", "/invites", h.createInvite)
+	on("DELETE", "/invites/{inviteID}", h.cancelInvite)
+	on("DELETE", "/members/{memberID}", h.removeMember)
 }
 
 // mountRuns adds the /runs routes (oxgu.1): a GM's play-throughs of their modules.
