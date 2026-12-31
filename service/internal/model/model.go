@@ -206,7 +206,7 @@ type MonsterEntry struct {
 	// 521-architect labs.md section 4): {name, base, steps} with every step, including
 	// the switched-off ones Ref leaves out. Opaque, and the GM's working copy: nothing
 	// but the editor reads it, and it isn't sent to lets-roll or Party Treasure.
-	// Creature rows in Content only.
+	// Creature rows in Content and a table's creatures only.
 	LabRecord json.RawMessage `json:"lab_record,omitempty"`
 	// Image is the picture every creature of the row shows in combat (evzz).
 	// Creature rows in Content only.

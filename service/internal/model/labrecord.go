@@ -5,14 +5,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 )
 
 // MaxLabRecord caps one creature's LabRecord, in bytes. monster-lab measured 67 KB for
 // borrowing every part of the largest published creature.
 const MaxLabRecord = 96 << 10
 
-// checkLabRecords validates the records on creature rows and clears any on other
-// rows, so a stray one can't persist.
+// checkLabRecords validates the records on creature rows and random tables' creatures, and
+// clears any on other rows, so a stray one can't persist.
 func (in *EncounterInput) checkLabRecords() error {
 	for _, rows := range [][]MonsterEntry{in.Monsters, in.Hazards, in.Afflictions} {
 		for i := range rows {
@@ -25,25 +26,37 @@ func (in *EncounterInput) checkLabRecords() error {
 		}
 	}
 	for i, c := range in.Content {
+		at := fmt.Sprintf("content[%d]", i)
 		if c.Table != nil {
-			for _, r := range c.Table.Rows {
-				if r.Monster != nil {
-					r.Monster.LabRecord = nil
+			for j, r := range c.Table.Rows {
+				if err := r.Monster.checkLabRecord(fmt.Sprintf("%s.table.rows[%d]", at, j)); err != nil {
+					return err
 				}
 			}
 		}
-		if c.Monster == nil {
-			continue
-		}
-		rec := bytes.TrimSpace(c.Monster.LabRecord)
-		switch {
-		case c.Type != ContentMonster || len(rec) == 0 || string(rec) == "null":
+		if c.Monster != nil && c.Type != ContentMonster {
 			c.Monster.LabRecord = nil
-		case rec[0] != '{':
-			return fmt.Errorf("content[%d]: lab_record must be an object", i)
-		case len(rec) > MaxLabRecord:
-			return fmt.Errorf("content[%d]: lab_record is over %d KB", i, MaxLabRecord>>10)
 		}
+		if err := c.Monster.checkLabRecord(at); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// EB web's errors.js matches "lab_record is over".
+func (m *MonsterEntry) checkLabRecord(at string) error {
+	if m == nil {
+		return nil
+	}
+	rec := bytes.TrimSpace(m.LabRecord)
+	switch {
+	case len(rec) == 0 || string(rec) == "null":
+		m.LabRecord = nil
+	case rec[0] != '{':
+		return fmt.Errorf("%s: lab_record must be an object", at)
+	case len(rec) > MaxLabRecord:
+		return fmt.Errorf("%s: lab_record is over %d KB", at, MaxLabRecord>>10)
 	}
 	return nil
 }
@@ -51,22 +64,47 @@ func (in *EncounterInput) checkLabRecords() error {
 // DropStaleLabRecords clears a record the save left alone while changing the row's
 // ref: reopening it would bring back the steps of the old creature. The GM's pronouns,
 // initiative note and alignment sit in ref too (instance_overrides), but the record never
-// holds those, so a change to them alone keeps it.
+// holds those, so a change to them alone keeps it. A table's rows have no ids, so within one
+// table the old row is any with the same record: stale when none of those had this creature.
 func DropStaleLabRecords(prev, next *Encounter) {
-	was := map[string]*MonsterEntry{}
-	for _, c := range prev.Content {
-		if c.Monster != nil && len(c.Monster.LabRecord) > 0 {
-			was[c.ID] = c.Monster
+	type rec struct{ item, record string }
+	was := map[rec][]string{} // the creatures (madeKey) that had it
+	eachLabRecord(prev, func(id string, m *MonsterEntry) {
+		k := rec{id, recordKey(m.LabRecord)}
+		was[k] = append(was[k], madeKey(m.Ref))
+	})
+	eachLabRecord(next, func(id string, m *MonsterEntry) {
+		if made := was[rec{id, recordKey(m.LabRecord)}]; len(made) > 0 && !slices.Contains(made, madeKey(m.Ref)) {
+			m.LabRecord = nil
+		}
+	})
+}
+
+// eachLabRecord calls fn for every creature with a record, with its content item's id.
+func eachLabRecord(e *Encounter, fn func(id string, m *MonsterEntry)) {
+	for _, c := range e.Content {
+		rows := []*MonsterEntry{c.Monster}
+		if c.Table != nil {
+			for _, r := range c.Table.Rows {
+				rows = append(rows, r.Monster)
+			}
+		}
+		for _, m := range rows {
+			if m != nil && len(m.LabRecord) > 0 {
+				fn(c.ID, m)
+			}
 		}
 	}
-	for _, c := range next.Content {
-		if c.Monster == nil || len(c.Monster.LabRecord) == 0 {
-			continue
-		}
-		if p := was[c.ID]; p != nil && madeKey(p.Ref) != madeKey(c.Monster.Ref) && SameJSON(p.LabRecord, c.Monster.LabRecord) {
-			c.Monster.LabRecord = nil
-		}
+}
+
+// recordKey is equal for records that are SameJSON.
+func recordKey(raw json.RawMessage) string {
+	var v any
+	if json.Unmarshal(raw, &v) != nil {
+		return string(raw)
 	}
+	b, _ := json.Marshal(dropEntryIDs(v)) // it came from JSON
+	return string(b)
 }
 
 // madeKey is refKey for what the record makes: r without the GM's instance_overrides. The
