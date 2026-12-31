@@ -127,22 +127,24 @@ func (s *Store) Sharing(ctx context.Context, moduleID string, now time.Time) ([]
 	return members, invites, nil
 }
 
-// CreateInvite stores an invite to m, and m itself if its OwnerName is new.
+// CreateInvite stores an invite to a module, and the module's ownerName first unless it's "".
 // ErrNotFound: the module is gone.
-//
-// ponytail: a rename saved in the same moment as a new OwnerName can undo it, or be undone.
-// One person does both, and the Share box asks for the name again. A version on META would end it.
-func (s *Store) CreateInvite(ctx context.Context, m model.Module, inv model.Invite, newOwnerName bool) error {
-	tx := []types.TransactWriteItem{s.exists(modulePK(m.ID), metaSK)}
-	if newOwnerName {
-		meta, err := item(modulePK(m.ID), metaSK, m)
+func (s *Store) CreateInvite(ctx context.Context, moduleID string, inv model.Invite, ownerName string) error {
+	if ownerName != "" {
+		err := s.edit(ctx, key(modulePK(moduleID), metaSK), func(b json.RawMessage) (json.RawMessage, error) {
+			var m model.Module
+			if err := json.Unmarshal(b, &m); err != nil {
+				return nil, err
+			}
+			m.OwnerName = ownerName
+			return marshal(m)
+		})
 		if err != nil {
 			return err
 		}
-		tx[0] = put(s.table, meta)
-		tx[0].Put.ConditionExpression = aws.String("attribute_exists(pk)")
 	}
-	for _, k := range [][2]string{{invitePK(inv.ID), "INVITE"}, {modulePK(m.ID), inviteSK + inv.ID}} {
+	tx := []types.TransactWriteItem{s.exists(modulePK(moduleID), metaSK)}
+	for _, k := range [][2]string{{invitePK(inv.ID), "INVITE"}, {modulePK(moduleID), inviteSK + inv.ID}} {
 		it, err := item(k[0], k[1], inv)
 		if err != nil {
 			return err

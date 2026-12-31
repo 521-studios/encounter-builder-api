@@ -64,6 +64,12 @@ func (c *Compat) SaveSettings(ctx context.Context, sc Scope, cs model.CampaignSe
 
 // SaveModule writes the META of a module that exists; PutModule makes one.
 func (c *Compat) SaveModule(ctx context.Context, m model.Module, rev string) (string, error) {
+	if rev == "" { // with its OWNER# pointer, or one deleted meanwhile would come back unlisted
+		if err := c.PutModule(ctx, m); err != nil {
+			return "", err
+		}
+		return Rev(m)
+	}
 	return c.save(ctx, key(modulePK(m.ID), metaSK), m, rev)
 }
 

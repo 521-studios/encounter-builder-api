@@ -116,7 +116,11 @@ func (h *handler) createInvite(w http.ResponseWriter, r *http.Request) {
 	_, _ = rand.Read(b[:]) // as newID
 	token := base64.RawURLEncoding.EncodeToString(b[:])
 	inv := model.Invite{ID: inviteID(token), ModuleID: m.ID, Name: name, Access: in.Access, CreatedAt: now, ExpiresAt: now.Add(inviteLife)}
-	err = h.cfg.Store.CreateInvite(r.Context(), m, inv, m.OwnerName != had)
+	newName := ""
+	if m.OwnerName != had {
+		newName = m.OwnerName
+	}
+	err = h.cfg.Store.CreateInvite(r.Context(), m.ID, inv, newName)
 	if errors.Is(err, store.ErrNotFound) {
 		writeJSON(w, http.StatusNotFound, errBody("module not found"))
 		return
@@ -252,6 +256,7 @@ func (h *handler) copyModule(w http.ResponseWriter, r *http.Request) {
 	err := h.cfg.Store.CopyModule(ctx, from, to, h.copyImage)
 	if err == nil {
 		to.Access = model.AccessOwner
+		to.Rev, _ = store.Rev(to) // it was just stored, so it marshals
 		writeJSON(w, http.StatusCreated, moduleAnswer(to))
 		return
 	}

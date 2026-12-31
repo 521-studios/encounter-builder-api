@@ -41,10 +41,9 @@ func seedPerson(t *testing.T, st *Store, sub, game string) {
 	other := map[string]string{"4": "42", "42": "4"}[sub]
 	inv := model.Invite{ID: "used-" + sub, ModuleID: mod, ExpiresAt: time.Now().Add(time.Hour)}
 	open := model.Invite{ID: "open-" + sub, ModuleID: mod, Name: "Sam", ExpiresAt: time.Now().Add(time.Hour)}
-	m := model.Module{ID: mod, OwnerSub: sub, OwnerName: "Owner " + sub}
-	must(st.CreateInvite(ctx, m, inv, true))
+	must(st.CreateInvite(ctx, mod, inv, "Owner "+sub))
 	must(st.AcceptInvite(ctx, inv, "guest-"+sub, model.Member{ID: "g", Name: "Guest of " + sub}))
-	must(st.CreateInvite(ctx, m, open, true))
+	must(st.CreateInvite(ctx, mod, open, "Owner "+sub))
 	mem, err := item(modulePK("m-"+other), memberSK+sub, model.Member{ID: "me", Name: "Me " + sub, Access: model.AccessRead})
 	must(err)
 	must(st.transact(ctx, put("t", mem), put("t", key(memberPK(sub), moduleSK+"m-"+other))))

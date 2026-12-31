@@ -105,3 +105,65 @@ func TestStaleSavesAreRefused(t *testing.T) {
 		t.Fatalf("playing changed the module: %+v", got)
 	}
 }
+
+// Someone else's save lands after the handler has read the thing and before it writes.
+func TestSavesRacingEachOther(t *testing.T) {
+	h, mem := newHandler(t, true, 0)
+	me := moduleRoutes(h, "u7")
+	id := func(path, body string) string {
+		return decodeJSON[model.Module](t, do(t, me, "POST", path, body)).ID
+	}
+	mod := "/api/app/modules/" + id("/api/app/modules", `{"name":"AV"}`)
+	for sk, path := range map[string]string{
+		"META":       mod,
+		"ENCOUNTER#": mod + "/encounters/" + id(mod+"/encounters", `{"name":"R"}`),
+		"CHAPTER#":   mod + "/chapters/" + id(mod+"/chapters", `{"name":"C"}`),
+		"SETTINGS":   mod + "/settings",
+	} {
+		body := func(mine bool, rev string) string {
+			b := `{"name":"theirs"`
+			if mine {
+				b = `{"name":"mine"`
+			}
+			if sk == "SETTINGS" {
+				b = `{"party_level":5`
+			}
+			if rev != "" {
+				b += `,"rev":"` + rev + `"`
+			}
+			return b + "}"
+		}
+		type answer struct {
+			Rev     string
+			Current struct{ Name, Rev string }
+		}
+		rev := decodeJSON[answer](t, do(t, me, "PUT", path, body(true, ""))).Rev
+		var theirs string
+		mem.onGet = func(got string) {
+			if strings.HasPrefix(got, sk) {
+				mem.onGet = nil
+				theirs = decodeJSON[answer](t, do(t, me, "PUT", path, body(false, ""))).Rev
+			}
+		}
+		rec := do(t, me, "PUT", path, body(true, rev))
+		if got := decodeJSON[answer](t, rec).Current; rec.Code != http.StatusConflict || theirs == "" || got.Rev != theirs || (sk != "SETTINGS" && got.Name != "theirs") {
+			t.Errorf("%s: %d %s, want a 409 with theirs (%s)", sk, rec.Code, rec.Body, theirs)
+		}
+	}
+}
+
+// A module deleted while it's being saved comes back whole, as before revs: still its owner's to see and delete.
+func TestModuleSavedWhileDeletedStaysListed(t *testing.T) {
+	h, mem := newHandler(t, true, 0)
+	me := moduleRoutes(h, "u7")
+	m := decodeJSON[model.Module](t, do(t, me, "POST", "/api/app/modules", `{"name":"AV"}`))
+	path, deleted := "/api/app/modules/"+m.ID, 0
+	mem.onGet = func(string) {
+		mem.onGet = nil
+		deleted = do(t, me, "DELETE", path, "").Code
+	}
+	rec := do(t, me, "PUT", path, `{"name":"AV2"}`)
+	if l := decodeJSON[[]model.Module](t, do(t, me, "GET", "/api/app/modules", "")); deleted != 204 || (rec.Code == 200) != (len(l) == 1) {
+		t.Fatalf("delete %d, save %d, listed %+v", deleted, rec.Code, l)
+	}
+}

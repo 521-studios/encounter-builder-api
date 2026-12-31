@@ -820,7 +820,8 @@ components:
       description: |
         The version you have, a hash. Send back the one your change started from, and the
         save is refused (409) if someone else has saved since. Leave it out to save over
-        whatever is there. In a run it's the version of the module's encounter.
+        whatever is there. In a run it's the version of the module's encounter. Settings nobody
+        has saved yet have "none", which is refused once someone has.
     Module:
       type: object
       properties:
