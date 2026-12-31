@@ -24,7 +24,20 @@ type Module struct {
 	CopiedFrom string `json:"copied_from,omitempty"`
 	// Access is the caller's own, in answers only.
 	Access Access `json:"access,omitempty"`
+	// Rev is as Encounter.Rev, for the owner only: it covers OwnerSub, short enough to guess from a hash.
+	Rev string `json:"rev,omitempty"`
 }
+
+// Stored is what of it goes in the table: not the fields that are only in answers.
+func (m Module) Stored() any           { m.Access, m.Rev = "", ""; return m }
+func (e Encounter) Stored() any        { e.Rev = ""; return e }
+func (c Chapter) Stored() any          { c.Rev = ""; return c }
+func (s CampaignSettings) Stored() any { s.Rev = ""; return s }
+
+func (m *Module) SetRev(rev string)           { m.Rev = rev }
+func (e *Encounter) SetRev(rev string)        { e.Rev = rev }
+func (c *Chapter) SetRev(rev string)          { c.Rev = rev }
+func (s *CampaignSettings) SetRev(rev string) { s.Rev = rev }
 
 // Access is what a person may do with a module (65f2k; 521-architect
 // docs/architecture/module-sharing.md). Write and comment come later.
@@ -204,7 +217,7 @@ func SplitEncounter(e Encounter) (Encounter, Progress) {
 func MergeEncounter(a Encounter, p Progress) Encounter {
 	if p.ReleasedAs != nil {
 		was := *p.ReleasedAs
-		was.ChapterID, was.Exits, was.MapRegion, was.MapImage = a.ChapterID, a.Exits, a.MapRegion, a.MapImage
+		was.ChapterID, was.Exits, was.MapRegion, was.MapImage, was.Rev = a.ChapterID, a.Exits, a.MapRegion, a.MapImage, a.Rev
 		a = was
 	}
 	e := a

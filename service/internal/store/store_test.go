@@ -183,6 +183,7 @@ func TestStore_PutGetRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Get: %v", err)
 	}
+	got.Rev = "" // of the answer, not stored
 	// Full-fidelity round trip through the JSON payload, incl. contentRefs.
 	wantJSON, _ := json.Marshal(want)
 	gotJSON, _ := json.Marshal(got)

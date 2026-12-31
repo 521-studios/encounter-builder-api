@@ -138,6 +138,7 @@ paths:
       responses:
         "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Module" } } } }
         "400": { $ref: "#/components/responses/BadRequest" }
+        "409": { $ref: "#/components/responses/Stale" }
         "404": { $ref: "#/components/responses/NotFound" }
     delete:
       tags: [modules]
@@ -354,6 +355,7 @@ paths:
       responses:
         "200": { $ref: "#/components/responses/Encounter" }
         "400": { $ref: "#/components/responses/BadRequest" }
+        "409": { $ref: "#/components/responses/Stale" }
         "413": { $ref: "#/components/responses/TooLarge" }
         "422": { $ref: "#/components/responses/LabAdjustment" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -420,6 +422,7 @@ paths:
       responses:
         "200": { $ref: "#/components/responses/Chapter" }
         "400": { $ref: "#/components/responses/BadRequest" }
+        "409": { $ref: "#/components/responses/Stale" }
         "404": { $ref: "#/components/responses/NotFound" }
     delete:
       tags: [modules]
@@ -454,6 +457,7 @@ paths:
       responses:
         "200": { $ref: "#/components/responses/Settings" }
         "400": { $ref: "#/components/responses/BadRequest" }
+        "409": { $ref: "#/components/responses/Stale" }
 
   # ---- runs ----
   /api/app/runs:
@@ -563,7 +567,7 @@ paths:
         "200": { $ref: "#/components/responses/Encounter" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
-        "409": { $ref: "#/components/responses/Conflict" }
+        "409": { $ref: "#/components/responses/Stale" }
     delete:
       tags: [runs]
       summary: Delete an encounter from the module, with this run's play state
@@ -697,6 +701,7 @@ components:
             type: object
             required: [name]
             properties:
+              rev: { $ref: "#/components/schemas/Rev" }
               name: { type: string, minLength: 1, maxLength: 200 }
               source: { description: "omit: unchanged; null: remove", oneOf: [{ type: "null" }, { $ref: "#/components/schemas/Source" }] }
     EncounterInput:
@@ -707,7 +712,7 @@ components:
       content: { application/json: { schema: { $ref: "#/components/schemas/ChapterInput" } } }
     SettingsInput:
       required: true
-      content: { application/json: { schema: { $ref: "#/components/schemas/ModuleDefaults" } } }
+      content: { application/json: { schema: { allOf: [{ $ref: "#/components/schemas/ModuleDefaults" }, { type: object, properties: { rev: { $ref: "#/components/schemas/Rev" } } }] } } }
     UploadURLInput:
       required: true
       content:
@@ -746,6 +751,17 @@ components:
     Forbidden: { description: "Not your game, or a module you may only read", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
     NotFound: { description: "Not found, or not yours", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
     Conflict: { description: Not in a state that allows this (the error says why), content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    Stale:
+      description: |
+        Someone else has saved since the `rev` you sent. `current` is what's there now, with
+        its `rev`: put your change into it and save again. (No `current`: not in a state that
+        allows this.)
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/Error"
+              - { type: object, properties: { current: { type: object } } }
     InUse:
       description: Refused while runs depend on it
       content:
@@ -799,10 +815,18 @@ components:
         access: { $ref: "#/components/schemas/Access" }
         created_at: { type: string, format: date-time }
         expires_at: { type: string, format: date-time }
+    Rev:
+      type: string
+      description: |
+        The version you have, a hash. Send back the one your change started from, and the
+        save is refused (409) if someone else has saved since. Leave it out to save over
+        whatever is there. In a run it's the version of the module's encounter. Settings nobody
+        has saved yet have "none", which is refused once someone has.
     Module:
       type: object
       properties:
         id: { type: string }
+        rev: { $ref: "#/components/schemas/Rev", description: only on your own }
         access: { $ref: "#/components/schemas/Access" }
         owner_sub: { type: string, description: only on your own }
         owner_name: { type: string, description: the name its owner gave for people they invite }
@@ -852,6 +876,7 @@ components:
         - type: object
           properties:
             updated_at: { type: string, format: date-time }
+            rev: { $ref: "#/components/schemas/Rev" }
     Scope:
       type: object
       description: Which shape answered (see the description).
@@ -865,6 +890,7 @@ components:
         - type: object
           properties:
             id: { type: string }
+            rev: { $ref: "#/components/schemas/Rev" }
             name: { type: string }
             order: { type: integer }
             map_positions: { description: "opaque layout the app owns" }
@@ -878,6 +904,7 @@ components:
         - type: object
           required: [name]
           properties:
+            rev: { $ref: "#/components/schemas/Rev" }
             name: { type: string, minLength: 1 }
             order: { type: integer }
             map_positions: { description: "opaque layout the app owns" }
@@ -1191,6 +1218,7 @@ components:
         clients use `content` only.
       required: [name]
       properties:
+        rev: { $ref: "#/components/schemas/Rev" }
         name: { type: string, minLength: 1 }
         chapter_id: { type: string }
         room_type: { type: string, enum: [combat, hazard, haunt, exploration, social, knowledge, empty] }

@@ -44,9 +44,9 @@ func encodePayload(v any) (types.AttributeValue, error) { return encodePayloadOv
 
 // encodePayloadOver gzips JSON of more than plain bytes.
 func encodePayloadOver(v any, plain int) (types.AttributeValue, error) {
-	b, err := json.Marshal(v)
+	b, err := marshal(v)
 	if err != nil {
-		return nil, fmt.Errorf("store: marshal payload: %w", err)
+		return nil, err
 	}
 	if len(b) <= plain {
 		return &types.AttributeValueMemberS{Value: string(b)}, nil
@@ -144,6 +144,9 @@ func decodePayload[T any](item map[string]types.AttributeValue) (T, error) {
 	}
 	if err := json.Unmarshal(b, &v); err != nil {
 		return v, fmt.Errorf("store: unmarshal payload: %w", err)
+	}
+	if r, ok := any(&v).(interface{ SetRev(string) }); ok {
+		r.SetRev(revOf(b))
 	}
 	return v, nil
 }

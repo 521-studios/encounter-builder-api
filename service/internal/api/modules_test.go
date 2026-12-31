@@ -176,8 +176,8 @@ func TestModules_KeepMigratedMapKeys(t *testing.T) {
 	me := moduleRoutes(h, "u7")
 	m := decodeJSON[model.Module](t, do(t, me, http.MethodPost, "/api/app/modules", `{"name":"AV"}`))
 	old := "maps/42/c1/a.png"
-	if err := h.cfg.Store.PutChapter(context.Background(), store.Scope{Module: m.ID, Mode: store.Authored},
-		model.Chapter{ID: "c1", Name: "One", MapImage: &model.MapImage{Key: old, Width: 10, Height: 10, Scale: 1}}); err != nil {
+	if _, err := h.cfg.Store.SaveChapter(context.Background(), store.Scope{Module: m.ID, Mode: store.Authored},
+		model.Chapter{ID: "c1", Name: "One", MapImage: &model.MapImage{Key: old, Width: 10, Height: 10, Scale: 1}}, ""); err != nil {
 		t.Fatal(err)
 	}
 	path := "/api/app/modules/" + m.ID + "/chapters/c1"

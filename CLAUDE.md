@@ -99,6 +99,9 @@ Sharing (65f2k, `../521-architect/docs/architecture/module-sharing.md`): the own
 and whoever accepts it can read the module (`store/share.go`, `api/share.go`). In `mountModules` each module route
 names the access it needs; one that names none is the owner's, and `TestModuleRoutesByAccess` walks them all. Guests
 never run a shared module: `POST /modules/{id}/copy` makes it theirs (rooms as stored JSON, same ids, pictures copied).
+Every room, chapter, settings and module is read with a `rev` (`store/rev.go`), a hash of its stored JSON, never stored
+itself. A PUT that sends it back is a 409 with `current` if someone has saved since; one without it writes over what's there.
+A run's `rev` is the module's room's. A new type read with a rev needs `Stored` and `SetRev` (`model/modulerun.go`).
 Invite tokens travel only in bodies, never a path or a log. No answer may carry another person's `sub`.
 
 `cmd/forget` lists or deletes all we hold of one person (oh8o9.3.4), from `store.PersonData`. A new kind of

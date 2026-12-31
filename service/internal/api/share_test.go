@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -170,7 +171,7 @@ func TestInvites(t *testing.T) {
 	}
 	m, _ := s.h.cfg.Store.GetModule(context.Background(), s.mod)
 	old := model.Invite{ID: inviteID("old"), ModuleID: s.mod, Name: "Late", Access: "read", ExpiresAt: time.Now().Add(-time.Minute)}
-	if err := s.h.cfg.Store.CreateInvite(context.Background(), m, old, false); err != nil {
+	if err := s.h.cfg.Store.CreateInvite(context.Background(), m.ID, old, ""); err != nil {
 		t.Fatal(err)
 	}
 	if rec := accept(t, fourth, "old"); rec.Code != http.StatusNotFound {
@@ -275,6 +276,33 @@ func TestInviteKeepsARename(t *testing.T) {
 	s.invite(t, "Sam")
 	if m, _ := s.h.cfg.Store.GetModule(context.Background(), s.mod); m.Name != "Renamed" || m.OwnerName != "Olive" {
 		t.Errorf("module = %+v", m)
+	}
+}
+
+// The first invite saves the owner's name; a rename at the same moment keeps both.
+func TestFirstInviteKeepsARename(t *testing.T) {
+	h, mem := newHandler(t, true, 0)
+	me := moduleRoutes(h, "u7")
+	m := decodeJSON[model.Module](t, do(t, me, http.MethodPost, "/api/app/modules", `{"name":"AV"}`))
+	path := "/api/app/modules/" + m.ID
+	reads := 0
+	mem.onGet = func(sk string) { // after the access check, then between the name's read and write
+		if sk != "META" {
+			return
+		}
+		if reads++; reads <= 2 {
+			hook := mem.onGet
+			mem.onGet = nil
+			do(t, me, http.MethodPut, path, fmt.Sprintf(`{"name":"Renamed %d"}`, reads))
+			mem.onGet = hook
+		}
+	}
+	if rec := do(t, me, http.MethodPost, path+"/invites", `{"name":"Sam","access":"read","owner_name":"Olive"}`); rec.Code != http.StatusCreated {
+		t.Fatalf("invite = %d %s", rec.Code, rec.Body)
+	}
+	mem.onGet = nil
+	if got, _ := h.cfg.Store.GetModule(context.Background(), m.ID); got.Name != "Renamed 2" || got.OwnerName != "Olive" {
+		t.Errorf("module = %+v", got)
 	}
 }
 
@@ -407,6 +435,9 @@ func TestCopyModule(t *testing.T) {
 	slices.Sort(sks)
 	if want := []string{"CHAPTER#" + s.chapter, "ENCOUNTER#" + s.room, "META"}; !slices.Equal(sks, want) {
 		t.Fatalf("copied %v, want %v", sks, want)
+	}
+	if m, _ := s.h.cfg.Store.GetModule(context.Background(), c.ID); c.Rev == "" || m.Rev != c.Rev {
+		t.Fatalf("copied with rev %q, read with %q", c.Rev, m.Rev)
 	}
 	stored := av(s.mem.items["MODULE#"+c.ID+"\x00ENCOUNTER#"+s.room]["payload"])
 	for _, want := range []string{"9007199254740993", `"campaign_id":"` + c.ID + `"`} {

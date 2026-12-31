@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/lestrrat-go/jwx/v2/jwt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -32,6 +33,8 @@ type memDynamo struct {
 	// afterGet, when set, runs once after the next GetItem: a write that lands
 	// between a handler's load and its Put.
 	afterGet func()
+	// onGet, when set, runs after every GetItem with its sk.
+	onGet    func(sk string)
 	queryErr error
 	// putErr, when set, can fail a PutItem (a module copy's).
 	putErr func(k string) error
@@ -124,10 +127,13 @@ func (m *memDynamo) GetItem(_ context.Context, in *dynamodb.GetItemInput, _ ...f
 	if err := maybeStale(av(in.Key["pk"]), in.ConsistentRead); err != nil {
 		return nil, err
 	}
-	out := &dynamodb.GetItemOutput{Item: m.items[ck(in.Key)]}
+	out := &dynamodb.GetItemOutput{Item: maps.Clone(m.items[ck(in.Key)])}
 	if f := m.afterGet; f != nil && strings.HasPrefix(av(in.Key["sk"]), "PROGRESS#") {
 		m.afterGet = nil
 		f()
+	}
+	if m.onGet != nil {
+		m.onGet(av(in.Key["sk"]))
 	}
 	return out, nil
 }
