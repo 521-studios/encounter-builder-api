@@ -18,9 +18,11 @@ type fakeMaps struct {
 	objects map[string]string
 	heads   []string
 	cleared []string
+	raw     map[string][]byte // uploads still as the browser sent them
+	stored  []byte            // the last body written
 	// Set to make the matching S3 call fail.
-	presignErr, headErr, clearErr, putErr, listErr, delErr, copyErr error
-	mu                                                              sync.Mutex // Copy runs many at once
+	presignErr, headErr, getErr, clearErr, putErr, listErr, delErr, copyErr error
+	mu                                                                      sync.Mutex // Copy runs many at once
 }
 
 func (f *fakeMaps) List(_ context.Context, prefix string) ([]string, error) {
@@ -40,9 +42,9 @@ func (f *fakeMaps) Delete(_ context.Context, key string) error {
 	return f.delErr
 }
 
-func (f *fakeMaps) Put(_ context.Context, key, ct string, _ []byte) error {
+func (f *fakeMaps) Put(_ context.Context, key, ct string, b []byte) error {
 	if f.putErr == nil {
-		f.objects[key] = ct
+		f.objects[key], f.stored = ct, b
 	}
 	return f.putErr
 }
@@ -54,16 +56,27 @@ func (f *fakeMaps) PresignUpload(_ context.Context, key, ct string) (string, map
 	return "https://bucket.test", map[string]string{"key": key, "Content-Type": ct}, nil
 }
 
-func (f *fakeMaps) ContentType(_ context.Context, key string) (string, error) {
+func (f *fakeMaps) Uploaded(_ context.Context, key string) (string, bool, error) {
 	f.heads = append(f.heads, key)
 	if f.headErr != nil {
-		return "", f.headErr
+		return "", false, f.headErr
 	}
 	ct, ok := f.objects[key]
 	if !ok {
-		return "", maps.ErrNotFound
+		return "", false, maps.ErrNotFound
 	}
-	return ct, nil
+	_, raw := f.raw[key]
+	return ct, raw, nil
+}
+
+func (f *fakeMaps) Get(_ context.Context, key string) ([]byte, error) { return f.raw[key], f.getErr }
+
+func (f *fakeMaps) Replace(_ context.Context, key, ct string, b []byte) error {
+	if f.putErr == nil {
+		f.objects[key], f.stored = ct, b
+		delete(f.raw, key)
+	}
+	return f.putErr
 }
 
 func (f *fakeMaps) ClearPending(_ context.Context, key string) error {

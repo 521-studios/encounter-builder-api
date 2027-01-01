@@ -450,7 +450,8 @@ paths:
       tags: [modules]
       summary: Store a copy of an image from a link
       description: |
-        Downloads a PNG, JPEG or WebP (up to 5 MB, https only) and stores it; the link isn't kept.
+        Downloads a PNG, JPEG or WebP (up to 5 MB, https only) and stores it without its hidden data
+        (such as where a photo was taken); the link isn't kept.
         Save the answered `key` as a creature row's `image.key` within a day.
       x-scopes: [eb.write]
       requestBody:

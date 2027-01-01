@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/521studios/encounter-builder-api/internal/imageclean"
 	"github.com/521studios/encounter-builder-api/internal/imagefetch"
 	"github.com/521studios/encounter-builder-api/internal/maps"
 	"github.com/521studios/encounter-builder-api/internal/model"
@@ -17,7 +18,9 @@ import (
 // so tests can stub S3. maps.Store is the real one.
 type MapStore interface {
 	PresignUpload(ctx context.Context, key, contentType string) (url string, fields map[string]string, err error)
-	ContentType(ctx context.Context, key string) (string, error)
+	Uploaded(ctx context.Context, key string) (contentType string, uncleaned bool, err error)
+	Get(ctx context.Context, key string) ([]byte, error)
+	Replace(ctx context.Context, key, contentType string, body []byte) error
 	ClearPending(ctx context.Context, key string) error
 	Put(ctx context.Context, key, contentType string, body []byte) error
 	Copy(ctx context.Context, from, to string) error
@@ -92,6 +95,10 @@ func (h *handler) encounterImageFromURL(w http.ResponseWriter, r *http.Request) 
 		msg := imagefetch.ErrFetch
 		_ = errors.As(err, &msg)
 		writeJSON(w, http.StatusUnprocessableEntity, errBody(msg.Error()))
+		return
+	}
+	if body, err = imageclean.Clean(body); err != nil {
+		writeJSON(w, http.StatusUnprocessableEntity, errBody("Couldn't read that picture. Save it as PNG and choose the file instead."))
 		return
 	}
 	key := encounterMapKeyPrefix(scopeOf(r).mapPrefix, enc.ID) + newID() + "." + mapImageExt[ct]
@@ -177,16 +184,17 @@ func (h *handler) deleteModuleImages(ctx context.Context, moduleID string) error
 }
 
 // keepUpload checks that a newly referenced upload exists with an image content type
-// and clears its pending tag so lifecycle keeps it. field names the key in errors. On
-// failure it writes the error response and returns false.
+// and clears its pending tag so lifecycle keeps it. One still as the browser sent it is
+// replaced by a copy without its hidden data first (jzaga), or deleted if it can't be
+// read. field names the key in errors. On failure it writes the error response and returns false.
 func (h *handler) keepUpload(w http.ResponseWriter, r *http.Request, key, field string) bool {
 	if h.cfg.Maps == nil {
 		writeJSON(w, http.StatusServiceUnavailable, errBody("map uploads are not configured"))
 		return false
 	}
-	ct, err := h.cfg.Maps.ContentType(r.Context(), key)
+	ct, uncleaned, err := h.cfg.Maps.Uploaded(r.Context(), key)
 	if errors.Is(err, maps.ErrNotFound) {
-		writeJSON(w, http.StatusBadRequest, errBody(field+" has not been uploaded"))
+		writeJSON(w, http.StatusBadRequest, errBody(field+" has not been uploaded; choose the picture again, saved as PNG if it was refused"))
 		return false
 	}
 	if err != nil {
@@ -198,8 +206,35 @@ func (h *handler) keepUpload(w http.ResponseWriter, r *http.Request, key, field 
 		writeJSON(w, http.StatusBadRequest, errBody(field+" is not a png, jpeg or webp image"))
 		return false
 	}
+	if uncleaned {
+		return h.cleanUpload(w, r, key, ct)
+	}
 	if err := h.cfg.Maps.ClearPending(r.Context(), key); err != nil {
 		slog.Error("clear upload pending tag", "key", key, "err", err)
+		writeJSON(w, http.StatusBadGateway, errBody("could not keep image"))
+		return false
+	}
+	return true
+}
+
+// cleanUpload replaces the upload at key with a copy without its hidden data. One that
+// can't be read is deleted, as it can't be cleaned. On failure it writes the error
+// response and returns false.
+func (h *handler) cleanUpload(w http.ResponseWriter, r *http.Request, key, contentType string) bool {
+	body, err := h.cfg.Maps.Get(r.Context(), key)
+	if err == nil {
+		clean, unreadable := imageclean.Clean(body)
+		if unreadable != nil {
+			if err := h.cfg.Maps.Delete(r.Context(), key); err != nil { // still pending, so it expires in a day
+				slog.ErrorContext(r.Context(), "delete unreadable upload", "key", key, "err", err)
+			}
+			writeJSON(w, http.StatusBadRequest, errBody("couldn't read that picture; save it as PNG and try again"))
+			return false
+		}
+		err = h.cfg.Maps.Replace(r.Context(), key, contentType, clean)
+	}
+	if err != nil {
+		slog.ErrorContext(r.Context(), "clean upload", "key", key, "err", err)
 		writeJSON(w, http.StatusBadGateway, errBody("could not keep image"))
 		return false
 	}

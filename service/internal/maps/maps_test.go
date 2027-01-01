@@ -29,7 +29,7 @@ func TestPresignUpload_PolicyPinsTypeSizeTagAndCache(t *testing.T) {
 	if !strings.Contains(url, "521studios-staging-encounter-builder-maps.s3.us-east-2.amazonaws.com") {
 		t.Fatalf("url = %q", url)
 	}
-	if fields["key"] != "maps/c/ch/x.png" || fields["Content-Type"] != "image/png" || fields["tagging"] != pendingTagging || fields["Cache-Control"] != cacheControl {
+	if fields["key"] != "maps/c/ch/x.png" || fields["Content-Type"] != "image/png" || fields["tagging"] != pendingTagging || fields["Cache-Control"] != "no-store" {
 		t.Fatalf("form fields missing: %v", fields)
 	}
 	raw, err := base64.StdEncoding.DecodeString(fields["policy"])
@@ -56,7 +56,7 @@ func TestPresignUpload_PolicyPinsTypeSizeTagAndCache(t *testing.T) {
 	for _, want := range []string{
 		`["content-length-range",1,15728640]`,
 		`{"Content-Type":"image/png"}`,
-		`{"Cache-Control":"public, max-age=31536000, immutable"}`,
+		`{"Cache-Control":"no-store"}`,
 		`{"key":"maps/c/ch/x.png"}`,
 	} {
 		if !strings.Contains(doc, want) {
@@ -65,7 +65,7 @@ func TestPresignUpload_PolicyPinsTypeSizeTagAndCache(t *testing.T) {
 	}
 }
 
-// fakeS3 answers HEAD with 404 for "missing" and image/png otherwise, and records
+// fakeS3 answers HEAD with 404 for "missing" and image/png otherwise, uncleaned for "raw", and records
 // the tagging PUT body.
 func fakeS3(t *testing.T) (*Store, *string) {
 	t.Helper()
@@ -76,6 +76,10 @@ func fakeS3(t *testing.T) (*Store, *string) {
 			w.WriteHeader(http.StatusNotFound)
 		case r.Method == http.MethodHead:
 			w.Header().Set("Content-Type", "image/png")
+			w.Header().Set("Cache-Control", cacheControl)
+			if strings.HasSuffix(r.URL.Path, "/raw") {
+				w.Header().Set("Cache-Control", "no-store")
+			}
 		case r.Method == http.MethodPut && r.URL.Query().Has("tagging"):
 			b := new(strings.Builder)
 			_, _ = io.Copy(b, r.Body)
@@ -95,12 +99,14 @@ func fakeS3(t *testing.T) (*Store, *string) {
 	return New(client, "maps-bucket"), &tagging
 }
 
-func TestContentType_MapsMissingToErrNotFound(t *testing.T) {
+func TestUploaded(t *testing.T) {
 	st, _ := fakeS3(t)
-	if ct, err := st.ContentType(context.Background(), "maps/c/ch/x.png"); err != nil || ct != "image/png" {
-		t.Fatalf("present = %q, %v", ct, err)
+	for key, want := range map[string]bool{"x.png": false, "raw": true} {
+		if ct, raw, err := st.Uploaded(context.Background(), "maps/c/ch/"+key); err != nil || ct != "image/png" || raw != want {
+			t.Fatalf("%s = %q, uncleaned %t, %v", key, ct, raw, err)
+		}
 	}
-	if _, err := st.ContentType(context.Background(), "maps/c/ch/missing"); !errors.Is(err, ErrNotFound) {
+	if _, _, err := st.Uploaded(context.Background(), "maps/c/ch/missing"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("missing err = %v, want ErrNotFound", err)
 	}
 }
@@ -124,6 +130,13 @@ func TestPut_StoresPendingWithTypeAndCache(t *testing.T) {
 	if got.Get("X-Path") != "PUT /maps-bucket/maps/m/encounters/e/x.png" || got.Get("Content-Type") != "image/png" ||
 		got.Get("X-Amz-Tagging") != "state=pending" || got.Get("Cache-Control") != cacheControl || !strings.Contains(string(body), "PNGDATA") {
 		t.Fatalf("put = %v %q", got, body)
+	}
+	if err := st.Replace(context.Background(), "maps/m/encounters/e/x.png", "image/png", []byte("CLEAN")); err != nil {
+		t.Fatal(err)
+	}
+	if got.Get("X-Path") != "PUT /maps-bucket/maps/m/encounters/e/x.png" || got.Get("Content-Type") != "image/png" ||
+		got.Values("X-Amz-Tagging") != nil || got.Get("Cache-Control") != cacheControl || !strings.Contains(string(body), "CLEAN") {
+		t.Fatalf("replace = %v %q", got, body)
 	}
 }
 
