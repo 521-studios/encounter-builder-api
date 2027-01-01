@@ -49,6 +49,14 @@ type Config struct {
 	// against ServiceAudience (we5k.2.6). Nil disables that path.
 	Service         *auth.Verifier
 	ServiceAudience string
+	// Invited lets people who accept an invite into the app while it isn't open to
+	// everyone (04mpl.6). Nil, or unable to ask, makes their accept a 503.
+	Invited Inviter
+}
+
+// Inviter is auth-service's invite call (internal/invited.Client).
+type Inviter interface {
+	LetIn(ctx context.Context, sub, invitedBy string) error
 }
 
 // GameSource is letsroll.Client or membership.Client. "Not in this game" is
@@ -106,19 +114,43 @@ func NewRouter(cfg Config) *chi.Mux {
 
 	// Everything below requires a valid lets-roll OIDC bearer token.
 	r.Group(func(r chi.Router) {
-		r.Use(cfg.Auth.Middleware)
+		r.Use(cfg.Auth.Middleware, open)
 		r.Get("/api/app/me", h.me)
 		r.Get("/api/app/games", h.listGames)
 
 		h.mountModules(r)
 		h.mountRuns(r)
 	})
+	// An invite works for someone who doesn't have the app yet.
 	r.Group(func(r chi.Router) {
-		r.Use(cfg.Auth.Optional)
+		r.Use(cfg.Auth.Middleware)
+		h.mountInvites(r)
+	})
+	r.Group(func(r chi.Router) {
+		r.Use(cfg.Auth.Optional, open)
 		h.mountExamples(r)
 	})
 
 	return r
+}
+
+// appName is what auth-service calls us.
+const appName = "encounter-builder"
+
+// open refuses someone signed in who can't see Encounter Builder (04mpl.6). A request
+// with no token passes: it only gets what anyone may have.
+func open(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if tok := auth.Token(r.Context()); tok != nil && !auth.Sees(tok, appName) {
+			notOpen(w)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func notOpen(w http.ResponseWriter) {
+	writeJSON(w, http.StatusForbidden, map[string]string{"error": "not_open", "app": appName})
 }
 
 // requestLogger logs one line per request with method, path, status, and
@@ -191,8 +223,6 @@ func (cfg Config) letsRollCaller(scope string) func(http.Handler) http.Handler {
 func (h *handler) mountModules(r chi.Router) {
 	r.Get("/api/app/modules", h.listModules)
 	r.Post("/api/app/modules", h.createModule)
-	r.Post("/api/app/invites/look", h.lookAtInvite)
-	r.Post("/api/app/invites/accept", h.acceptInvite)
 
 	// A module's own routes; reading it is in mountExamples. Each names who may use it; one that doesn't is the owner's.
 	// TestModuleRoutesByAccess walks them all.
@@ -228,6 +258,12 @@ func (h *handler) mountModules(r chi.Router) {
 	on("DELETE", "/invites/{inviteID}", h.cancelInvite)
 	on("PUT", "/members/{memberID}", h.updateMember)
 	on("DELETE", "/members/{memberID}", h.removeMember)
+}
+
+// mountInvites adds the routes the app's closing doesn't touch (04mpl.6): accepting lets you in.
+func (h *handler) mountInvites(r chi.Router) {
+	r.Post("/api/app/invites/look", h.lookAtInvite)
+	r.Post("/api/app/invites/accept", h.acceptInvite)
 }
 
 // mountExamples adds the only routes that answer with no token (r8kxw, signed out): the list of

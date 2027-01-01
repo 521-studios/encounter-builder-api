@@ -50,6 +50,14 @@ func TestSource_DiscoversPostsAndCaches(t *testing.T) {
 	if _, err := s.Token(context.Background()); err != nil || posts != 2 {
 		t.Fatalf("near expiry: posts = %d, err = %v; want a refetch", posts, err)
 	}
+	s.Forget("an older one")
+	if _, err := s.Token(context.Background()); err != nil || posts != 2 {
+		t.Fatalf("another token refused: posts = %d, err = %v", posts, err)
+	}
+	s.Forget("tok")
+	if _, err := s.Token(context.Background()); err != nil || posts != 3 {
+		t.Fatalf("this one refused: posts = %d, err = %v; want a refetch", posts, err)
+	}
 }
 
 func TestSource_ErrorsAreErrors(t *testing.T) {

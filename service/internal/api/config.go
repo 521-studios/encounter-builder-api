@@ -10,6 +10,7 @@ import (
 	"github.com/521studios/encounter-builder-api/internal/auth"
 	"github.com/521studios/encounter-builder-api/internal/combatpush"
 	"github.com/521studios/encounter-builder-api/internal/imagefetch"
+	"github.com/521studios/encounter-builder-api/internal/invited"
 	"github.com/521studios/encounter-builder-api/internal/letsroll"
 	"github.com/521studios/encounter-builder-api/internal/lrident"
 	"github.com/521studios/encounter-builder-api/internal/maps"
@@ -92,6 +93,12 @@ func BuildConfig(ctx context.Context, envDefault string) (Config, error) {
 	// mem:read). Its secret is written by 521-auth's client registration.
 	secrets := secretsmanager.NewFromConfig(awsCfg)
 	cfg.Games = gameSource(ctx, secrets, os.Getenv("MEMBERSHIP"), lrURL, svcIssuer, env)
+	letIn, err := clientTokens(ctx, secrets, svcIssuer, env, "apps:invite")
+	if err != nil {
+		slog.Error("invites can't let new people in: no service client credentials", "err", err)
+	} else {
+		cfg.Invited = invited.New(svcIssuer, letIn)
+	}
 	// §5b: push released loot to party-treasure when its Function URL is configured.
 	// Empty (local/unset) leaves PartyTreasure nil and the handler skips the push.
 	if url := os.Getenv("PARTY_TREASURE_URL"); url != "" {

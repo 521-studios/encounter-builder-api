@@ -507,6 +507,23 @@ func Token(ctx context.Context) jwt.Token {
 	return t
 }
 
+// Sees reports whether the token's `apps` claim names app (04mpl.6, 521-architect
+// admin-app.md): which apps auth-service shows this person. No claim is an empty list.
+func Sees(tok jwt.Token, app string) bool {
+	if tok == nil {
+		return false
+	}
+	v, _ := tok.Get("apps")
+	list, _ := v.([]interface{})
+	return slices.Contains(list, any(app))
+}
+
+// FromScript reports whether the token was traded for a personal token rather than
+// given to one of our pages: only those are for an app's API audience.
+func FromScript(tok jwt.Token) bool {
+	return tok != nil && slices.ContainsFunc(tok.Audience(), func(a string) bool { return strings.HasSuffix(a, "-api") })
+}
+
 // Actor returns act.sub (RFC 8693) for an impersonation token, or "".
 func Actor(tok jwt.Token) string {
 	if tok == nil {
