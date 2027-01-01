@@ -113,6 +113,10 @@ func NewRouter(cfg Config) *chi.Mux {
 		h.mountModules(r)
 		h.mountRuns(r)
 	})
+	r.Group(func(r chi.Router) {
+		r.Use(cfg.Auth.Optional)
+		h.mountExamples(r)
+	})
 
 	return r
 }
@@ -187,11 +191,10 @@ func (cfg Config) letsRollCaller(scope string) func(http.Handler) http.Handler {
 func (h *handler) mountModules(r chi.Router) {
 	r.Get("/api/app/modules", h.listModules)
 	r.Post("/api/app/modules", h.createModule)
-	r.Get("/api/app/examples", h.listExamples)
 	r.Post("/api/app/invites/look", h.lookAtInvite)
 	r.Post("/api/app/invites/accept", h.acceptInvite)
 
-	// A module's own routes. Each names who may use it; one that doesn't is the owner's.
+	// A module's own routes; reading it is in mountExamples. Each names who may use it; one that doesn't is the owner's.
 	// TestModuleRoutesByAccess walks them all.
 	on := func(method, path string, f http.HandlerFunc, access ...model.Access) {
 		need := model.AccessOwner
@@ -200,25 +203,20 @@ func (h *handler) mountModules(r chi.Router) {
 		}
 		r.Method(method, "/api/app/modules/{moduleID}"+path, h.needs(need, f))
 	}
-	on("GET", "", h.getModule, model.AccessRead)
 	on("PUT", "", h.updateModule)
 	on("DELETE", "", h.deleteModule)
 
-	on("GET", "/encounters", h.listEncounters, model.AccessRead)
 	on("POST", "/encounters", h.createEncounter, model.AccessWrite)
-	on("GET", "/encounters/{encounterID}", h.getEncounter, model.AccessRead)
 	on("PUT", "/encounters/{encounterID}", h.updateEncounter, model.AccessWrite)
 	on("DELETE", "/encounters/{encounterID}", h.deleteEncounter, model.AccessWrite)
 	on("POST", "/encounters/{encounterID}/map-image/upload-url", h.encounterMapImageUploadURL, model.AccessWrite)
 	on("POST", "/encounters/{encounterID}/image-from-url", h.encounterImageFromURL, model.AccessWrite)
 
-	on("GET", "/chapters", h.listChapters, model.AccessRead)
 	on("POST", "/chapters", h.createChapter, model.AccessWrite)
 	on("PUT", "/chapters/{chapterID}", h.updateChapter, model.AccessWrite)
 	on("DELETE", "/chapters/{chapterID}", h.deleteChapter, model.AccessWrite)
 	on("POST", "/chapters/{chapterID}/map-image/upload-url", h.mapImageUploadURL, model.AccessWrite)
 
-	on("GET", "/settings", h.getSettings, model.AccessRead)
 	on("PUT", "/settings", h.putSettings, model.AccessWrite)
 
 	on("POST", "/copy", h.copyModule, model.AccessRead)
@@ -230,6 +228,21 @@ func (h *handler) mountModules(r chi.Router) {
 	on("DELETE", "/invites/{inviteID}", h.cancelInvite)
 	on("PUT", "/members/{memberID}", h.updateMember)
 	on("DELETE", "/members/{memberID}", h.removeMember)
+}
+
+// mountExamples adds the only routes that answer with no token (r8kxw, signed out): the list of
+// example modules and reading one. Anyone else's module is a 404 there, as it is for a stranger.
+func (h *handler) mountExamples(r chi.Router) {
+	r.Get("/api/app/examples", h.listExamples)
+	for path, f := range map[string]http.HandlerFunc{
+		"":                          h.getModule,
+		"/encounters":               h.listEncounters,
+		"/encounters/{encounterID}": h.getEncounter,
+		"/chapters":                 h.listChapters,
+		"/settings":                 h.getSettings,
+	} {
+		r.Get("/api/app/modules/{moduleID}"+path, h.needs(model.AccessRead, f))
+	}
 }
 
 // mountRuns adds the /runs routes (oxgu.1): a GM's play-throughs of their modules.

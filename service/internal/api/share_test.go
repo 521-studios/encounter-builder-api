@@ -75,6 +75,7 @@ func TestModuleRoutesByAccess(t *testing.T) {
 	const prefix = "/api/app/modules/{moduleID}"
 	r := chi.NewRouter()
 	(&handler{}).mountModules(r)
+	(&handler{}).mountExamples(r)
 	seen, writes := 0, 0
 	_ = chi.Walk(r, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
 		tail, ok := strings.CutPrefix(route, prefix)

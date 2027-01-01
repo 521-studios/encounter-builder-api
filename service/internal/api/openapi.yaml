@@ -130,6 +130,7 @@ paths:
     get:
       tags: [modules]
       summary: Get a module
+      security: [{ accessToken: [] }, {}] # no token: an example module only
       x-scopes: [eb.read]
       responses:
         "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Module" } } } }
@@ -173,6 +174,7 @@ paths:
     get:
       tags: [modules]
       summary: List the example modules, open to everyone (by name)
+      security: [{ accessToken: [] }, {}] # no token: an example module only
       description: Read one through the module routes, and copy it to change or run it.
       x-scopes: [eb.read]
       responses:
@@ -371,6 +373,7 @@ paths:
     get:
       tags: [modules]
       summary: List a module's encounters (authored content only)
+      security: [{ accessToken: [] }, {}] # no token: an example module only
       description: |
         Send `Accept-Encoding: gzip`: a list over 6 MB sent without it answers 502.
       x-scopes: [eb.read]
@@ -399,6 +402,7 @@ paths:
     get:
       tags: [modules]
       summary: Get an encounter
+      security: [{ accessToken: [] }, {}] # no token: an example module only
       x-scopes: [eb.read]
       responses:
         "200": { $ref: "#/components/responses/Encounter" }
@@ -466,6 +470,7 @@ paths:
     get:
       tags: [modules]
       summary: List chapters (by order)
+      security: [{ accessToken: [] }, {}] # no token: an example module only
       x-scopes: [eb.read]
       responses:
         "200": { $ref: "#/components/responses/ChapterList" }
@@ -511,6 +516,7 @@ paths:
     get:
       tags: [modules]
       summary: Get the module's party defaults
+      security: [{ accessToken: [] }, {}] # no token: an example module only
       x-scopes: [eb.read]
       responses:
         "200": { $ref: "#/components/responses/Settings" }
