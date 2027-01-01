@@ -62,15 +62,29 @@ func (c *Compat) SaveSettings(ctx context.Context, sc Scope, cs model.CampaignSe
 	return c.save(ctx, key(modulePK(sc.Module), settingsSK), cs, rev)
 }
 
-// SaveModule writes the META of a module that exists; PutModule makes one.
-func (c *Compat) SaveModule(ctx context.Context, m model.Module, rev string) (string, error) {
-	if rev == "" { // with its OWNER# pointer, or one deleted meanwhile would come back unlisted
-		if err := c.PutModule(ctx, m); err != nil {
-			return "", err
-		}
-		return Rev(m)
+// EditModule changes the META of a module that exists, with any other writes in the same
+// transaction, and returns it with its new rev. With a rev, ErrConflict says someone has saved
+// since; without one the change goes on top of whatever is there. ErrNotFound: deleted.
+func (s *Store) EditModule(ctx context.Context, id, rev string, change func(*model.Module), with ...types.TransactWriteItem) (model.Module, error) {
+	var m model.Module
+	edit := s.edit
+	if rev != "" {
+		edit = s.editOnce
 	}
-	return c.save(ctx, key(modulePK(m.ID), metaSK), m, rev)
+	err := edit(ctx, key(modulePK(id), metaSK), func(was json.RawMessage) (json.RawMessage, error) {
+		if rev != "" && revOf(was) != rev {
+			return nil, ErrConflict
+		}
+		m = model.Module{}
+		if err := json.Unmarshal(was, &m); err != nil {
+			return nil, err
+		}
+		change(&m)
+		b, err := marshal(m)
+		m.Rev = revOf(b)
+		return b, err
+	}, with...)
+	return m, err
 }
 
 func (s *Store) save(ctx context.Context, key map[string]types.AttributeValue, v any, rev string) (string, error) {

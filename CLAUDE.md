@@ -104,6 +104,12 @@ itself. A PUT that sends it back is a 409 with `current` if someone has saved si
 A run's `rev` is the module's room's. A new type read with a rev needs `Stored` and `SetRev` (`model/modulerun.go`).
 Invite tokens travel only in bodies, never a path or a log. No answer may carry another person's `sub`.
 
+Example modules (r8kxw, module-sharing.md section 11): an admin (`auth.Admin`) opens their own module with
+`PUT /modules/{id}/open`, and everyone may read and copy it (`store/open.go`, `api/open.go`; list row `OPEN`/`MODULE#<id>`).
+`store.ModuleAccess` leaves that out, so an invite still works; `withAccess` adds it, with `via: "open"`, whose reader sees
+`open.holder` and never `owner_name`. Change a module's META only through `EditModule`, or a rename could undo a closing.
+Copies carry `credits`, which nothing removes. `OpenTerms` is the version of the text in the web app: change both together.
+
 `cmd/forget` lists or deletes all we hold of one person (oh8o9.3.4), from `store.PersonData`. A new kind of
 item or image that belongs to a person must be added there and to its test.
 

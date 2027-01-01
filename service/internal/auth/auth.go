@@ -504,6 +504,17 @@ func Actor(tok jwt.Token) string {
 	return s
 }
 
+// Admin reports whether the request is an administrator's own: not a service's, and not one
+// acting as someone else. Personal API tokens carry no roles. As in Monster Lab.
+func Admin(ctx context.Context) bool {
+	tok := Token(ctx)
+	if tok == nil || Actor(tok) != "" || tok.Subject() != Subject(ctx) {
+		return false
+	}
+	roles, _ := tok.PrivateClaims()["roles"].([]any)
+	return slices.Contains(roles, any("admin"))
+}
+
 // RawToken returns the verified request's original bearer string, for
 // forwarding to lets-roll's /api/v1 on the user's behalf (campaign authZ).
 func RawToken(ctx context.Context) string {

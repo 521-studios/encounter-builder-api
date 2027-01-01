@@ -47,6 +47,8 @@ func seedPerson(t *testing.T, st *Store, sub, game string) {
 	mem, err := item(modulePK("m-"+other), memberSK+sub, model.Member{ID: "me", Name: "Me " + sub, Access: model.AccessRead})
 	must(err)
 	must(st.transact(ctx, put("t", mem), put("t", key(memberPK(sub), moduleSK+"m-"+other))))
+	_, err = st.OpenModule(ctx, mod, model.OpenInput{Holder: "Owner " + sub}, time.Now())
+	must(err)
 	must(st.putPayload(ctx, st.key(game, "e1"), model.Encounter{ID: "e1"}))
 	must(st.putPayload(ctx, st.chapterKey(game, "c1"), model.Chapter{ID: "c1"}))
 	must(st.putPayload(ctx, key(campaignPK(game), settingsSK), model.CampaignSettings{}))

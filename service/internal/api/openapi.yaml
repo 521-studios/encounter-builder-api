@@ -75,6 +75,7 @@ paths:
                   expiresAt: { type: string, format: date-time }
                   party_treasure: { type: boolean, description: "false: release has nowhere to go" }
                   combat_push: { type: boolean, description: "false: push-combat answers 503" }
+                  admin: { type: boolean, description: may open their own modules to everyone }
         "401": { $ref: "#/components/responses/Unauthorized" }
 
   /api/app/games:
@@ -164,6 +165,52 @@ paths:
       x-scopes: [eb.write]
       responses:
         "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/Module" } } } }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/app/examples:
+    get:
+      tags: [modules]
+      summary: List the example modules, open to everyone (by name)
+      description: Read one through the module routes, and copy it to change or run it.
+      x-scopes: [eb.read]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Module" } } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/InsufficientScope" }
+  /api/app/modules/{moduleID}/open:
+    parameters: [{ $ref: "#/components/parameters/moduleID" }]
+    put:
+      tags: [modules]
+      summary: Open your module to everyone, or change what an open one says
+      description: |
+        Administrators only, signed in themselves: a personal API token can't do this. It
+        publishes the story and pictures under CC BY 4.0 and the game rules under the ORC
+        License, which can't be taken back. One already open keeps its `at` and `terms`.
+      x-scopes: [eb.write]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [holder, reserved, terms]
+              properties:
+                holder: { type: string, minLength: 1, maxLength: 200, description: who holds the copyright }
+                publisher: { type: string, maxLength: 200 }
+                reserved: { type: array, minItems: 1, maxItems: 200, items: { type: string, minLength: 1, maxLength: 200 }, description: the names in the story that are your own }
+                others_work: { type: array, maxItems: 100, items: { $ref: "#/components/schemas/OthersWork" }, description: replaces the list there was }
+                terms: { type: string, description: the version of the text you agreed to }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Module" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [modules]
+      summary: Close a module that's open to everyone (copies stay)
+      x-scopes: [eb.write]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Module" } } } }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
   /api/app/modules/{moduleID}/sharing:
     parameters: [{ $ref: "#/components/parameters/moduleID" }]
@@ -829,12 +876,45 @@ components:
         rev: { $ref: "#/components/schemas/Rev", description: only on your own }
         access: { $ref: "#/components/schemas/Access" }
         owner_sub: { type: string, description: only on your own }
-        owner_name: { type: string, description: the name its owner gave for people they invite }
+        via: { type: string, enum: [open], description: "you can read it only because it's open to everyone" }
+        owner_name: { type: string, description: "the name its owner gave for people they invite; with `via: open`, the copyright holder" }
+        open:
+          type: object
+          description: "it's open to everyone (an example module)"
+          properties:
+            at: { type: string, format: date-time }
+            holder: { type: string }
+            publisher: { type: string }
+            licence: { type: string, description: "the story and pictures' (CC-BY-4.0); the game rules are ORC, or OGL where an entry says so" }
+            reserved: { type: array, items: { type: string } }
+            terms: { type: string }
+        others_work: { type: array, items: { $ref: "#/components/schemas/OthersWork" } }
+        credits: { type: array, items: { $ref: "#/components/schemas/Credit" }, description: "the open modules it's a copy of, oldest first; can't be removed" }
         copied_from: { type: string, description: "the module it's a copy of; only on your own" }
         name: { type: string }
         source: { $ref: "#/components/schemas/Source" }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    OthersWork:
+      type: object
+      required: [name, licence, credit]
+      description: something in a module that its owner can't license, listed by hand
+      properties:
+        name: { type: string, maxLength: 200 }
+        licence: { type: string, maxLength: 200, description: "`ORC`, `OGL`, or another by name" }
+        credit: { type: string, maxLength: 2000 }
+    Credit:
+      type: object
+      properties:
+        module: { type: string }
+        holder: { type: string }
+        publisher: { type: string }
+        year: { type: integer }
+        licence: { type: string }
+        licence_url: { type: string }
+        rules_licence: { type: string }
+        rules_licence_url: { type: string }
+        reserved: { type: array, items: { type: string } }
     Source:
       type: object
       description: |

@@ -87,6 +87,9 @@ func (f *fakeDynamo) TransactWriteItems(_ context.Context, in *dynamodb.Transact
 		if cond != nil && ((strings.Contains(*cond, "attribute_exists(pk)") && cur == nil) || (strings.Contains(*cond, "released") && cur["released"] != nil)) {
 			code, failed = "ConditionalCheckFailed", true
 		}
+		if it.Put != nil && it.Put.ExpressionAttributeValues[":was"] != nil && !reflect.DeepEqual(cur["payload"], it.Put.ExpressionAttributeValues[":was"]) {
+			code, failed = "ConditionalCheckFailed", true
+		}
 		reasons[i] = types.CancellationReason{Code: aws.String(code)}
 	}
 	if failed {

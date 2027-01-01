@@ -187,6 +187,7 @@ func (cfg Config) letsRollCaller(scope string) func(http.Handler) http.Handler {
 func (h *handler) mountModules(r chi.Router) {
 	r.Get("/api/app/modules", h.listModules)
 	r.Post("/api/app/modules", h.createModule)
+	r.Get("/api/app/examples", h.listExamples)
 	r.Post("/api/app/invites/look", h.lookAtInvite)
 	r.Post("/api/app/invites/accept", h.acceptInvite)
 
@@ -222,6 +223,8 @@ func (h *handler) mountModules(r chi.Router) {
 
 	on("POST", "/copy", h.copyModule, model.AccessRead)
 	on("DELETE", "/members/me", h.leaveModule, model.AccessRead)
+	on("PUT", "/open", h.openModule)
+	on("DELETE", "/open", h.closeModule)
 	on("GET", "/sharing", h.getSharing)
 	on("POST", "/invites", h.createInvite)
 	on("DELETE", "/invites/{inviteID}", h.cancelInvite)

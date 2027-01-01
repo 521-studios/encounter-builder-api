@@ -121,6 +121,9 @@ func (s *Store) PersonData(ctx context.Context, sub string) (PersonData, error) 
 			if m.OwnerSub != sub {
 				return d, fmt.Errorf("module %s is on this person's list but has another owner", id)
 			}
+			if m.Open != nil {
+				contents = append(contents, PersonItem{PK: openPK, SK: moduleSK + id})
+			}
 		}
 	}
 	for _, part := range [][]PersonItem{guest, shared, contents, metas, runs, mods} {

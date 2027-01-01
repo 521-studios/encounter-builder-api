@@ -85,28 +85,24 @@ func (h *handler) updateModule(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &in) {
 		return
 	}
-	var ok bool
-	if m.Name, ok = in.name(w); !ok {
+	name, ok := in.name(w)
+	if !ok {
 		return
 	}
-	if in.Source.Set {
-		m.Source = in.Source.Value
-	}
-	m.UpdatedAt = time.Now().UTC()
-	var err error
-	m.Rev, err = h.cfg.Store.SaveModule(r.Context(), m, in.Rev)
-	if staleRev(err) {
+	saved, err := h.cfg.Store.EditModule(r.Context(), m.ID, in.Rev, func(m *model.Module) {
+		m.Name, m.UpdatedAt = name, time.Now().UTC()
+		if in.Source.Set {
+			m.Source = in.Source.Value
+		}
+	})
+	if in.Rev != "" && staleRev(err) {
 		if now, err := h.cfg.Store.GetModule(r.Context(), m.ID); err == nil {
 			now.Access = m.Access
 			writeStale(w, moduleAnswer(now))
 			return
 		}
 	}
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, errBody("could not save module"))
-		return
-	}
-	writeJSON(w, http.StatusOK, m)
+	h.edited(w, r, "save the module", saved, err)
 }
 
 func (h *handler) deleteModule(w http.ResponseWriter, r *http.Request) {
