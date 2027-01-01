@@ -132,7 +132,7 @@ func (s *Store) Sharing(ctx context.Context, moduleID string, now time.Time) ([]
 // ErrNotFound: the module is gone.
 func (s *Store) CreateInvite(ctx context.Context, moduleID string, inv model.Invite, ownerName string) error {
 	if ownerName != "" {
-		if _, err := s.EditModule(ctx, moduleID, "", func(m *model.Module) { m.OwnerName = ownerName }); err != nil {
+		if _, err := s.EditModule(ctx, moduleID, "", func(m *model.Module) error { m.OwnerName = ownerName; return nil }); err != nil {
 			return err
 		}
 	}

@@ -179,15 +179,15 @@ paths:
         "200": { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Module" } } } } }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/InsufficientScope" }
-  /api/app/modules/{moduleID}/open:
+  /api/app/modules/{moduleID}/adapted-from:
     parameters: [{ $ref: "#/components/parameters/moduleID" }]
     put:
       tags: [modules]
-      summary: Open your module to everyone, or change what an open one says
+      summary: Say which works your module is adapted from
       description: |
-        Administrators only, signed in themselves: a personal API token can't do this. It
-        publishes the story and pictures under CC BY 4.0 and the game rules under the ORC
-        License, which can't be taken back. One already open keeps its `at` and `terms`.
+        Replaces the list. A row with `locked` came with the module this was copied from: send it
+        back as it is. While the module is open to everyone, rows can be added and corrected, but
+        not removed, and their licence stays. 400 says which rule was broken.
       x-scopes: [eb.write]
       requestBody:
         required: true
@@ -195,12 +195,39 @@ paths:
           application/json:
             schema:
               type: object
-              required: [holder, reserved, terms]
+              required: [adapted_from]
+              properties:
+                rev: { $ref: "#/components/schemas/Rev" }
+                adapted_from: { type: array, maxItems: 20, items: { $ref: "#/components/schemas/AdaptedFrom" }, description: "at most 50,000 characters in all, without the licence_urls; [] clears it" }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Module" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Stale" }
+  /api/app/modules/{moduleID}/open:
+    parameters: [{ $ref: "#/components/parameters/moduleID" }]
+    put:
+      tags: [modules]
+      summary: Open your module to everyone, or change what an open one says
+      description: |
+        Administrators only, signed in themselves: a personal API token can't do this. It
+        publishes the story and pictures under `licence` and the game rules under the ORC
+        License, which can't be taken back. One already open keeps its `at`, `licence` and `terms`.
+      x-scopes: [eb.write]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [holder, terms]
               properties:
                 holder: { type: string, minLength: 1, maxLength: 200, description: who holds the copyright }
                 publisher: { type: string, maxLength: 200 }
-                reserved: { type: array, minItems: 1, maxItems: 200, items: { type: string, minLength: 1, maxLength: 200 }, description: the names in the story that are your own }
-                others_work: { type: array, maxItems: 100, items: { $ref: "#/components/schemas/OthersWork" }, description: replaces the list there was }
+                reserved: { type: array, maxItems: 200, items: { type: string, minLength: 1, maxLength: 200 }, description: "the names in the story that are your own; at least one, unless the module has `adapted_from`" }
+                licence: { type: string, enum: [CC-BY-4.0, CC-BY-SA-4.0], description: "the story's; left out, CC-BY-4.0, or what an open module has. Adapted from a CC BY-SA work, or a copy of one that is: only CC-BY-SA-4.0" }
+                others_work: { type: array, maxItems: 100, items: { $ref: "#/components/schemas/OthersWork" }, description: "replaces the list there was; beside a CC-BY-SA-4.0 story, only ORC, OGL, CC BY, CC BY-SA, CC0 or public domain" }
                 terms: { type: string, description: the version of the text you agreed to }
       responses:
         "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Module" } } } }
@@ -915,10 +942,11 @@ components:
             at: { type: string, format: date-time }
             holder: { type: string }
             publisher: { type: string }
-            licence: { type: string, description: "the story and pictures' (CC-BY-4.0); the game rules are ORC, or OGL where an entry says so" }
+            licence: { type: string, description: "the story and pictures' (CC-BY-4.0, or CC-BY-SA-4.0 for an adaptation); the game rules are ORC, or OGL where an entry says so" }
             reserved: { type: array, items: { type: string } }
             terms: { type: string }
         others_work: { type: array, items: { $ref: "#/components/schemas/OthersWork" } }
+        adapted_from: { type: array, items: { $ref: "#/components/schemas/AdaptedFrom" }, description: "other people's works this is adapted from; a list of modules leaves out each `notice`" }
         credits: { type: array, items: { $ref: "#/components/schemas/Credit" }, description: "the open modules it's a copy of, oldest first; can't be removed" }
         copied_from: { type: string, description: "the module it's a copy of; only on your own" }
         name: { type: string }
@@ -933,10 +961,24 @@ components:
         name: { type: string, maxLength: 200 }
         licence: { type: string, maxLength: 200, description: "`ORC`, `OGL`, or another by name" }
         credit: { type: string, maxLength: 2000 }
+    AdaptedFrom:
+      type: object
+      required: [id, title, authors, licence, changes]
+      properties:
+        id: { type: string, minLength: 1, maxLength: 100, description: "different in each row, and kept" }
+        title: { type: string, maxLength: 200 }
+        authors: { type: string, maxLength: 2000, description: as they ask to be named }
+        source_url: { type: string, maxLength: 2000, description: http or https }
+        licence: { type: string, enum: [CC-BY-SA-4.0, CC-BY-SA-3.0, CC-BY-SA-2.5, CC-BY-SA-2.0, CC-BY-4.0, CC-BY-3.0, CC-BY-2.5, CC-BY-2.0, CC-BY-1.0, CC0-1.0, public-domain] }
+        licence_url: { type: string, maxLength: 2000, description: "left out, the licence's own" }
+        notice: { type: string, maxLength: 5000, description: "the work's own copyright and licence lines, word for word; required, except for CC0 and public domain" }
+        changes: { type: string, maxLength: 2000, description: what you did to it }
+        locked: { type: boolean, description: "it came with the module this was copied from, so it can't be changed or removed" }
     Credit:
       type: object
       properties:
         module: { type: string }
+        module_id: { type: string, description: "the open module's; a 404 if it has been closed since" }
         holder: { type: string }
         publisher: { type: string }
         year: { type: integer }

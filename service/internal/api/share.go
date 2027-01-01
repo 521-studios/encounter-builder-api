@@ -296,6 +296,7 @@ func (h *handler) copyModule(w http.ResponseWriter, r *http.Request) {
 	from := scopeOf(r).module
 	now := time.Now().UTC()
 	to := model.Module{ID: newID(), OwnerSub: auth.Subject(r.Context()), Name: from.Name, Source: from.Source, CopiedFrom: from.ID, CreatedAt: now, UpdatedAt: now}
+	to.AdaptedFrom = from.CopyAdapted(to.OwnerSub)
 	to.OthersWork, to.Credits = from.OthersWork, from.CopyCredits(to.OwnerSub)
 	ctx, cancel := context.WithTimeout(r.Context(), copyTime)
 	defer cancel()

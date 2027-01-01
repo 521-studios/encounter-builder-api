@@ -43,6 +43,7 @@ func (h *handler) listModules(w http.ResponseWriter, r *http.Request) {
 	}
 	for i := range mods {
 		mods[i].Access = model.AccessOwner
+		mods[i] = mods[i].Listed()
 	}
 	shared, err := h.cfg.Store.SharedModules(r.Context(), auth.Subject(r.Context()))
 	if err != nil {
@@ -50,7 +51,7 @@ func (h *handler) listModules(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, m := range shared {
-		mods = append(mods, moduleAnswer(m))
+		mods = append(mods, moduleAnswer(m).Listed())
 	}
 	writeJSON(w, http.StatusOK, mods)
 }
@@ -89,20 +90,50 @@ func (h *handler) updateModule(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	saved, err := h.cfg.Store.EditModule(r.Context(), m.ID, in.Rev, func(m *model.Module) {
+	saved, err := h.cfg.Store.EditModule(r.Context(), m.ID, in.Rev, func(m *model.Module) error {
 		m.Name, m.UpdatedAt = name, time.Now().UTC()
 		if in.Source.Set {
 			m.Source = in.Source.Value
 		}
+		return nil
 	})
-	if in.Rev != "" && staleRev(err) {
-		if now, err := h.cfg.Store.GetModule(r.Context(), m.ID); err == nil {
-			now.Access = m.Access
+	h.editedFrom(w, r, in.Rev, "save the module", saved, err)
+}
+
+// putAdaptedFrom replaces the list of works the module is adapted from (x7072).
+func (h *handler) putAdaptedFrom(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Rev         string              `json:"rev"`
+		AdaptedFrom []model.AdaptedFrom `json:"adapted_from"`
+	}
+	if !decodeBody(w, r, &in) {
+		return
+	}
+	if in.AdaptedFrom == nil { // [] clears it; a body that forgets it doesn't
+		writeJSON(w, http.StatusBadRequest, errBody("adapted_from is required"))
+		return
+	}
+	if err := model.CleanAdapted(in.AdaptedFrom); err != nil {
+		writeJSON(w, http.StatusBadRequest, errBody(err.Error()))
+		return
+	}
+	saved, err := h.cfg.Store.EditModule(r.Context(), scopeOf(r).moduleID, in.Rev, func(m *model.Module) error {
+		m.UpdatedAt = time.Now().UTC()
+		return m.SetAdapted(in.AdaptedFrom)
+	})
+	h.editedFrom(w, r, in.Rev, "save what the module is adapted from", saved, err)
+}
+
+// editedFrom is edited for a change that may have come with a rev: an old one is a 409 with what's there now.
+func (h *handler) editedFrom(w http.ResponseWriter, r *http.Request, rev, what string, saved model.Module, err error) {
+	if rev != "" && staleRev(err) {
+		if now, err := h.cfg.Store.GetModule(r.Context(), scopeOf(r).moduleID); err == nil {
+			now.Access = scopeOf(r).module.Access
 			writeStale(w, moduleAnswer(now))
 			return
 		}
 	}
-	h.edited(w, r, "save the module", saved, err)
+	h.edited(w, r, what, saved, err)
 }
 
 func (h *handler) deleteModule(w http.ResponseWriter, r *http.Request) {

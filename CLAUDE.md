@@ -115,6 +115,10 @@ Example modules (r8kxw, module-sharing.md section 11): an admin (`auth.Admin`) o
 `open.holder` and never `owner_name`. Change a module's META only through `EditModule`, or a rename could undo a closing.
 Copies carry `credits`, which nothing removes. `OpenTerms` is the version of the text in the web app: change both together.
 
+Adapted modules (x7072, module-sharing.md section 12, `model/adapted.go`): `PUT /modules/{id}/adapted-from` lists the works a module
+is adapted from. Rows in someone else's copy are `locked`. A BY-SA work, in the list or in `credits`, makes the story CC BY-SA 4.0, with
+its own text to tick (`ShareAlikeOpenTerms`). `SetAdapted` and `Publish` hold the rules, and run inside `EditModule`, so they judge what's stored now.
+
 `cmd/forget` lists or deletes all we hold of one person (oh8o9.3.4), from `store.PersonData`. A new kind of
 item or image that belongs to a person must be added there and to its test.
 

@@ -64,8 +64,9 @@ func (c *Compat) SaveSettings(ctx context.Context, sc Scope, cs model.CampaignSe
 
 // EditModule changes the META of a module that exists, with any other writes in the same
 // transaction, and returns it with its new rev. With a rev, ErrConflict says someone has saved
-// since; without one the change goes on top of whatever is there. ErrNotFound: deleted.
-func (s *Store) EditModule(ctx context.Context, id, rev string, change func(*model.Module), with ...types.TransactWriteItem) (model.Module, error) {
+// since; without one the change goes on top of whatever is there. ErrNotFound: deleted. An error from
+// change is returned as it is, and nothing is saved.
+func (s *Store) EditModule(ctx context.Context, id, rev string, change func(*model.Module) error, with ...types.TransactWriteItem) (model.Module, error) {
 	var m model.Module
 	edit := s.edit
 	if rev != "" {
@@ -79,7 +80,9 @@ func (s *Store) EditModule(ctx context.Context, id, rev string, change func(*mod
 		if err := json.Unmarshal(was, &m); err != nil {
 			return nil, err
 		}
-		change(&m)
+		if err := change(&m); err != nil {
+			return nil, err
+		}
 		b, err := marshal(m)
 		m.Rev = revOf(b)
 		return b, err

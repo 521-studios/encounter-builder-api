@@ -27,6 +27,8 @@ type Module struct {
 	Open       *Open        `json:"open,omitempty"`
 	OthersWork []OthersWork `json:"others_work,omitempty"`
 	Credits    []Credit     `json:"credits,omitempty"`
+	// x7072: the works it's adapted from; see adapted.go.
+	AdaptedFrom []AdaptedFrom `json:"adapted_from,omitempty"`
 	// Access is the caller's own, in answers only.
 	Access Access `json:"access,omitempty"`
 	// Via is ViaOpen when they have it only because the module is open. In answers only.

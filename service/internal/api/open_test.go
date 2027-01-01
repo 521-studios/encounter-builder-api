@@ -126,7 +126,7 @@ func TestOpenModuleForAStranger(t *testing.T) {
 func TestOpenKeepsItsDateAndTerms(t *testing.T) {
 	s, admin := opened(t)
 	ctx := context.Background()
-	was, _ := s.h.cfg.Store.EditModule(ctx, s.mod, "", func(m *model.Module) { m.Open.Terms = "older" })
+	was, _ := s.h.cfg.Store.EditModule(ctx, s.mod, "", func(m *model.Module) error { m.Open.Terms = "older"; return nil })
 	do(t, admin, http.MethodPut, s.base+"/open", strings.Replace(openBody, "Olive Tower", "Bell", 1))
 	now, _ := s.h.cfg.Store.GetModule(ctx, s.mod)
 	if now.Open.Reserved[0] != "Bell" || !now.Open.At.Equal(was.Open.At) || now.Open.Terms != "older" {
@@ -182,7 +182,7 @@ func TestCopyOfAnOpenModuleCarriesItsCredit(t *testing.T) {
 	}
 	c := copyOf(s.other, s.base)
 	orig, _ := s.h.cfg.Store.GetModule(context.Background(), s.mod)
-	want := []model.Credit{{Module: "AV", Holder: "Dee", Publisher: "521", Year: orig.Open.At.Year(), Licence: "CC-BY-4.0", LicenceURL: "https://creativecommons.org/licenses/by/4.0/",
+	want := []model.Credit{{Module: "AV", ModuleID: s.mod, Holder: "Dee", Publisher: "521", Year: orig.Open.At.Year(), Licence: "CC-BY-4.0", LicenceURL: "https://creativecommons.org/licenses/by/4.0/",
 		RulesLicence: "ORC", RulesLicenceURL: "https://azoralaw.com/orclicense/", Reserved: []string{"Olive Tower"}}}
 	if c.Open != nil || c.OwnerSub != "u9" || !reflect.DeepEqual(c.Credits, want) || !slices.Equal(c.OthersWork, orig.OthersWork) {
 		t.Fatalf("copy = %+v", c)
