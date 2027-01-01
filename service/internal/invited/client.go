@@ -25,6 +25,9 @@ type Refused string
 
 func (r Refused) Error() string { return "invited: refused: " + string(r) }
 
+// The reasons auth-service gives with a 403. Any other 403 isn't its answer about them.
+var refusals = map[string]bool{"removed": true, "invites_off": true, "inviter_has_no_access": true, "limit": true}
+
 // Client calls auth-service, at the issuer of the service tokens.
 type Client struct {
 	url    string
@@ -60,7 +63,7 @@ func (c *Client) LetIn(ctx context.Context, sub, invitedBy string) error {
 		return err
 	case status == http.StatusOK:
 		return nil
-	case status == http.StatusForbidden && code != "", status == http.StatusNotFound && code == "no_such_account":
+	case status == http.StatusForbidden && refusals[code], status == http.StatusNotFound && code == "no_such_account":
 		return Refused(code)
 	case status == http.StatusUnauthorized:
 		slog.ErrorContext(ctx, "auth-service refuses our apps:invite token", "error", code)

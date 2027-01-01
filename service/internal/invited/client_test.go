@@ -35,6 +35,7 @@ func TestLetIn(t *testing.T) {
 		"down":                 {answers: []string{`503 {"error":"unavailable"}`}, calls: 1, failed: true},
 		"no such address":      {answers: []string{`404 not found`}, calls: 1, failed: true},
 		"a 403 from elsewhere": {answers: []string{`403 <html>`}, calls: 1, failed: true},
+		"a 403 we don't know":  {answers: []string{`403 {"error":"insufficient_scope"}`}, calls: 1, failed: true},
 		"sent elsewhere":       {answers: []string{`307 `}, calls: 1, failed: true},
 	} {
 		n := 0
