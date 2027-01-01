@@ -16,20 +16,14 @@ import (
 const openPK = "OPEN"
 
 // OpenModule publishes a module, or changes what an open one says. One already open keeps
-// when it was opened and the terms it was opened under.
+// when it was opened, its licence and the terms it was opened under. model.Refused: not allowed.
 func (s *Store) OpenModule(ctx context.Context, id string, in model.OpenInput, now time.Time) (model.Module, error) {
-	return s.EditModule(ctx, id, "", func(m *model.Module) {
-		o := model.Open{At: now, Holder: in.Holder, Publisher: in.Publisher, Licence: model.StoryLicence, Reserved: in.Reserved, Terms: in.Terms}
-		if m.Open != nil {
-			o.At, o.Terms, o.Licence = m.Open.At, m.Open.Terms, m.Open.Licence
-		}
-		m.Open, m.OthersWork = &o, in.OthersWork
-	}, put(s.table, key(openPK, moduleSK+id)))
+	return s.EditModule(ctx, id, "", func(m *model.Module) error { return m.Publish(in, now) }, put(s.table, key(openPK, moduleSK+id)))
 }
 
 // CloseModule ends everyone's access that came from the module being open. Copies stay.
 func (s *Store) CloseModule(ctx context.Context, id string) (model.Module, error) {
-	return s.EditModule(ctx, id, "", func(m *model.Module) { m.Open = nil }, s.delTx(openPK, moduleSK+id))
+	return s.EditModule(ctx, id, "", func(m *model.Module) error { m.Open = nil; return nil }, s.delTx(openPK, moduleSK+id))
 }
 
 // OpenModules returns the modules open to everyone, by name.

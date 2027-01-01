@@ -10,21 +10,29 @@ import (
 )
 
 // Example modules, open to everyone (r8kxw; 521-architect docs/architecture/module-sharing.md
-// section 11). The story and pictures are CC BY 4.0. The rules' licence isn't stored: it
+// section 11). The story and pictures are CC BY 4.0, or CC BY-SA 4.0 for an
+// adaptation of such a work (adapted.go). The rules' licence isn't stored: it
 // follows from the content.
 
 const (
 	ViaOpen = "open"
 
 	StoryLicence    = "CC-BY-4.0"
-	StoryLicenceURL = "https://creativecommons.org/licenses/by/4.0/"
+	ShareAlikeStory = "CC-BY-SA-4.0"
 	RulesLicence    = "ORC"
 	RulesLicenceURL = "https://azoralaw.com/orclicense/"
 
 	// OpenTerms is the version of the text the owner ticks. The text itself is in the web
 	// app; change this with it. A module stays under the version it was opened with.
-	OpenTerms = "2026-12-31"
+	OpenTerms           = "2026-12-31"
+	ShareAlikeOpenTerms = "2027-01-01-by-sa" // the one for a BY-SA story
 )
+
+// storyLicences are what a story can be published under, with the text to tick for each.
+var storyLicences = map[string]struct{ url, terms string }{
+	StoryLicence:    {ccURL + "licenses/by/4.0/", OpenTerms},
+	ShareAlikeStory: {ccURL + "licenses/by-sa/4.0/", ShareAlikeOpenTerms},
+}
 
 // Open says a module is published, by whom and under what.
 type Open struct {
@@ -65,7 +73,7 @@ func (m Module) CopyCredits(sub string) []Credit {
 		return out
 	}
 	c := Credit{Module: m.Name, Holder: m.Open.Holder, Publisher: m.Open.Publisher, Year: m.Open.At.UTC().Year(),
-		Licence: m.Open.Licence, LicenceURL: StoryLicenceURL, RulesLicence: RulesLicence, RulesLicenceURL: RulesLicenceURL, Reserved: m.Open.Reserved}
+		Licence: m.Open.Licence, LicenceURL: storyLicences[m.Open.Licence].url, RulesLicence: RulesLicence, RulesLicenceURL: RulesLicenceURL, Reserved: m.Open.Reserved}
 	if slices.ContainsFunc(out, c.same) {
 		return out
 	}
@@ -84,6 +92,8 @@ type OpenInput struct {
 	Reserved   []string     `json:"reserved"`
 	OthersWork []OthersWork `json:"others_work"`
 	Terms      string       `json:"terms"`
+	// Licence is the story's; left out, it's what the module is open under, or CC BY 4.0.
+	Licence string `json:"licence"`
 }
 
 // Clean trims what was typed and checks it.
@@ -99,8 +109,11 @@ func (in *OpenInput) Clean() error {
 		return nil
 	}
 	errs := []error{text("holder", &in.Holder, 200, true), text("publisher", &in.Publisher, 200, false)}
-	if len(in.Reserved) == 0 || len(in.Reserved) > 200 {
-		errs = append(errs, errors.New("reserved: name 1 to 200 of the characters, places and groups that are your own"))
+	if len(in.Reserved) > 200 { // none is for Publish to judge
+		errs = append(errs, errors.New("reserved: at most 200"))
+	}
+	if _, ok := storyLicences[in.Licence]; !ok && in.Licence != "" {
+		errs = append(errs, fmt.Errorf("licence must be %s or %s", StoryLicence, ShareAlikeStory))
 	}
 	for i := range in.Reserved {
 		errs = append(errs, text("a name in reserved", &in.Reserved[i], 200, true))

@@ -18,7 +18,7 @@ func (h *handler) listExamples(w http.ResponseWriter, r *http.Request) {
 	for i := range mods {
 		if err == nil {
 			mods[i], err = h.withAccess(r.Context(), mods[i])
-			mods[i] = moduleAnswer(mods[i])
+			mods[i] = moduleAnswer(mods[i]).Listed()
 		}
 	}
 	if err != nil {
@@ -41,10 +41,6 @@ func (h *handler) openModule(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, errBody(err.Error()))
 		return
 	}
-	if in.Terms != model.OpenTerms {
-		writeJSON(w, http.StatusBadRequest, errBody("terms must be "+model.OpenTerms+", the text to agree to; reload the page to see it"))
-		return
-	}
 	m, err := h.cfg.Store.OpenModule(r.Context(), scopeOf(r).moduleID, in, time.Now().UTC())
 	h.edited(w, r, "open the module", m, err)
 }
@@ -57,7 +53,10 @@ func (h *handler) closeModule(w http.ResponseWriter, r *http.Request) {
 
 // edited answers a change the owner made to the module itself.
 func (h *handler) edited(w http.ResponseWriter, r *http.Request, what string, m model.Module, err error) {
+	var refused model.Refused
 	switch {
+	case errors.As(err, &refused):
+		writeJSON(w, http.StatusBadRequest, errBody(refused.Error()))
 	case errors.Is(err, store.ErrNotFound):
 		writeJSON(w, http.StatusNotFound, errBody("module not found"))
 	case err != nil:

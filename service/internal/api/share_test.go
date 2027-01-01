@@ -95,7 +95,7 @@ func TestModuleRoutesByAccess(t *testing.T) {
 		may := slices.Contains(guestMay, op)
 		// Open to everyone (r8kxw) is what a reader may do, but there's nothing to leave.
 		open := share(t)
-		if _, err := open.h.cfg.Store.OpenModule(context.Background(), open.mod, model.OpenInput{Holder: "Dee"}, time.Now()); err != nil {
+		if _, err := open.h.cfg.Store.OpenModule(context.Background(), open.mod, model.OpenInput{Holder: "Dee", Reserved: []string{"Bell"}, Terms: model.OpenTerms}, time.Now()); err != nil {
 			t.Fatal(err)
 		}
 		openPath := strings.NewReplacer("{encounterID}", open.room, "{chapterID}", open.chapter).Replace(open.base + tail)

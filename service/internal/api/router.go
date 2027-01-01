@@ -224,6 +224,7 @@ func (h *handler) mountModules(r chi.Router) {
 
 	on("POST", "/copy", h.copyModule, model.AccessRead)
 	on("DELETE", "/members/me", h.leaveModule, model.AccessRead)
+	on("PUT", "/adapted-from", h.putAdaptedFrom)
 	on("PUT", "/open", h.openModule)
 	on("DELETE", "/open", h.closeModule)
 	on("GET", "/sharing", h.getSharing)

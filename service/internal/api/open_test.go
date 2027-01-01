@@ -126,7 +126,7 @@ func TestOpenModuleForAStranger(t *testing.T) {
 func TestOpenKeepsItsDateAndTerms(t *testing.T) {
 	s, admin := opened(t)
 	ctx := context.Background()
-	was, _ := s.h.cfg.Store.EditModule(ctx, s.mod, "", func(m *model.Module) { m.Open.Terms = "older" })
+	was, _ := s.h.cfg.Store.EditModule(ctx, s.mod, "", func(m *model.Module) error { m.Open.Terms = "older"; return nil })
 	do(t, admin, http.MethodPut, s.base+"/open", strings.Replace(openBody, "Olive Tower", "Bell", 1))
 	now, _ := s.h.cfg.Store.GetModule(ctx, s.mod)
 	if now.Open.Reserved[0] != "Bell" || !now.Open.At.Equal(was.Open.At) || now.Open.Terms != "older" {
