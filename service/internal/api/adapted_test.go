@@ -115,7 +115,7 @@ func TestAdaptedFrom(t *testing.T) {
 	}
 	base, c := copied(s.other, s.base)
 	base, c = copied(s.other, base)
-	if len(c.AdaptedFrom) != 2 || !c.AdaptedFrom[0].Locked || !c.AdaptedFrom[1].Locked || c.AdaptedFrom[0].Notice == "" || c.Credits[0].Licence != "CC-BY-SA-4.0" || !strings.Contains(c.Credits[0].LicenceURL, "/by-sa/4.0/") {
+	if len(c.AdaptedFrom) != 2 || !c.AdaptedFrom[0].Locked || !c.AdaptedFrom[1].Locked || c.AdaptedFrom[0].Notice == "" || c.Credits[0].ModuleID != s.mod || c.Credits[0].Licence != "CC-BY-SA-4.0" || !strings.Contains(c.Credits[0].LicenceURL, "/by-sa/4.0/") {
 		t.Fatalf("the copy = %+v", c)
 	}
 	asIs, _ := json.Marshal(c.AdaptedFrom)

@@ -55,6 +55,7 @@ type OthersWork struct {
 // Credit is the author of an open module that this one is a copy of. Its owner can't remove it.
 type Credit struct {
 	Module          string   `json:"module"`
+	ModuleID        string   `json:"module_id,omitempty"` // a printed copy gives its address, which has the notices (x7072)
 	Holder          string   `json:"holder"`
 	Publisher       string   `json:"publisher,omitempty"`
 	Year            int      `json:"year"`
@@ -72,7 +73,7 @@ func (m Module) CopyCredits(sub string) []Credit {
 	if m.Open == nil || m.OwnerSub == sub {
 		return out
 	}
-	c := Credit{Module: m.Name, Holder: m.Open.Holder, Publisher: m.Open.Publisher, Year: m.Open.At.UTC().Year(),
+	c := Credit{Module: m.Name, ModuleID: m.ID, Holder: m.Open.Holder, Publisher: m.Open.Publisher, Year: m.Open.At.UTC().Year(),
 		Licence: m.Open.Licence, LicenceURL: storyLicences[m.Open.Licence].url, RulesLicence: RulesLicence, RulesLicenceURL: RulesLicenceURL, Reserved: m.Open.Reserved}
 	if slices.ContainsFunc(out, c.same) {
 		return out

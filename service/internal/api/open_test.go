@@ -182,7 +182,7 @@ func TestCopyOfAnOpenModuleCarriesItsCredit(t *testing.T) {
 	}
 	c := copyOf(s.other, s.base)
 	orig, _ := s.h.cfg.Store.GetModule(context.Background(), s.mod)
-	want := []model.Credit{{Module: "AV", Holder: "Dee", Publisher: "521", Year: orig.Open.At.Year(), Licence: "CC-BY-4.0", LicenceURL: "https://creativecommons.org/licenses/by/4.0/",
+	want := []model.Credit{{Module: "AV", ModuleID: s.mod, Holder: "Dee", Publisher: "521", Year: orig.Open.At.Year(), Licence: "CC-BY-4.0", LicenceURL: "https://creativecommons.org/licenses/by/4.0/",
 		RulesLicence: "ORC", RulesLicenceURL: "https://azoralaw.com/orclicense/", Reserved: []string{"Olive Tower"}}}
 	if c.Open != nil || c.OwnerSub != "u9" || !reflect.DeepEqual(c.Credits, want) || !slices.Equal(c.OthersWork, orig.OthersWork) {
 		t.Fatalf("copy = %+v", c)

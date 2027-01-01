@@ -978,6 +978,7 @@ components:
       type: object
       properties:
         module: { type: string }
+        module_id: { type: string, description: "the open module's; a 404 if it has been closed since" }
         holder: { type: string }
         publisher: { type: string }
         year: { type: integer }
