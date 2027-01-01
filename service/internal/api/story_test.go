@@ -144,3 +144,29 @@ func TestStory_UploadURL(t *testing.T) {
 		t.Errorf("no bucket = %d, want 503", rec.Code)
 	}
 }
+
+// A save that knows nothing of the text, and sends no rev, can't put old text back over what
+// someone saves while it's under way.
+func TestStory_KeptTextIsTheNewest(t *testing.T) {
+	h, mem := newHandler(t, true, 0)
+	me := moduleRoutes(h, "u7")
+	m := decodeJSON[model.Module](t, do(t, me, "POST", "/api/app/modules", `{"name":"AV"}`))
+	path := "/api/app/modules/" + m.ID + "/settings"
+	text := func(s string) string {
+		return `{"content":[{"id":"t","type":"markdown","markdown":{"body":"` + s + `"}}]}`
+	}
+	for _, body := range []string{"first", "second"} { // no settings yet, then some
+		theirs := 0
+		mem.onGet = func(sk string) {
+			if sk == "SETTINGS" {
+				mem.onGet = nil
+				theirs = do(t, me, "PUT", path, text(body)).Code
+			}
+		}
+		rec := do(t, me, "PUT", path, `{"party_level":3}`)
+		got := do(t, me, "GET", path, "").Body.String()
+		if theirs != 200 || rec.Code != 200 || !strings.Contains(got, body) || !strings.Contains(got, `"party_level":3`) {
+			t.Fatalf("%s: theirs %d, mine %d %s, then %s", body, theirs, rec.Code, rec.Body, got)
+		}
+	}
+}

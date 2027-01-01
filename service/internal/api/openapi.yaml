@@ -511,7 +511,7 @@ paths:
     parameters: [{ $ref: "#/components/parameters/moduleID" }]
     get:
       tags: [modules]
-      summary: Get the module's party defaults, and its own text and pictures
+      summary: Get the module's party defaults
       x-scopes: [eb.read]
       responses:
         "200": { $ref: "#/components/responses/Settings" }
@@ -1197,7 +1197,7 @@ components:
       description: |
         A row as in a room's content, with the field its `type` uses: `image` for a picture,
         `markdown` for the other two. Any other field is dropped. An image's key comes from the
-        chapter's map-image upload-url, or the module's settings/image upload-url.
+        chapter's map-image upload-url (so a chapter being created can't have one yet), or the module's settings/image upload-url.
       required: [id, type]
       properties:
         id: { type: string, minLength: 1, description: "different in each row, and kept: two people's saves are merged by it" }
