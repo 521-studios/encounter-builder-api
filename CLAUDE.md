@@ -96,7 +96,8 @@ game or party. Handlers read the route's scope (`api/scope.go`), not URL ids. Th
 for `cmd/migrate` and its `-reverse` rollback. Plan: docs/plans/oxgu1-module-run-split.md.
 
 Sharing (65f2k, `../521-architect/docs/architecture/module-sharing.md`): the owner makes a link that works once,
-and whoever accepts it can read the module (`store/share.go`, `api/share.go`). In `mountModules` each module route
+and whoever accepts it can read the module, or write in it too: chapters, rooms and settings, not its name or book
+(`store/share.go`, `api/share.go`). A writer can't delete a room one of the owner's runs has started (`DeleteUnstarted`). In `mountModules` each module route
 names the access it needs; one that names none is the owner's, and `TestModuleRoutesByAccess` walks them all. Guests
 never run a shared module: `POST /modules/{id}/copy` makes it theirs (rooms as stored JSON, same ids, pictures copied).
 Every room, chapter, settings and module is read with a `rev` (`store/rev.go`), a hash of its stored JSON, never stored

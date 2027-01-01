@@ -284,6 +284,15 @@ func (h *handler) updateEncounter(w http.ResponseWriter, r *http.Request) {
 
 func (h *handler) deleteEncounter(w http.ResponseWriter, r *http.Request) {
 	sc := scopeOf(r)
+	if sc.module.Access == model.AccessWrite { // 65f2k: not the owner, whose run it would delete
+		err := h.cfg.Store.DeleteUnstarted(r.Context(), sc.moduleID, chi.URLParam(r, "encounterID"))
+		if inUse := new(store.ErrInUse); errors.As(err, &inUse) { // without the runs, which are the owner's
+			writeJSON(w, http.StatusConflict, errBody("the owner has started playing this encounter, so only they can delete it"))
+			return
+		}
+		h.gone(w, r, "delete encounter", "encounter not found", err)
+		return
+	}
 	err := h.cfg.Store.Delete(r.Context(), sc.Scope, chi.URLParam(r, "encounterID"))
 	msg := "a run has released this encounter; its receipt keeps it (delete it from that run to drop both)"
 	if sc.Run != "" {
