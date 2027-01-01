@@ -42,7 +42,11 @@ func (h *handler) createChapter(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, errBody("map_image can only be set on an existing chapter"))
 		return
 	}
+	ch.Content = ch.Content.Patched(in.Content)
 	sc := scopeOf(r)
+	if !h.keepContentImages(w, r, nil, ch.Content, mapKeyPrefix(sc.mapPrefix, ch.ID)) { // as map_image: none can be there yet
+		return
+	}
 	var err error
 	if ch.Rev, err = h.cfg.Store.SaveChapter(r.Context(), sc.Scope, ch, ""); err != nil {
 		writeJSON(w, http.StatusInternalServerError, errBody("could not save chapter"))
@@ -110,6 +114,11 @@ func (h *handler) updateChapter(w http.ResponseWriter, r *http.Request) {
 	// map_image: omit keeps, null removes, an object sets (see applyMapImage).
 	sc := scopeOf(r)
 	if !h.applyMapImage(w, r, &ch.MapImage, mapKeyPrefix(sc.mapPrefix, ch.ID), in.MapImage) {
+		return
+	}
+	before := ch.Content
+	ch.Content = before.Patched(in.Content)
+	if !h.keepContentImages(w, r, before, ch.Content, mapKeyPrefix(sc.mapPrefix, ch.ID)) {
 		return
 	}
 	ch.UpdatedAt = time.Now().UTC()

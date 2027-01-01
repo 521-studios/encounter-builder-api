@@ -30,7 +30,8 @@ func (h *handler) getSettings(w http.ResponseWriter, r *http.Request) {
 }
 
 // putSettings replaces the campaign's expected-party defaults (PUT = full
-// replace; a nil field clears that default back to unset).
+// replace; a nil field clears that default back to unset). The module's text and
+// pictures stay unless the save sends them (qkv8e).
 func (h *handler) putSettings(w http.ResponseWriter, r *http.Request) {
 	var in model.CampaignSettingsInput
 	if !decodeBody(w, r, &in) {
@@ -40,15 +41,30 @@ func (h *handler) putSettings(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, errBody(err.Error()))
 		return
 	}
+	sc := scopeOf(r)
+	was, err := h.cfg.Store.GetSettings(r.Context(), sc.Scope)
+	if errors.Is(err, store.ErrNotFound) {
+		was, err = model.CampaignSettings{Rev: store.RevNone}, nil
+	}
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, errBody("could not load settings"))
+		return
+	}
+	if in.Rev != "" && in.Rev != was.Rev {
+		writeStale(w, sc.settings(was))
+		return
+	}
 	now := time.Now().UTC()
 	cs := model.CampaignSettings{
 		PartyLevel: in.PartyLevel,
 		PartySize:  in.PartySize,
 		Edition:    in.Edition,
+		Content:    was.Content.Patched(in.Content),
 		UpdatedAt:  &now,
 	}
-	sc := scopeOf(r)
-	var err error
+	if !h.keepContentImages(w, r, was.Content, cs.Content, settingsImagePrefix(sc.mapPrefix)) {
+		return
+	}
 	cs.Rev, err = h.cfg.Store.SaveSettings(r.Context(), sc.Scope, cs, in.Rev)
 	if staleRev(err) {
 		if now, err := h.cfg.Store.GetSettings(r.Context(), sc.Scope); err == nil {

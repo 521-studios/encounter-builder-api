@@ -128,6 +128,7 @@ func TestNewRouter_MountsMapImageUploadRoutes(t *testing.T) {
 	for _, want := range []string{
 		"POST /api/app/modules/{moduleID}/chapters/{chapterID}/map-image/upload-url",     // muz0.1
 		"POST /api/app/modules/{moduleID}/encounters/{encounterID}/map-image/upload-url", // muz0.7
+		"POST /api/app/modules/{moduleID}/settings/image/upload-url",                     // qkv8e
 	} {
 		if !got[want] {
 			t.Errorf("route not registered: %s", want)
