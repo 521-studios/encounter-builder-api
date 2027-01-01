@@ -3,6 +3,7 @@ package model
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"time"
 )
 
@@ -46,16 +47,24 @@ func (c *Chapter) SetRev(rev string)          { c.Rev = rev }
 func (s *CampaignSettings) SetRev(rev string) { s.Rev = rev }
 
 // Access is what a person may do with a module (65f2k; 521-architect
-// docs/architecture/module-sharing.md). Write and comment come later.
+// docs/architecture/module-sharing.md). Each includes the ones before it; comment comes later.
 type Access string
 
 const (
 	AccessRead  Access = "read"
+	AccessWrite Access = "write" // change, add and delete chapters and rooms
 	AccessOwner Access = "owner"
 )
 
-// Allows reports whether a holds need. An unknown or empty level allows nothing more.
-func (a Access) Allows(need Access) bool { return a != "" && (a == AccessOwner || a == need) }
+var accessRank = map[Access]int{AccessRead: 1, AccessWrite: 2, AccessOwner: 3}
+
+// Allows reports whether a holds need. An unknown or empty level allows nothing, and nothing allows one.
+func (a Access) Allows(need Access) bool {
+	return accessRank[need] > 0 && accessRank[a] >= accessRank[need]
+}
+
+// Shareable reports whether an owner can give a to someone.
+func (a Access) Shareable() bool { return a == AccessRead || a == AccessWrite }
 
 // Member is one person a module is shared with. ID is made for this module, so an
 // answer never carries their sub.
@@ -144,6 +153,21 @@ type Progress struct {
 	// edit can't change what a released encounter says it gave the party. nil: not
 	// released, or released before this was stored.
 	ReleasedAs *Encounter `json:"released_as,omitempty"`
+}
+
+// Started reports whether the GM has done anything with the encounter in the run, so there's
+// something to lose: not for one that's only been migrated or saved as it was prepared.
+func (p Progress) Started() bool {
+	for _, o := range p.Outcomes {
+		if o != (Outcome{}) && o != (Outcome{State: TreasureIntact}) {
+			return true
+		}
+	}
+	p.EncounterID, p.UpdatedAt, p.Outcomes = "", time.Time{}, nil
+	if p.Status.Canonical() == StatusPrepared {
+		p.Status = ""
+	}
+	return !reflect.DeepEqual(p, Progress{})
 }
 
 const legacyLinePrefix = "line:"

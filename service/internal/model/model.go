@@ -213,8 +213,8 @@ type MonsterEntry struct {
 	Image *MonsterImage `json:"image,omitempty"`
 }
 
-// keepRowImages drops a picture from everywhere but a creature row in Content, the
-// only place the API checks its key, and drops the read-only url there.
+// keepRowImages drops a picture from everywhere but an image item or a creature row in
+// Content, the only places the API checks its key, and drops a row's read-only url.
 func (in *EncounterInput) keepRowImages() {
 	for _, rows := range [][]MonsterEntry{in.Monsters, in.Hazards, in.Afflictions} {
 		for i := range rows {
@@ -226,7 +226,10 @@ func (in *EncounterInput) keepRowImages() {
 			c.Monster.Image = nil
 		}
 	}
-	for _, c := range in.Content {
+	for i, c := range in.Content {
+		if c.Type != ContentImage {
+			in.Content[i].Image = nil
+		}
 		if c.Table != nil {
 			for _, r := range c.Table.Rows {
 				if r.Monster != nil {

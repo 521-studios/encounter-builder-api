@@ -24,7 +24,10 @@ info:
     **Shapes.** Two ways to reach the same encounters:
     - `/modules/{moduleID}`: authored content (no play state), your own or shared with you.
       Answers carry `module_id`. A module you have no access to is a 404. One shared with
-      you to read is a 403 for everything but reading it, copying it and leaving it.
+      you to read is a 403 for everything but reading it, copying it and leaving it. One
+      shared with you to write also lets you change, add and delete its chapters and
+      encounters, and change its settings; an encounter its owner has started playing is a
+      409 to delete. The module's own name and book are its owner's.
     - `/runs/{runID}`: one play-through of a module: authored content merged with that
       run's play state; writes change play state only. Answers carry `run_id` and `module_id`.
 
@@ -251,7 +254,7 @@ paths:
               required: [name, access]
               properties:
                 name: { type: string, minLength: 1, maxLength: 80, description: who it's for }
-                access: { type: string, enum: [read] }
+                access: { type: string, enum: [read, write] }
                 owner_name: { type: string, maxLength: 80, description: "the name they'll see for you; needed the first time, then kept" }
       responses:
         "201":
@@ -282,6 +285,18 @@ paths:
     parameters:
       - { $ref: "#/components/parameters/moduleID" }
       - { name: memberID, in: path, required: true, schema: { type: string } }
+    put:
+      tags: [sharing]
+      summary: Change what someone may do
+      x-scopes: [eb.write]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [access], properties: { access: { type: string, enum: [read, write] } } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Member" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
     delete:
       tags: [sharing]
       summary: End someone's access (copies they've made stay)
@@ -409,10 +424,13 @@ paths:
     delete:
       tags: [modules]
       summary: Delete an encounter
-      description: Refused while any run has released it (its receipt needs it).
+      description: |
+        Refused while any run has released it (its receipt needs it). In a module shared with
+        you to write, refused once its owner has started playing it, without `runs`.
       x-scopes: [eb.write]
       responses:
         "204": { description: Deleted }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/InUse" }
   /api/app/modules/{moduleID}/encounters/{encounterID}/map-image/upload-url:
@@ -795,7 +813,7 @@ components:
     LabAdjustment: { description: "Elite or weak on a Monster Lab creature (its level already counts its templates; add them in Monster Lab)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
     Unauthorized: { description: "Missing or invalid token (error = invalid_token)", content: { application/json: { schema: { $ref: "#/components/schemas/AuthError" } } } }
     InsufficientScope: { description: "An API token without the scope this needs (error = insufficient_scope)", content: { application/json: { schema: { $ref: "#/components/schemas/AuthError" } } } }
-    Forbidden: { description: "Not your game, or a module you may only read", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    Forbidden: { description: "Not your game, or more than you may do in a module shared with you", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
     NotFound: { description: "Not found, or not yours", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
     Conflict: { description: Not in a state that allows this (the error says why), content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
     Stale:
@@ -845,7 +863,7 @@ components:
         error: { type: string, enum: [invalid_token, insufficient_scope, temporarily_unavailable], description: "an RFC 6750 error code, or temporarily_unavailable on a 503" }
         error_description: { type: string, description: human-readable reason }
         scope: { type: string, description: "the scope needed; only on insufficient_scope" }
-    Access: { type: string, enum: [owner, read], description: what you may do with the module }
+    Access: { type: string, enum: [owner, write, read], description: what you may do with the module }
     Member:
       type: object
       properties:

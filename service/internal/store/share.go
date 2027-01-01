@@ -189,6 +189,19 @@ func (s *Store) RemoveMember(ctx context.Context, moduleID, sub string) error {
 	return s.transact(ctx, s.delTx(modulePK(moduleID), memberSK+sub), s.delTx(memberPK(sub), moduleSK+moduleID))
 }
 
+// SetMemberAccess changes what a guest may do. ErrNotFound: they've left, or were removed.
+func (s *Store) SetMemberAccess(ctx context.Context, moduleID, sub string, access model.Access) (model.Member, error) {
+	var mem model.Member
+	err := s.edit(ctx, key(modulePK(moduleID), memberSK+sub), func(b json.RawMessage) (json.RawMessage, error) {
+		if err := json.Unmarshal(b, &mem); err != nil {
+			return nil, err
+		}
+		mem.Access = access
+		return json.Marshal(mem)
+	})
+	return mem, err
+}
+
 // MemberSub finds a guest by the id the owner sees, or ErrNotFound.
 func (s *Store) MemberSub(ctx context.Context, moduleID, memberID string) (string, error) {
 	subs, err := s.listSKs(ctx, modulePK(moduleID), memberSK)

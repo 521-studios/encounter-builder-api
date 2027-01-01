@@ -205,21 +205,21 @@ func (h *handler) mountModules(r chi.Router) {
 	on("DELETE", "", h.deleteModule)
 
 	on("GET", "/encounters", h.listEncounters, model.AccessRead)
-	on("POST", "/encounters", h.createEncounter)
+	on("POST", "/encounters", h.createEncounter, model.AccessWrite)
 	on("GET", "/encounters/{encounterID}", h.getEncounter, model.AccessRead)
-	on("PUT", "/encounters/{encounterID}", h.updateEncounter)
-	on("DELETE", "/encounters/{encounterID}", h.deleteEncounter)
-	on("POST", "/encounters/{encounterID}/map-image/upload-url", h.encounterMapImageUploadURL)
-	on("POST", "/encounters/{encounterID}/image-from-url", h.encounterImageFromURL)
+	on("PUT", "/encounters/{encounterID}", h.updateEncounter, model.AccessWrite)
+	on("DELETE", "/encounters/{encounterID}", h.deleteEncounter, model.AccessWrite)
+	on("POST", "/encounters/{encounterID}/map-image/upload-url", h.encounterMapImageUploadURL, model.AccessWrite)
+	on("POST", "/encounters/{encounterID}/image-from-url", h.encounterImageFromURL, model.AccessWrite)
 
 	on("GET", "/chapters", h.listChapters, model.AccessRead)
-	on("POST", "/chapters", h.createChapter)
-	on("PUT", "/chapters/{chapterID}", h.updateChapter)
-	on("DELETE", "/chapters/{chapterID}", h.deleteChapter)
-	on("POST", "/chapters/{chapterID}/map-image/upload-url", h.mapImageUploadURL)
+	on("POST", "/chapters", h.createChapter, model.AccessWrite)
+	on("PUT", "/chapters/{chapterID}", h.updateChapter, model.AccessWrite)
+	on("DELETE", "/chapters/{chapterID}", h.deleteChapter, model.AccessWrite)
+	on("POST", "/chapters/{chapterID}/map-image/upload-url", h.mapImageUploadURL, model.AccessWrite)
 
 	on("GET", "/settings", h.getSettings, model.AccessRead)
-	on("PUT", "/settings", h.putSettings)
+	on("PUT", "/settings", h.putSettings, model.AccessWrite)
 
 	on("POST", "/copy", h.copyModule, model.AccessRead)
 	on("DELETE", "/members/me", h.leaveModule, model.AccessRead)
@@ -228,6 +228,7 @@ func (h *handler) mountModules(r chi.Router) {
 	on("GET", "/sharing", h.getSharing)
 	on("POST", "/invites", h.createInvite)
 	on("DELETE", "/invites/{inviteID}", h.cancelInvite)
+	on("PUT", "/members/{memberID}", h.updateMember)
 	on("DELETE", "/members/{memberID}", h.removeMember)
 }
 

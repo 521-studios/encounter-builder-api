@@ -108,7 +108,16 @@ func (m *memDynamo) TransactWriteItems(_ context.Context, in *dynamodb.TransactW
 		if cond != nil && ((strings.Contains(*cond, "attribute_exists(pk)") && cur == nil) || (strings.Contains(*cond, "released") && cur["released"] != nil)) {
 			code, failed = "ConditionalCheckFailed", true
 		}
-		if it.Put != nil && it.Put.ExpressionAttributeValues[":was"] != nil && !reflect.DeepEqual(cur["payload"], it.Put.ExpressionAttributeValues[":was"]) {
+		var vals map[string]types.AttributeValue
+		if it.Put != nil {
+			vals = it.Put.ExpressionAttributeValues
+		} else if it.Delete != nil {
+			vals = it.Delete.ExpressionAttributeValues
+		}
+		if cond != nil && strings.Contains(*cond, "attribute_not_exists(pk)") && cur != nil {
+			code, failed = "ConditionalCheckFailed", true
+		}
+		if vals[":was"] != nil && !reflect.DeepEqual(cur["payload"], vals[":was"]) {
 			code, failed = "ConditionalCheckFailed", true
 		}
 		reasons[i] = types.CancellationReason{Code: aws.String(code)}

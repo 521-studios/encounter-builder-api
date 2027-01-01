@@ -97,7 +97,11 @@ func (h *handler) needs(need model.Access, next http.HandlerFunc) http.HandlerFu
 			return
 		}
 		if !m.Access.Allows(need) {
-			writeJSON(w, http.StatusForbidden, errBody("you can only read this module; make your own copy to change or run it"))
+			msg := "you can only read this module; make your own copy to change or run it"
+			if m.Access == model.AccessWrite {
+				msg = "only this module's owner can do that; you can change its chapters and rooms"
+			}
+			writeJSON(w, http.StatusForbidden, errBody(msg))
 			return
 		}
 		next(w, withScope(r, scope{

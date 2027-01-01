@@ -16,6 +16,7 @@ import (
 
 	"github.com/521studios/encounter-builder-api/internal/auth"
 	"github.com/521studios/encounter-builder-api/internal/model"
+	"github.com/521studios/encounter-builder-api/internal/store"
 	"github.com/go-chi/chi/v5"
 	"github.com/lestrrat-go/jwx/v2/jwt"
 )
@@ -44,6 +45,13 @@ func accept(t *testing.T, who http.Handler, token string) *httptest.ResponseReco
 	return do(t, who, http.MethodPost, "/api/app/invites/accept", `{"token":"`+token+`","name":"Gus"}`)
 }
 
+// level sets what the guest may do.
+func (s shared) level(t *testing.T, access string) *httptest.ResponseRecorder {
+	t.Helper()
+	got := decodeJSON[struct{ Members []model.Member }](t, do(t, s.owner, http.MethodGet, s.base+"/sharing", ""))
+	return do(t, s.owner, http.MethodPut, s.base+"/members/"+got.Members[0].ID, `{"access":"`+access+`"}`)
+}
+
 func share(t *testing.T) shared {
 	t.Helper()
 	h, mem := newHandler(t, true, 0)
@@ -62,10 +70,12 @@ func share(t *testing.T) shared {
 // Every route of a module, at every level. A new one that isn't in guestMay must be the owner's.
 func TestModuleRoutesByAccess(t *testing.T) {
 	guestMay := []string{"GET ", "GET /encounters", "GET /encounters/{encounterID}", "GET /chapters", "GET /settings", "POST /copy", "DELETE /members/me"}
+	writerMay := append([]string{"POST /encounters", "PUT /encounters/{encounterID}", "DELETE /encounters/{encounterID}", "POST /encounters/{encounterID}/map-image/upload-url", "POST /encounters/{encounterID}/image-from-url",
+		"POST /chapters", "PUT /chapters/{chapterID}", "DELETE /chapters/{chapterID}", "POST /chapters/{chapterID}/map-image/upload-url", "PUT /settings"}, guestMay...)
 	const prefix = "/api/app/modules/{moduleID}"
 	r := chi.NewRouter()
 	(&handler{}).mountModules(r)
-	seen := 0
+	seen, writes := 0, 0
 	_ = chi.Walk(r, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
 		tail, ok := strings.CutPrefix(route, prefix)
 		if !ok {
@@ -113,6 +123,20 @@ func TestModuleRoutesByAccess(t *testing.T) {
 				t.Errorf("%s by a reader changed the table", op)
 			}
 		}
+		wr := share(t)
+		if rec := wr.level(t, "write"); rec.Code != http.StatusOK {
+			t.Fatalf("level = %d %s", rec.Code, rec.Body)
+		}
+		wrPath, had := strings.NewReplacer("{encounterID}", wr.room, "{chapterID}", wr.chapter).Replace(wr.base+tail), maps.Clone(wr.mem.items)
+		rec = do(t, wr.guest, method, wrPath, body)
+		if slices.Contains(writerMay, op) {
+			writes++
+			if rec.Code == http.StatusForbidden || rec.Code == http.StatusNotFound {
+				t.Errorf("%s by a writer = %d %s", op, rec.Code, rec.Body)
+			}
+		} else if rec.Code != http.StatusForbidden || !reflect.DeepEqual(had, wr.mem.items) {
+			t.Errorf("%s by a writer = %d %s, want 403 and nothing changed", op, rec.Code, rec.Body)
+		}
 		if op == "PUT /open" { // an admin's: TestOnlyAnAdminOpensTheirOwn
 			return nil
 		}
@@ -123,6 +147,97 @@ func TestModuleRoutesByAccess(t *testing.T) {
 	})
 	if seen != len(guestMay) {
 		t.Errorf("%d of the %d routes a reader may use exist", seen, len(guestMay))
+	}
+	if writes != len(writerMay) {
+		t.Errorf("%d of the %d routes a writer may use exist", writes, len(writerMay))
+	}
+}
+
+func TestWriteLevel(t *testing.T) {
+	s := share(t)
+	for _, bad := range []string{"owner", "comment", ""} {
+		if rec := s.level(t, bad); rec.Code != http.StatusBadRequest {
+			t.Errorf("level %q = %d", bad, rec.Code)
+		}
+		if rec := do(t, s.owner, http.MethodPost, s.base+"/invites", `{"name":"Sam","access":"`+bad+`"}`); rec.Code != http.StatusBadRequest {
+			t.Errorf("invite to %q = %d", bad, rec.Code)
+		}
+	}
+	rec := do(t, s.owner, http.MethodPost, s.base+"/invites", `{"name":"Sam","access":"write"}`)
+	token := decodeJSON[struct{ Token string }](t, rec).Token
+	if got := decodeJSON[model.Module](t, accept(t, s.other, token)); got.Access != model.AccessWrite || got.OwnerSub != "" || got.Rev != "" {
+		t.Fatalf("accept a write link = %+v", got)
+	}
+	room := s.base + "/encounters/" + s.room
+	if rec := do(t, s.other, http.MethodPut, room, `{"name":"Gate"}`); rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "u7") {
+		t.Fatalf("a writer's save = %d %s", rec.Code, rec.Body)
+	}
+	// A picture belongs on an image item, where its key is checked.
+	rec = do(t, s.other, http.MethodPut, room, `{"name":"Gate","content":[{"type":"markdown","markdown":{"body":"hi"},"image":{"key":"/evil.example/p.png"}}]}`)
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "evil") {
+		t.Fatalf("a picture on a text item = %d %s", rec.Code, rec.Body)
+	}
+	// Someone else's rev is refused for a writer as for anyone.
+	if rec := do(t, s.other, http.MethodPut, room, `{"name":"Door","rev":"old"}`); rec.Code != http.StatusConflict {
+		t.Fatalf("a stale save = %d", rec.Code)
+	}
+	if rec := do(t, s.other, http.MethodPost, "/api/app/runs", `{"module_id":"`+s.mod+`"}`); rec.Code != http.StatusNotFound {
+		t.Fatalf("run by a writer = %d", rec.Code)
+	}
+	// Taking the level back works at once.
+	s.level(t, "write")
+	if rec := do(t, s.guest, http.MethodPut, room, `{"name":"Arch"}`); rec.Code != http.StatusOK {
+		t.Fatalf("after write = %d", rec.Code)
+	}
+	s.level(t, "read")
+	if rec := do(t, s.guest, http.MethodPut, room, `{"name":"Hole"}`); rec.Code != http.StatusForbidden {
+		t.Fatalf("after read = %d", rec.Code)
+	}
+	if rec := do(t, s.owner, http.MethodPut, s.base+"/members/nobody", `{"access":"write"}`); rec.Code != http.StatusNotFound {
+		t.Fatalf("level of nobody = %d", rec.Code)
+	}
+}
+
+// A run's play state goes with its room, so a writer can't delete one the owner has started.
+func TestWriterCantDeleteAStartedRoom(t *testing.T) {
+	ctx := context.Background()
+	s := share(t)
+	s.level(t, "write")
+	st := s.h.cfg.Store
+	if err := st.PutRun(ctx, model.Run{ID: "r1", ModuleID: s.mod, GMSub: "u7", Name: "Tuesday"}); err != nil {
+		t.Fatal(err)
+	}
+	room := s.base + "/encounters/" + s.room
+	_ = st.PutProgress(ctx, "r1", model.Progress{EncounterID: s.room, Status: model.StatusExecuting})
+	rec := do(t, s.guest, http.MethodDelete, room, "")
+	if rec.Code != http.StatusConflict || strings.Contains(rec.Body.String(), "r1") {
+		t.Fatalf("started = %d %s", rec.Code, rec.Body)
+	}
+	// Started while the delete was on its way.
+	blank := model.Progress{EncounterID: s.room, Status: model.StatusPrepared, Outcomes: map[string]model.Outcome{"x": {State: model.TreasureIntact}}}
+	for name, was := range map[string]func(){"no play state": func() { _ = st.DeleteProgress(ctx, "r1", s.room) }, "blank": func() { _ = st.PutProgress(ctx, "r1", blank) }} {
+		was()
+		s.mem.beforeTx = func() {
+			_ = st.PutProgress(ctx, "r1", model.Progress{EncounterID: s.room, Status: model.StatusPrepared, Found: []string{"c1"}})
+		}
+		if rec := do(t, s.guest, http.MethodDelete, room, ""); rec.Code != http.StatusConflict {
+			t.Fatalf("%s, started meanwhile = %d %s", name, rec.Code, rec.Body)
+		}
+	}
+	if _, err := st.GetProgress(ctx, "r1", s.room); err != nil {
+		t.Fatal("play state is gone: ", err)
+	}
+	_ = st.PutProgress(ctx, "r1", blank)
+	s.mem.beforeTx = func() { // saved again meanwhile, still not started
+		again := blank
+		again.UpdatedAt = time.Now()
+		_ = st.PutProgress(ctx, "r1", again)
+	}
+	if rec := do(t, s.guest, http.MethodDelete, room, ""); rec.Code != http.StatusNoContent {
+		t.Fatalf("not started = %d %s", rec.Code, rec.Body)
+	}
+	if _, err := st.GetProgress(ctx, "r1", s.room); !errors.Is(err, store.ErrNotFound) {
+		t.Fatal("its blank play state stayed: ", err)
 	}
 }
 
@@ -207,7 +322,7 @@ func TestInvites(t *testing.T) {
 	for body, why := range map[string]string{
 		`{"name":" ","access":"read"}`:                               "nobody named",
 		`{"name":"` + strings.Repeat("é", 81) + `","access":"read"}`: "long name",
-		`{"name":"X","access":"write"}`:                              "a level that doesn't exist yet",
+		`{"name":"X","access":"comment"}`:                            "a level that doesn't exist yet",
 		`{"name":"X","access":"owner"}`:                              "owner",
 		`{"name":"X"}`:                                               "no level",
 	} {
@@ -280,8 +395,16 @@ func TestActingAsSomeoneCantShare(t *testing.T) {
 	if rec.Code != http.StatusForbidden || len(s.mem.items) != had {
 		t.Errorf("invite while acting as the owner = %d %s", rec.Code, rec.Body)
 	}
-	if rec := do(t, acting, http.MethodGet, s.base+"/sharing", ""); rec.Code != http.StatusOK {
+	rec = do(t, acting, http.MethodGet, s.base+"/sharing", "")
+	if rec.Code != http.StatusOK {
 		t.Errorf("look at the sharing = %d", rec.Code)
+	}
+	id := decodeJSON[struct{ Members []model.Member }](t, rec).Members[0].ID
+	if rec := do(t, acting, http.MethodPut, s.base+"/members/"+id, `{"access":"write"}`); rec.Code != http.StatusForbidden {
+		t.Errorf("change a level while acting as the owner = %d %s", rec.Code, rec.Body)
+	}
+	if m, _ := s.h.cfg.Store.ModuleAccess(context.Background(), model.Module{ID: s.mod, OwnerSub: "u7"}, "u8"); m != model.AccessRead {
+		t.Errorf("their level = %q", m)
 	}
 }
 

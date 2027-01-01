@@ -21,8 +21,8 @@ import (
 )
 
 // Sharing a module (65f2k; 521-architect docs/architecture/module-sharing.md): the owner
-// makes a link that works once, whoever accepts it may read the module and make their own
-// copy. Tokens travel only in request bodies, never a path (requestLogger logs those), and
+// makes a link that works once, whoever accepts it may read the module, or change it too, and
+// make their own copy. Tokens travel only in request bodies, never a path (requestLogger logs those), and
 // no answer names another person by anything but the name someone typed.
 
 const (
@@ -72,10 +72,20 @@ func (h *handler) getSharing(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"owner_name": m.OwnerName, "members": members, "invites": invites})
 }
 
-func (h *handler) createInvite(w http.ResponseWriter, r *http.Request) {
-	// An administrator acting as the owner could let their own account in, and stay in.
-	if auth.Actor(auth.Token(r.Context())) != "" {
+// actingAsOwner refuses an administrator acting as the owner, who could let their own account in,
+// and stay in.
+func actingAsOwner(w http.ResponseWriter, r *http.Request) bool {
+	acting := auth.Actor(auth.Token(r.Context())) != ""
+	if acting {
 		writeJSON(w, http.StatusForbidden, errBody("you can't share a module while acting as someone else"))
+	}
+	return acting
+}
+
+const badAccess = `access must be "read" or "write"`
+
+func (h *handler) createInvite(w http.ResponseWriter, r *http.Request) {
+	if actingAsOwner(w, r) {
 		return
 	}
 	var in struct {
@@ -91,8 +101,8 @@ func (h *handler) createInvite(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, errBody("say who it's for (at most 80 characters)"))
 		return
 	}
-	if in.Access != model.AccessRead {
-		writeJSON(w, http.StatusBadRequest, errBody(`access must be "read"`))
+	if !in.Access.Shareable() {
+		writeJSON(w, http.StatusBadRequest, errBody(badAccess))
 		return
 	}
 	m := scopeOf(r).module
@@ -141,6 +151,34 @@ func (h *handler) createInvite(w http.ResponseWriter, r *http.Request) {
 func (h *handler) cancelInvite(w http.ResponseWriter, r *http.Request) {
 	err := h.cfg.Store.CancelInvite(r.Context(), scopeOf(r).moduleID, chi.URLParam(r, "inviteID"))
 	h.gone(w, r, "cancel the link", "that link was already used or cancelled", err)
+}
+
+// updateMember changes what someone the module is shared with may do.
+func (h *handler) updateMember(w http.ResponseWriter, r *http.Request) {
+	if actingAsOwner(w, r) {
+		return
+	}
+	var in struct {
+		Access model.Access `json:"access"`
+	}
+	if !decodeBody(w, r, &in) {
+		return
+	}
+	if !in.Access.Shareable() {
+		writeJSON(w, http.StatusBadRequest, errBody(badAccess))
+		return
+	}
+	mod := scopeOf(r).moduleID
+	var mem model.Member
+	sub, err := h.cfg.Store.MemberSub(r.Context(), mod, chi.URLParam(r, "memberID"))
+	if err == nil {
+		mem, err = h.cfg.Store.SetMemberAccess(r.Context(), mod, sub, in.Access)
+	}
+	if err != nil {
+		h.gone(w, r, "change what they can do", "they have no access to this module", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, mem)
 }
 
 func (h *handler) removeMember(w http.ResponseWriter, r *http.Request) {

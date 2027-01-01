@@ -161,6 +161,56 @@ func (c *Compat) Delete(ctx context.Context, sc Scope, id string) error {
 	return &ErrInUse{Runs: released}
 }
 
+// DeleteUnstarted is Delete by someone the module is shared with: refused with ErrInUse once
+// one of the owner's runs has started the encounter, as its play state would go too. A change
+// to a run's play state meanwhile fails the delete, and it looks again. A run made meanwhile
+// isn't seen: one that also starts the encounter in that moment leaves a stray progress item.
+func (c *Compat) DeleteUnstarted(ctx context.Context, moduleID, id string) error {
+	var err error
+	for range 3 {
+		err = c.deleteUnstarted(ctx, moduleID, id)
+		var tce *types.TransactionCanceledException
+		if !errors.As(err, &tce) {
+			return err
+		}
+	}
+	return err
+}
+
+func (c *Compat) deleteUnstarted(ctx context.Context, moduleID, id string) error {
+	runs, err := c.ListModuleRuns(ctx, moduleID)
+	if err != nil {
+		return err
+	}
+	tx := make([]types.TransactWriteItem, 0, len(runs)+1)
+	var started []string
+	for _, run := range runs {
+		k := key(runPK(run), progressSK+id)
+		out, err := c.db.GetItem(ctx, &dynamodb.GetItemInput{TableName: aws.String(c.table), Key: k, ConsistentRead: aws.Bool(true)})
+		if err != nil {
+			return err
+		}
+		del := &types.Delete{TableName: aws.String(c.table), Key: k, ConditionExpression: aws.String("attribute_not_exists(pk)")}
+		if out.Item != nil {
+			p, err := decodePayload[model.Progress](out.Item)
+			if err != nil {
+				return err
+			}
+			if p.Started() {
+				started = append(started, run)
+				continue
+			}
+			del.ConditionExpression = aws.String("payload = :was")
+			del.ExpressionAttributeValues = map[string]types.AttributeValue{":was": out.Item["payload"]}
+		}
+		tx = append(tx, types.TransactWriteItem{Delete: del})
+	}
+	if len(started) > 0 {
+		return &ErrInUse{Runs: started}
+	}
+	return c.transact(ctx, append(tx, c.delTx(modulePK(moduleID), skPrefix+id))...)
+}
+
 func (c *Compat) GetChapter(ctx context.Context, sc Scope, id string) (model.Chapter, error) {
 	return c.GetModuleChapter(ctx, sc.Module, id)
 }
