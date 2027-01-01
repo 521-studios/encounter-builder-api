@@ -265,6 +265,9 @@ resource "aws_lambda_function" "api" {
   memory_size      = 512
   timeout          = 30
 
+  # Staging's browser test suite has used 80. The "throttled" alarm is in infra (modules/alarms).
+  reserved_concurrent_executions = var.env == "production" ? 50 : 80
+
   environment {
     variables = {
       ENV                   = var.env
