@@ -186,7 +186,7 @@ func (h *handler) deleteModuleImages(ctx context.Context, moduleID string) error
 // keepUpload checks that a newly referenced upload exists with an image content type
 // and clears its pending tag so lifecycle keeps it. One still as the browser sent it is
 // replaced by a copy without its hidden data first (jzaga), or deleted if it can't be
-// read. field names the key in errors. On failure it writes the error response and returns false.
+// read. field names the key for an API client. On failure it writes the error response and returns false.
 func (h *handler) keepUpload(w http.ResponseWriter, r *http.Request, key, field string) bool {
 	if h.cfg.Maps == nil {
 		writeJSON(w, http.StatusServiceUnavailable, errBody("map uploads are not configured"))
@@ -194,7 +194,7 @@ func (h *handler) keepUpload(w http.ResponseWriter, r *http.Request, key, field 
 	}
 	ct, uncleaned, err := h.cfg.Maps.Uploaded(r.Context(), key)
 	if errors.Is(err, maps.ErrNotFound) {
-		writeJSON(w, http.StatusBadRequest, errBody(field+" has not been uploaded; choose the picture again, saved as PNG if it was refused"))
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "a picture you added is missing; choose it again, saved as PNG if it was refused, or remove it", "field": field})
 		return false
 	}
 	if err != nil {
@@ -207,7 +207,7 @@ func (h *handler) keepUpload(w http.ResponseWriter, r *http.Request, key, field 
 		return false
 	}
 	if uncleaned {
-		return h.cleanUpload(w, r, key, ct)
+		return h.cleanUpload(w, r, key, ct, field)
 	}
 	if err := h.cfg.Maps.ClearPending(r.Context(), key); err != nil {
 		slog.Error("clear upload pending tag", "key", key, "err", err)
@@ -220,7 +220,7 @@ func (h *handler) keepUpload(w http.ResponseWriter, r *http.Request, key, field 
 // cleanUpload replaces the upload at key with a copy without its hidden data. One that
 // can't be read is deleted, as it can't be cleaned. On failure it writes the error
 // response and returns false.
-func (h *handler) cleanUpload(w http.ResponseWriter, r *http.Request, key, contentType string) bool {
+func (h *handler) cleanUpload(w http.ResponseWriter, r *http.Request, key, contentType, field string) bool {
 	body, err := h.cfg.Maps.Get(r.Context(), key)
 	if err == nil {
 		clean, unreadable := imageclean.Clean(body)
@@ -228,7 +228,7 @@ func (h *handler) cleanUpload(w http.ResponseWriter, r *http.Request, key, conte
 			if err := h.cfg.Maps.Delete(r.Context(), key); err != nil { // still pending, so it expires in a day
 				slog.ErrorContext(r.Context(), "delete unreadable upload", "key", key, "err", err)
 			}
-			writeJSON(w, http.StatusBadRequest, errBody("couldn't read that picture; save it as PNG and try again"))
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "couldn't read the picture you added; choose it again, saved as PNG, or remove it", "field": field})
 			return false
 		}
 		err = h.cfg.Maps.Replace(r.Context(), key, contentType, clean)

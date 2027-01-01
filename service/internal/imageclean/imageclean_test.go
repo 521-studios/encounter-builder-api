@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"hash/crc32"
 	"image"
+	"image/color"
 	"image/jpeg"
 	"image/png"
 	"reflect"
@@ -71,7 +72,24 @@ const (
 	movieWebP = "UklGRqQBAABXRUJQVlA4WAoAAAAeAAAAAgAAAQAAQU5JTQYAAAAAAAAAAABBTk1GcgAAAAAAAAAAAAIAAAEAAGQAAAJBTFBIBwAAAAD/gICAgIAAVlA4IEoAAABQAQCdASoDAAIAAUAmJagABHQAAP7xCw/7WjqP2TTSaqi//8NQzvL9o/43gHicL//9h19NX5O/qb//9xn//0Ovpq/J39Tf/WgAAEFOTUauAAAAAAAAAAAAAgAAAQAAZAAAAkFMUEgHAAAAAICAgICA/wBWUDgghgAAAFABAJ0BKgMAAgABQCYlqAAFjAAA/sPf4pyP8n/+RX/yEHv+xa5z//1cqKKz+07cl46//Vz8av/VC//Vz8av/VC//Vz8av/W//673/fCO/+u9/3xy//Xe/745f//R4+Ctif/1lf//Dx8FbE+v3/7r/4EVfsA/Y3/+zeqf+BFX7AP2N/uAAAARVhJRjoAAABFeGlmAABNTQAqAAAACAACAQ4AAgAAAA0AAAAmARIAAwAAAAEABgAAAAAAAFNFQ1JFVCBwbGFjZQAAWE1QIAYAAABTRUNSRVQ="
 )
 
-func webp(s string) []byte {
+// Two 40x24 JPEG files the standard library can't write: one with a restart marker after every
+// block, as cameras do, and a progressive one, which has many scans.
+const (
+	restartJPEG     = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABQODxIPDRQSEBIXFRQYHjIhHhwcHj0sLiQySUBMS0dARkVQWnNiUFVtVkVGZIhlbXd7gYKBTmCNl4x9lnN+gXz/2wBDARUXFx4aHjshITt8U0ZTfHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHz/wAARCAAYACgDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/90ABAAB/9oADAMBAAIRAxEAPwDl0t/ap0tvarsdv7VajtvapprnMqeIsf/QxUtfap0tPatARBeMZNSLCze30qpeyi+XdnXSxDP/0aa2gHXiitNbVVxniipbj1SXqz2419Nz/9Iit/arQh2qMDk0UVzU5yjRclueHTm7n//TvRW3tUyxEnCjA9aKK5JNxUYx0uclKbP/1NpbdV4xk+lFFFeY5yUnGOljaMnY/9k="
+	progressiveJPEG = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABQODxIPDRQSEBIXFRQYHjIhHhwcHj0sLiQySUBMS0dARkVQWnNiUFVtVkVGZIhlbXd7gYKBTmCNl4x9lnN+gXz/2wBDARUXFx4aHjshITt8U0ZTfHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHz/wgARCAAYACgDASIAAhEBAxEB/8QAGAABAQEBAQAAAAAAAAAAAAAAAAIDBAX/xAAYAQADAQEAAAAAAAAAAAAAAAABAgQDBf/aAAwDAQACEAMQAAAB8u99QnPfRTUYuktEamfEqwUWM6f/xAAYEAEAAwEAAAAAAAAAAAAAAAAAAQISEf/aAAgBAQABBQLLLLLKKoq44yiriKuMv//EABcRAAMBAAAAAAAAAAAAAAAAAAABAgP/2gAIAQMBAT8BnQnQVksliZ//xAAZEQADAQEBAAAAAAAAAAAAAAAAAREhAhL/2gAIAQIBAT8B50flYYctrijyJFdiP//EABQQAQAAAAAAAAAAAAAAAAAAADD/2gAIAQEABj8Cf//EABgQAQEBAQEAAAAAAAAAAAAAAAEAECFR/9oACAEBAAE/ISEKU2HENgmHJgeIBf/aAAwDAQACAAMAAAAQRdNCDC//xAAYEQEBAQEBAAAAAAAAAAAAAAAAAREhMf/aAAgBAwEBPxDBZx9V1dTH/8QAGhEBAQADAQEAAAAAAAAAAAAAAQARIUExcf/aAAgBAgEBPxAXK6ZegPrKB7JGhmSWjF//xAAbEAADAQEBAQEAAAAAAAAAAAAAARFhIVExcf/aAAgBAQABPxDIzMjMSvvDAxEvErMD8IF4ZCgi6zMa3Ei9OBK/D//Z"
+)
+
+func palettePNG() []byte {
+	m := image.NewPaletted(image.Rect(0, 0, 9, 9), color.Palette{color.NRGBA{}, color.NRGBA{R: 200, A: 255}, color.NRGBA{B: 90, A: 128}})
+	for i := range m.Pix {
+		m.Pix[i] = byte(i % 3)
+	}
+	var b bytes.Buffer
+	_ = png.Encode(&b, m)
+	return append(b.Bytes(), "SECRET"...)
+}
+
+func decode64(s string) []byte {
 	b, err := base64.StdEncoding.DecodeString(s)
 	if err != nil {
 		panic(err)
@@ -90,9 +108,13 @@ func samples() map[string][]byte {
 		"jpeg turned, big-endian":    jpegWith("\xff\xff" + seg(0xe1, "Exif\x00\x00"+string(exif(binary.BigEndian, 8)))[1:] + hidden),
 		"jpeg upright":               jpegWith(seg(0xe1, "Exif\x00\x00"+string(exif(binary.BigEndian, 1)))),
 		"png turned":                 pngWith(chunk("iCCP", "p\x00\x00PROFILE") + chunk("eXIf", string(exif(binary.LittleEndian, 3))) + chunk("zTXt", "x\x00\x00SECRET") + chunk("iTXt", "XML:com.adobe.xmp\x00SECRET") + chunk("tIME", "SECRET!")),
+		"png palette":                palettePNG(),
+		"jpeg restarts":              append(decode64(restartJPEG), "SECRET"...),
+		"jpeg progressive":           append(decode64(progressiveJPEG), "SECRET"...),
+		"jpeg stray bytes":           jpegWith("\x00SECRET" + seg(0xfe, "x") + "\x00"),
 		"png upright":                pngWith(chunk("acTL", "\x00\x00\x00\x01\x00\x00\x00\x00") + chunk("prVt", "SECRET")),
-		"webp still":                 append(webp(stillWebP), "SECRET after the end"...),
-		"webp animated":              webp(movieWebP),
+		"webp still":                 append(decode64(stillWebP), "SECRET after the end"...),
+		"webp animated":              decode64(movieWebP),
 	}
 }
 
@@ -109,8 +131,8 @@ func TestClean(t *testing.T) {
 	turns := map[string]string{"jpeg turned, little-endian": "\x06", "jpeg turned, big-endian": "\x08", "png turned": "\x03", "webp still": "\x06", "webp animated": "\x06"}
 	keeps := map[string][]string{
 		"jpeg turned, little-endian": {"PROFILE", "JFIF", "Adobe"}, "jpeg turned, big-endian": {"PROFILE"}, "png turned": {"PROFILE"}, "png upright": {"acTL"},
-		"webp still":    {"PROFILE!", string(webp(stillWebP)[46:76])},                                 // the whole VP8L chunk
-		"webp animated": {string(webp(movieWebP)[30:strings.Index(string(webp(movieWebP)), "EXIF")])}, // every frame
+		"webp still":    {"PROFILE!", string(decode64(stillWebP)[46:76])},                                     // the whole VP8L chunk
+		"webp animated": {string(decode64(movieWebP)[30:strings.Index(string(decode64(movieWebP)), "EXIF")])}, // every frame
 	}
 	for name, dirty := range samples() {
 		before := bytes.Clone(dirty)
@@ -164,6 +186,24 @@ func TestCleanJPEGCutShort(t *testing.T) {
 	}
 }
 
+// A progressive one is cut anywhere from its first scan on; padding before a restart stays drawable.
+func TestCleanJPEGCutBetweenScans(t *testing.T) {
+	whole := decode64(progressiveJPEG)
+	for cut := bytes.Index(whole, []byte("\xff\xda")) + 20; cut < len(whole); cut++ {
+		if got, err := Clean(whole[:cut]); err != nil || !bytes.HasSuffix(got, []byte("\xff\xd9")) {
+			t.Fatalf("cut at %d of %d: %v", cut, len(whole), err)
+		}
+	}
+	// The standard library won't decode this one, but browsers skip the pair.
+	if got, err := Clean(jpegWith("\xff\x00SECRET")); err != nil || bytes.Contains(got, []byte("SECRET")) {
+		t.Fatalf("a stray ff 00: %v", err)
+	}
+	padded := bytes.Replace(decode64(restartJPEG), []byte("\xff\xd0"), []byte("\xff\xff\xd0"), 1)
+	if got, err := Clean(padded); err != nil || !bytes.Contains(got, []byte("\xff\xd1")) {
+		t.Fatalf("padding before a restart: %v", err)
+	}
+}
+
 func TestCleanRefuses(t *testing.T) {
 	good := pngWith("")
 	size := func(b []byte, at int, v string) []byte {
@@ -181,6 +221,7 @@ func TestCleanRefuses(t *testing.T) {
 		"jpeg long segment":    []byte("\xff\xd8\xff\xe1\xff\xffSECRET"),
 		"jpeg short segment":   []byte("\xff\xd8\xff\xe1\x00\x01\xff\xd9"),
 		"jpeg junk":            []byte("\xff\xd8junk"),
+		"jpeg scan header end": []byte("\xff\xd8\xff\xda\x00\x03\xff"), // found by FuzzClean
 		"png start only":       []byte(pngSig),
 		"png no header":        []byte(pngSig + chunk("IDAT", "x") + chunk("IEND", "")),
 		"png no picture":       []byte(pngSig + chunk("IHDR", strings.Repeat("x", 13)) + chunk("IEND", "")),
@@ -188,9 +229,9 @@ func TestCleanRefuses(t *testing.T) {
 		"png unknown critical": pngWith(chunk("ABCD", "x")),
 		"png cut short":        good[:len(good)-len("SECRET after the end")-1],
 		"png lying size":       size(good, 33, "\xff\xff\xff\xff"),
-		"webp lying file size": size(webp(stillWebP), 4, "\xff\xff\xff\xff"),
-		"webp tiny file size":  size(webp(stillWebP), 4, "\x00\x00\x00\x00"),
-		"webp lying chunk":     size(webp(stillWebP), 34, "\xff\xff\xff\xff"),
+		"webp lying file size": size(decode64(stillWebP), 4, "\xff\xff\xff\xff"),
+		"webp tiny file size":  size(decode64(stillWebP), 4, "\x00\x00\x00\x00"),
+		"webp lying chunk":     size(decode64(stillWebP), 34, "\xff\xff\xff\xff"),
 		"webp short header":    []byte("RIFF\x0c\x00\x00\x00WEBPVP8X\x00\x00\x00\x00"),
 		"webp no picture":      []byte("RIFF\x04\x00\x00\x00WEBP"),
 		"webp short frame":     []byte("RIFF\x0c\x00\x00\x00WEBPANMF\x00\x00\x00\x00"),

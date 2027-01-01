@@ -140,6 +140,28 @@ func TestPut_StoresPendingWithTypeAndCache(t *testing.T) {
 	}
 }
 
+// The whole of the biggest upload comes back: one cut short would be cleaned and stored that way.
+func TestGet_ReadsTheBiggestUpload(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/b/maps/x.png" {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		_, _ = w.Write(make([]byte, MaxBytes))
+	}))
+	t.Cleanup(srv.Close)
+	st := New(s3.New(s3.Options{
+		Region: "us-east-2", BaseEndpoint: aws.String(srv.URL), UsePathStyle: true,
+		Credentials: credentials.NewStaticCredentialsProvider("AKID", "SECRET", ""),
+	}), "b")
+	if b, err := st.Get(context.Background(), "maps/x.png"); err != nil || len(b) != MaxBytes {
+		t.Fatalf("got %d bytes, %v", len(b), err)
+	}
+	if _, err := st.Get(context.Background(), "maps/gone.png"); err == nil {
+		t.Fatal("a failed read must be an error")
+	}
+}
+
 func TestClearPending_SendsAnEmptyTagSet(t *testing.T) {
 	st, tagging := fakeS3(t)
 	if err := st.ClearPending(context.Background(), "maps/c/ch/x.png"); err != nil {

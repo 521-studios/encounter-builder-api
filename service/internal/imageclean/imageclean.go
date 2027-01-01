@@ -36,15 +36,13 @@ func cleanJPEG(b []byte) ([]byte, error) {
 	var body []byte
 	turn, frame, scan := 0, false, false
 	for i := 2; ; {
-		if i+1 >= len(b) || b[i] != 0xff {
-			return nil, ErrUnreadable
-		}
-		m := b[i+1]
-		if m == 0xff { // padding before a marker
+		// Stray bytes before a marker are dropped, as browsers skip them.
+		for i+1 < len(b) && (b[i] != 0xff || b[i+1] == 0xff || b[i+1] == 0) {
 			i++
-			continue
 		}
-		if m == 0xd9 { // the end; phones put a video or a second photo after it
+		// The end: its marker, or where a file is cut short, which browsers still draw once
+		// there's a scan. Phones put a video or a second photo after the marker.
+		if i+4 > len(b) || b[i+1] == 0xd9 || (scan && i+2+int(binary.BigEndian.Uint16(b[i+2:])) > len(b)) {
 			if !frame || !scan {
 				return nil, ErrUnreadable
 			}
@@ -54,11 +52,8 @@ func cleanJPEG(b []byte) ([]byte, error) {
 			}
 			return append(append(out, body...), 0xff, 0xd9), nil
 		}
-		if m < 0xc0 || (m >= 0xd0 && m <= 0xd8) || i+4 > len(b) {
-			return nil, ErrUnreadable
-		}
-		end := i + 2 + int(binary.BigEndian.Uint16(b[i+2:]))
-		if end < i+4 || end > len(b) {
+		m, end := b[i+1], i+2+int(binary.BigEndian.Uint16(b[i+2:]))
+		if m < 0xc0 || (m >= 0xd0 && m <= 0xd8) || end < i+4 || end > len(b) {
 			return nil, ErrUnreadable
 		}
 		data := b[i+4 : end]
@@ -79,15 +74,15 @@ func cleanJPEG(b []byte) ([]byte, error) {
 		case m == 0xda:
 			scan = true
 			body = appendSegment(body, m, data)
-			// The scan runs to the next real marker: not a stuffed zero, nor a restart.
+			// The scan runs to the next real marker: not a stuffed zero, padding or a restart.
 			start := end
-			for end+1 < len(b) && (b[end] != 0xff || b[end+1] == 0 || (b[end+1] >= 0xd0 && b[end+1] <= 0xd7)) {
+			for end+1 < len(b) && (b[end] != 0xff || b[end+1] == 0 || b[end+1] == 0xff || (b[end+1] >= 0xd0 && b[end+1] <= 0xd7)) {
 				end++
 			}
-			if end+1 >= len(b) { // cut short, which browsers still draw: end it here
-				body = append(body, bytes.TrimRight(b[start:], "\xff")...)
-				b, end = append(slices.Clip(b), 0xff, 0xd9), len(b)
-				break
+			if end+1 >= len(b) { // cut short, maybe halfway through a marker
+				if end = len(b); end > start && b[end-1] == 0xff {
+					end--
+				}
 			}
 			body = append(body, b[start:end]...)
 		}
