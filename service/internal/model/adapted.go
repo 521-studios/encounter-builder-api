@@ -78,7 +78,9 @@ func CleanAdapted(rows []AdaptedFrom) error {
 			if n > f.max {
 				return fmt.Errorf("%s%s is too long (at most %d characters)", at, f.what, f.max)
 			}
-			total += n
+			if f.what != "licence_url" { // one left out is filled in, and has to fit when it's sent back
+				total += n
+			}
 		}
 		own, ok := originals[a.Licence]
 		if !ok {
@@ -185,8 +187,8 @@ func (m *Module) Publish(in OpenInput, now time.Time) error {
 	switch {
 	case m.ShareAlike() && !shareAlike(o.Licence):
 		return Refused("This module is adapted from a work under CC BY-SA, so its story must be under CC BY-SA 4.0.")
-	case shareAlike(o.Licence) && len(m.AdaptedFrom) == 0:
-		return Refused("CC BY-SA 4.0 is for a module adapted from someone else's work. Add that work under “Adapted from” first.")
+	case shareAlike(o.Licence) && !m.ShareAlike(): // its text to tick says the original's licence requires it
+		return Refused("CC BY-SA 4.0 is for a module adapted from a CC BY-SA work. Add that work under “Adapted from” first.")
 	case len(in.Reserved) == 0 && len(m.AdaptedFrom) == 0:
 		return Refused("reserved: name 1 to 200 of the characters, places and groups that are your own")
 	}

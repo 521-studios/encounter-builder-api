@@ -109,6 +109,10 @@ func (h *handler) putAdaptedFrom(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &in) {
 		return
 	}
+	if in.AdaptedFrom == nil { // [] clears it; a body that forgets it doesn't
+		writeJSON(w, http.StatusBadRequest, errBody("adapted_from is required"))
+		return
+	}
 	if err := model.CleanAdapted(in.AdaptedFrom); err != nil {
 		writeJSON(w, http.StatusBadRequest, errBody(err.Error()))
 		return

@@ -198,7 +198,7 @@ paths:
               required: [adapted_from]
               properties:
                 rev: { $ref: "#/components/schemas/Rev" }
-                adapted_from: { type: array, maxItems: 20, items: { $ref: "#/components/schemas/AdaptedFrom" }, description: "at most 50,000 characters in all" }
+                adapted_from: { type: array, maxItems: 20, items: { $ref: "#/components/schemas/AdaptedFrom" }, description: "at most 50,000 characters in all, without the licence_urls; [] clears it" }
       responses:
         "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Module" } } } }
         "400": { $ref: "#/components/responses/BadRequest" }
@@ -227,7 +227,7 @@ paths:
                 publisher: { type: string, maxLength: 200 }
                 reserved: { type: array, maxItems: 200, items: { type: string, minLength: 1, maxLength: 200 }, description: "the names in the story that are your own; at least one, unless the module has `adapted_from`" }
                 licence: { type: string, enum: [CC-BY-4.0, CC-BY-SA-4.0], description: "the story's; left out, CC-BY-4.0, or what an open module has. Adapted from a CC BY-SA work, or a copy of one that is: only CC-BY-SA-4.0" }
-                others_work: { type: array, maxItems: 100, items: { $ref: "#/components/schemas/OthersWork" }, description: replaces the list there was }
+                others_work: { type: array, maxItems: 100, items: { $ref: "#/components/schemas/OthersWork" }, description: "replaces the list there was; beside a CC-BY-SA-4.0 story, only ORC, OGL, CC BY, CC BY-SA, CC0 or public domain" }
                 terms: { type: string, description: the version of the text you agreed to }
       responses:
         "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Module" } } } }

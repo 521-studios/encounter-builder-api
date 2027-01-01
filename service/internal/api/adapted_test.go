@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/521studios/encounter-builder-api/internal/model"
 )
@@ -41,7 +42,7 @@ func TestAdaptedFrom(t *testing.T) {
 
 	for name, bad := range map[string]string{
 		"NC": work("a", "CC-BY-NC-SA-4.0"), "ND": work("a", "CC-BY-ND-4.0"), "BY-SA 1.0": work("a", "CC-BY-SA-1.0"), "the OGL": work("a", "OGL-1.0a"), "none": work("a", ""),
-		"a script": work("a", "CC-BY-4.0", `{"source_url":"javascript:alert(1)"}`), "a script licence": work("a", "CC-BY-4.0", `{"licence_url":"javascript:alert(1)"}`),
+		"a script": work("a", "CC-BY-4.0", `{"source_url":"javascript:alert(1)"}`), "a script with a host": work("a", "CC-BY-4.0", `{"source_url":"javascript://x/%0aalert(1)"}`), "a script licence": work("a", "CC-BY-4.0", `{"licence_url":"javascript:alert(1)"}`),
 		"no authors": work("a", "CC-BY-4.0", `{"authors":" "}`), "no notice": work("a", "CC-BY-4.0", `{"notice":""}`), "no id": work("", "CC-BY-4.0"),
 		"long": work("a", "CC-BY-4.0", `{"notice":"`+strings.Repeat("é", 5001)+`"}`), "twice": by + "," + by,
 	} {
@@ -49,11 +50,24 @@ func TestAdaptedFrom(t *testing.T) {
 			t.Errorf("%s = %d %s", name, rec.Code, rec.Body)
 		}
 	}
+	for _, bad := range []string{`{}`, `{"adapted_from":null}`} {
+		put(s.owner, s.base, list, bad, 400, "adapted_from is required")
+	}
+	rows20 := []string{}
+	for i := range 21 {
+		rows20 = append(rows20, work(strings.Repeat("y", i+1), "CC-BY-4.0"))
+	}
+	put(s.owner, s.base, list, adapted(rows20...), 400, "at most 20")
 	many := []string{}
 	for i := range 11 {
 		many = append(many, work(strings.Repeat("x", i+1), "CC-BY-4.0", `{"notice":"`+strings.Repeat("n", 5000)+`"}`))
 	}
 	put(s.owner, s.base, list, adapted(many...), 400, "50000")
+	// A list that only just fits is taken again as it was answered.
+	many[10] = work("last", "CC-BY-4.0")
+	many[9] = work("ten", "CC-BY-4.0", `{"notice":"`+strings.Repeat("n", 4400)+`"}`)
+	full, _ := json.Marshal(put(s.owner, s.base, list, adapted(many...), 200, "").AdaptedFrom)
+	put(s.owner, s.base, list, `{"adapted_from":`+string(full)+`}`, 200, "")
 
 	// Any owner keeps the list; a guest reads it, and lists leave out the notice.
 	m := put(s.owner, s.base, list, adapted(sa), 200, "NOTICE")
@@ -85,6 +99,9 @@ func TestAdaptedFrom(t *testing.T) {
 	}
 
 	// While it's open: add and correct, not remove or relicense.
+	if again := put(admin, s.base, open, strings.Replace(bySA, `"licence":"CC-BY-SA-4.0",`, "", 1), 200, ""); again.Open.Licence != "CC-BY-SA-4.0" { // left out, it stays
+		t.Errorf("opened again = %+v", again.Open)
+	}
 	put(s.owner, s.base, list, adapted(by), 400, "can't be removed")
 	put(s.owner, s.base, list, adapted(work("Mill", "CC-BY-SA-4.0")), 400, "can't be changed while")
 	put(s.owner, s.base, list, adapted(work("Mill", "CC-BY-SA-3.0", `{"changes":"More."}`), by), 200, "More.")
@@ -119,8 +136,24 @@ func TestAdaptedFrom(t *testing.T) {
 	put(s.owner, base, list, adapted(), 200, "")
 	put(admin, base, open, bySA, 400, "Add that work")
 	put(admin, base, open, `{"holder":"Dee","terms":"`+model.OpenTerms+`"}`, 400, "reserved")
+	put(s.owner, base, list, adapted(by), 200, "")
+	put(admin, base, open, bySA, 400, "Add that work") // a CC BY work doesn't require it
+	put(s.owner, base, list, adapted(), 200, "")
 	put(admin, base, open, openBody, 200, "CC-BY-4.0")
 	put(s.owner, base, list, adapted(sa), 400, "Close it, then open it again.")
 	put(s.owner, base, list, adapted(by), 200, "")
 	put(admin, base, open, `{"holder":"Dee","terms":"`+model.OpenTerms+`"}`, 200, "CC-BY-4.0") // the names may all be the original's
+}
+
+// A copy whose only trace of BY-SA is its credit still has a BY-SA story.
+func TestShareAlikeByCredit(t *testing.T) {
+	m := model.Module{Credits: []model.Credit{{Licence: "CC-BY-SA-4.0"}}}
+	in := model.OpenInput{Holder: "Dee", Reserved: []string{"Bell"}, Terms: model.OpenTerms}
+	if err := m.Publish(in, time.Now()); err == nil || m.Open != nil {
+		t.Errorf("opened under CC BY: %v %+v", err, m.Open)
+	}
+	in.Licence, in.Terms = model.ShareAlikeStory, model.ShareAlikeOpenTerms
+	if err := m.Publish(in, time.Now()); err != nil {
+		t.Error(err)
+	}
 }
