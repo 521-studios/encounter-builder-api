@@ -172,6 +172,11 @@ func TestWriteLevel(t *testing.T) {
 	if rec := do(t, s.other, http.MethodPut, room, `{"name":"Gate"}`); rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "u7") {
 		t.Fatalf("a writer's save = %d %s", rec.Code, rec.Body)
 	}
+	// A picture belongs on an image item, where its key is checked.
+	rec = do(t, s.other, http.MethodPut, room, `{"name":"Gate","content":[{"type":"markdown","markdown":{"body":"hi"},"image":{"key":"/evil.example/p.png"}}]}`)
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "evil") {
+		t.Fatalf("a picture on a text item = %d %s", rec.Code, rec.Body)
+	}
 	// Someone else's rev is refused for a writer as for anyone.
 	if rec := do(t, s.other, http.MethodPut, room, `{"name":"Door","rev":"old"}`); rec.Code != http.StatusConflict {
 		t.Fatalf("a stale save = %d", rec.Code)
@@ -223,6 +228,11 @@ func TestWriterCantDeleteAStartedRoom(t *testing.T) {
 		t.Fatal("play state is gone: ", err)
 	}
 	_ = st.PutProgress(ctx, "r1", blank)
+	s.mem.beforeTx = func() { // saved again meanwhile, still not started
+		again := blank
+		again.UpdatedAt = time.Now()
+		_ = st.PutProgress(ctx, "r1", again)
+	}
 	if rec := do(t, s.guest, http.MethodDelete, room, ""); rec.Code != http.StatusNoContent {
 		t.Fatalf("not started = %d %s", rec.Code, rec.Body)
 	}
@@ -385,8 +395,16 @@ func TestActingAsSomeoneCantShare(t *testing.T) {
 	if rec.Code != http.StatusForbidden || len(s.mem.items) != had {
 		t.Errorf("invite while acting as the owner = %d %s", rec.Code, rec.Body)
 	}
-	if rec := do(t, acting, http.MethodGet, s.base+"/sharing", ""); rec.Code != http.StatusOK {
+	rec = do(t, acting, http.MethodGet, s.base+"/sharing", "")
+	if rec.Code != http.StatusOK {
 		t.Errorf("look at the sharing = %d", rec.Code)
+	}
+	id := decodeJSON[struct{ Members []model.Member }](t, rec).Members[0].ID
+	if rec := do(t, acting, http.MethodPut, s.base+"/members/"+id, `{"access":"write"}`); rec.Code != http.StatusForbidden {
+		t.Errorf("change a level while acting as the owner = %d %s", rec.Code, rec.Body)
+	}
+	if m, _ := s.h.cfg.Store.ModuleAccess(context.Background(), model.Module{ID: s.mod, OwnerSub: "u7"}, "u8"); m != model.AccessRead {
+		t.Errorf("their level = %q", m)
 	}
 }
 

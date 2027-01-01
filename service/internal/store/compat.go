@@ -162,9 +162,22 @@ func (c *Compat) Delete(ctx context.Context, sc Scope, id string) error {
 }
 
 // DeleteUnstarted is Delete by someone the module is shared with: refused with ErrInUse once
-// one of the owner's runs has started the encounter, as its play state would go too. A run
-// that starts it meanwhile fails the delete.
+// one of the owner's runs has started the encounter, as its play state would go too. A change
+// to a run's play state meanwhile fails the delete, and it looks again. A run made meanwhile
+// isn't seen: one that also starts the encounter in that moment leaves a stray progress item.
 func (c *Compat) DeleteUnstarted(ctx context.Context, moduleID, id string) error {
+	var err error
+	for range 3 {
+		err = c.deleteUnstarted(ctx, moduleID, id)
+		var tce *types.TransactionCanceledException
+		if !errors.As(err, &tce) {
+			return err
+		}
+	}
+	return err
+}
+
+func (c *Compat) deleteUnstarted(ctx context.Context, moduleID, id string) error {
 	runs, err := c.ListModuleRuns(ctx, moduleID)
 	if err != nil {
 		return err
@@ -195,19 +208,7 @@ func (c *Compat) DeleteUnstarted(ctx context.Context, moduleID, id string) error
 	if len(started) > 0 {
 		return &ErrInUse{Runs: started}
 	}
-	err = c.transact(ctx, append(tx, c.delTx(modulePK(moduleID), skPrefix+id))...)
-	var tce *types.TransactionCanceledException
-	if errors.As(err, &tce) {
-		for i, r := range tce.CancellationReasons {
-			if aws.ToString(r.Code) == "ConditionalCheckFailed" {
-				started = append(started, runs[i])
-			}
-		}
-		if len(started) > 0 {
-			return &ErrInUse{Runs: started}
-		}
-	}
-	return err
+	return c.transact(ctx, append(tx, c.delTx(modulePK(moduleID), skPrefix+id))...)
 }
 
 func (c *Compat) GetChapter(ctx context.Context, sc Scope, id string) (model.Chapter, error) {

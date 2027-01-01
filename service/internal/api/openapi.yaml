@@ -424,10 +424,13 @@ paths:
     delete:
       tags: [modules]
       summary: Delete an encounter
-      description: Refused while any run has released it (its receipt needs it).
+      description: |
+        Refused while any run has released it (its receipt needs it). In a module shared with
+        you to write, refused once its owner has started playing it, without `runs`.
       x-scopes: [eb.write]
       responses:
         "204": { description: Deleted }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/InUse" }
   /api/app/modules/{moduleID}/encounters/{encounterID}/map-image/upload-url:
@@ -810,7 +813,7 @@ components:
     LabAdjustment: { description: "Elite or weak on a Monster Lab creature (its level already counts its templates; add them in Monster Lab)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
     Unauthorized: { description: "Missing or invalid token (error = invalid_token)", content: { application/json: { schema: { $ref: "#/components/schemas/AuthError" } } } }
     InsufficientScope: { description: "An API token without the scope this needs (error = insufficient_scope)", content: { application/json: { schema: { $ref: "#/components/schemas/AuthError" } } } }
-    Forbidden: { description: "Not your game, or a module you may only read", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    Forbidden: { description: "Not your game, or more than you may do in a module shared with you", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
     NotFound: { description: "Not found, or not yours", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
     Conflict: { description: Not in a state that allows this (the error says why), content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
     Stale:
