@@ -52,11 +52,10 @@ func TestRouter_ProtectedRoutesRequireToken(t *testing.T) {
 		"encounter map upload requires a token": {http.MethodPost, "/api/app/modules/m1/encounters/e1/map-image/upload-url", http.StatusUnauthorized},
 		// we5k.2.4: lets-roll's inbound route takes no user token; it's dark until
 		// service tokens or LETS_ROLL_TASK_ROLE_ARN are configured, and the GM kill route still needs one.
-		"kill reports are dark":      {http.MethodPost, "/api/app/lets-roll/games/g1/runs/r1/encounters/e1/kill-reports", http.StatusServiceUnavailable},
-		"GM kills require a token":   {http.MethodPost, "/api/app/runs/r1/encounters/e1/kills", http.StatusUnauthorized},
-		"run encounter protected":    {http.MethodGet, "/api/app/runs/r1/encounters/e1", http.StatusUnauthorized},
-		"a slash at the end":         {http.MethodGet, "/api/app/modules/m1/encounters/", http.StatusUnauthorized},
-		"module encounter protected": {http.MethodGet, "/api/app/modules/m1/encounters/e1", http.StatusUnauthorized},
+		"kill reports are dark":    {http.MethodPost, "/api/app/lets-roll/games/g1/runs/r1/encounters/e1/kill-reports", http.StatusServiceUnavailable},
+		"GM kills require a token": {http.MethodPost, "/api/app/runs/r1/encounters/e1/kills", http.StatusUnauthorized},
+		"run encounter protected":  {http.MethodGet, "/api/app/runs/r1/encounters/e1", http.StatusUnauthorized},
+		"a slash at the end":       {http.MethodGet, "/api/app/runs/r1/encounters/", http.StatusUnauthorized},
 	}
 	for name, tc := range cases {
 		rec := httptest.NewRecorder()

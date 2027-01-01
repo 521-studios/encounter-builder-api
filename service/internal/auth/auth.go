@@ -436,6 +436,20 @@ func (v *Verifier) missingScope(tok jwt.Token, method string) string {
 	return write
 }
 
+// Optional lets a request with no token through with no subject (r8kxw: reading an
+// example module signed out). One with a token is Middleware's: a refused token is a
+// 401, never a visit as nobody.
+func (v *Verifier) Optional(next http.Handler) http.Handler {
+	checked := v.Middleware(next)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if bearerToken(r) == "" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		checked.ServeHTTP(w, r)
+	})
+}
+
 func bearerToken(r *http.Request) string {
 	h := r.Header.Get("Authorization")
 	const prefix = "Bearer "

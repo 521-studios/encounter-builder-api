@@ -19,7 +19,8 @@ encounter-builder-api/
 
 ## Auth
 Every non-health route requires a valid bearer access token minted by
-auth-service. `internal/auth` fetches the provider's JWKS (via OIDC
+auth-service, except `mountExamples`' (r8kxw): the list of example modules and reading one answer with
+no token, and `TestOnlyExamplesAnswerWithNoToken` walks every route for it. `internal/auth` fetches the provider's JWKS (via OIDC
 discovery from `OIDC_ISSUER`), caches it, and verifies RS256 signature + `iss`
 + `exp` + (optional) `aud` offline on the request path, and refuses an ID token (it has `azp`). The verified `sub` is on
 the request context (`auth.Subject(ctx)`). This is app-level authZ on top of the
