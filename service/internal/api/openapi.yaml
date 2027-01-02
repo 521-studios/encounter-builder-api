@@ -497,6 +497,7 @@ paths:
       responses:
         "201": { $ref: "#/components/responses/ChapterCreated" }
         "400": { $ref: "#/components/responses/BadRequest" }
+        "413": { $ref: "#/components/responses/TooLarge" }
   /api/app/modules/{moduleID}/chapters/{chapterID}:
     parameters: [{ $ref: "#/components/parameters/moduleID" }, { $ref: "#/components/parameters/chapterID" }]
     put:
@@ -508,6 +509,7 @@ paths:
         "200": { $ref: "#/components/responses/Chapter" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "409": { $ref: "#/components/responses/Stale" }
+        "413": { $ref: "#/components/responses/TooLarge" }
         "404": { $ref: "#/components/responses/NotFound" }
     delete:
       tags: [modules]
@@ -544,6 +546,7 @@ paths:
         "200": { $ref: "#/components/responses/Settings" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "409": { $ref: "#/components/responses/Stale" }
+        "413": { $ref: "#/components/responses/TooLarge" }
   /api/app/modules/{moduleID}/settings/image/upload-url:
     parameters: [{ $ref: "#/components/parameters/moduleID" }]
     post:
@@ -841,7 +844,7 @@ components:
               url: { type: string }
               fields: { type: object, additionalProperties: { type: string } }
     BadRequest: { description: Invalid input, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
-    TooLarge: { description: "The encounter is over 1 MiB, or over about 400 KB as stored (gzipped); the error says so", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    TooLarge: { description: "What was sent is over 1 MiB, or over about 400 KB as stored (gzipped); the error says so", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
     LabAdjustment: { description: "Elite or weak on a Monster Lab creature (its level already counts its templates; add them in Monster Lab)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
     Unauthorized: { description: "Missing or invalid token (error = invalid_token)", content: { application/json: { schema: { $ref: "#/components/schemas/AuthError" } } } }
     InsufficientScope: { description: "An API token without the scope this needs (error = insufficient_scope)", content: { application/json: { schema: { $ref: "#/components/schemas/AuthError" } } } }

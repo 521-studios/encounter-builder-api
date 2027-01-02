@@ -92,7 +92,7 @@ func (h *handler) saveSettings(w http.ResponseWriter, r *http.Request, in model.
 		}
 	}
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, errBody("could not save settings"))
+		writeStorySaveError(w, err, "settings")
 		return false
 	}
 	writeJSON(w, http.StatusOK, sc.settings(cs))

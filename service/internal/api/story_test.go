@@ -2,6 +2,8 @@ package api
 
 import (
 	"bytes"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"image"
 	"image/png"
@@ -167,6 +169,34 @@ func TestStory_KeptTextIsTheNewest(t *testing.T) {
 		got := do(t, me, "GET", path, "").Body.String()
 		if theirs != 200 || rec.Code != 200 || !strings.Contains(got, body) || !strings.Contains(got, `"party_level":3`) {
 			t.Fatalf("%s: theirs %d, mine %d %s, then %s", body, theirs, rec.Code, rec.Body, got)
+		}
+	}
+}
+
+// Text over the item limit even when gzipped is a 413 that says what to do, and what was saved stays.
+func TestStory_TooBig(t *testing.T) {
+	g, _, chapter, _ := mapFixture(t)
+	random := make([]byte, 450<<10) // random text barely compresses
+	_, _ = rand.Read(random)
+	body := func(name, text string) string {
+		return `{` + name + `"content":[{"id":"t","type":"markdown","markdown":{"body":"` + text + `"}}]}`
+	}
+	for _, c := range []struct{ method, path, name string }{
+		{http.MethodPut, g.settings, ""}, {http.MethodPut, chapter, `"name":"Ch",`}, {http.MethodPost, g.chs, `"name":"New",`},
+	} {
+		if c.method == http.MethodPut {
+			if rec := do(t, g.me, c.method, c.path, body(c.name, "short")); rec.Code != http.StatusOK {
+				t.Fatalf("%s = %d %s", c.path, rec.Code, rec.Body)
+			}
+		}
+		rec := do(t, g.me, c.method, c.path, body(c.name, base64.StdEncoding.EncodeToString(random)))
+		if rec.Code != http.StatusRequestEntityTooLarge || !strings.Contains(rec.Body.String(), "too big to save") {
+			t.Errorf("%s %s = %d %.200s, want 413", c.method, c.path, rec.Code, rec.Body)
+		}
+	}
+	for _, path := range []string{g.settings, g.chs} {
+		if got := do(t, g.me, http.MethodGet, path, "").Body.String(); !strings.Contains(got, "short") || strings.Contains(got, "New") {
+			t.Errorf("%s after a refused save: %.200s", path, got)
 		}
 	}
 }

@@ -49,7 +49,7 @@ func (h *handler) createChapter(w http.ResponseWriter, r *http.Request) {
 	}
 	var err error
 	if ch.Rev, err = h.cfg.Store.SaveChapter(r.Context(), sc.Scope, ch, ""); err != nil {
-		writeJSON(w, http.StatusInternalServerError, errBody("could not save chapter"))
+		writeStorySaveError(w, err, "chapter")
 		return
 	}
 	writeJSON(w, http.StatusCreated, sc.chapter(ch))
@@ -131,7 +131,7 @@ func (h *handler) updateChapter(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, errBody("could not save chapter"))
+		writeStorySaveError(w, err, "chapter")
 		return
 	}
 	writeJSON(w, http.StatusOK, sc.chapter(ch))
