@@ -42,10 +42,14 @@ func (h *handler) createChapter(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, errBody("map_image can only be set on an existing chapter"))
 		return
 	}
+	ch.Content = ch.Content.Patched(in.Content)
 	sc := scopeOf(r)
+	if !h.keepContentImages(w, r, nil, ch.Content, mapKeyPrefix(sc.mapPrefix, ch.ID)) { // as map_image: none can be there yet
+		return
+	}
 	var err error
 	if ch.Rev, err = h.cfg.Store.SaveChapter(r.Context(), sc.Scope, ch, ""); err != nil {
-		writeJSON(w, http.StatusInternalServerError, errBody("could not save chapter"))
+		writeStorySaveError(w, err, "chapter")
 		return
 	}
 	writeJSON(w, http.StatusCreated, sc.chapter(ch))
@@ -83,10 +87,22 @@ func (h *handler) updateChapter(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, errBody(err.Error()))
 		return
 	}
+	// With no rev this writes over what's there, but what it leaves out must be the newest:
+	// if someone saves between our read and our write, go again.
+	for try := 0; h.saveChapter(w, r, ch, in, in.Rev == "" && try < 4); try++ {
+		if ch, ok = h.loadChapter(w, r); !ok {
+			return
+		}
+	}
+}
+
+// saveChapter answers the save of in over ch, or says to go again (only when it may).
+func (h *handler) saveChapter(w http.ResponseWriter, r *http.Request, ch model.Chapter, in model.ChapterInput, may bool) bool {
 	if in.Rev != "" && in.Rev != ch.Rev {
 		writeStale(w, scopeOf(r).chapter(ch))
-		return
+		return false
 	}
+	rev := ch.Rev
 	ch.Name = in.Name
 	if in.Order != nil {
 		ch.Order = *in.Order
@@ -110,22 +126,31 @@ func (h *handler) updateChapter(w http.ResponseWriter, r *http.Request) {
 	// map_image: omit keeps, null removes, an object sets (see applyMapImage).
 	sc := scopeOf(r)
 	if !h.applyMapImage(w, r, &ch.MapImage, mapKeyPrefix(sc.mapPrefix, ch.ID), in.MapImage) {
-		return
+		return false
+	}
+	before := ch.Content
+	ch.Content = before.Patched(in.Content)
+	if !h.keepContentImages(w, r, before, ch.Content, mapKeyPrefix(sc.mapPrefix, ch.ID)) {
+		return false
 	}
 	ch.UpdatedAt = time.Now().UTC()
 	var err error
-	ch.Rev, err = h.cfg.Store.SaveChapter(r.Context(), sc.Scope, ch, in.Rev)
+	ch.Rev, err = h.cfg.Store.SaveChapter(r.Context(), sc.Scope, ch, rev)
 	if staleRev(err) {
+		if may {
+			return true
+		}
 		if now, ok := h.loadChapter(w, r); ok {
 			writeStale(w, sc.chapter(now))
 		}
-		return
+		return false
 	}
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, errBody("could not save chapter"))
-		return
+		writeStorySaveError(w, err, "chapter")
+		return false
 	}
 	writeJSON(w, http.StatusOK, sc.chapter(ch))
+	return false
 }
 
 func (h *handler) deleteChapter(w http.ResponseWriter, r *http.Request) {

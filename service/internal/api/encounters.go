@@ -442,6 +442,15 @@ func writeSaveError(w http.ResponseWriter, err error) {
 	writeJSON(w, http.StatusInternalServerError, errBody("could not save encounter"))
 }
 
+// writeStorySaveError answers a failed save of settings or a chapter: 413 when its text is too big, else 500.
+func writeStorySaveError(w http.ResponseWriter, err error, what string) {
+	if errors.Is(err, store.ErrTooLarge) {
+		writeJSON(w, http.StatusRequestEntityTooLarge, errBody("this text is too big to save; shorten it, or move some of it to a chapter or an encounter"))
+		return
+	}
+	writeJSON(w, http.StatusInternalServerError, errBody("could not save "+what))
+}
+
 // loadEncounter fetches the path-addressed encounter, writing 404/500 and
 // returning ok=false when it can't be served.
 func (h *handler) loadEncounter(w http.ResponseWriter, r *http.Request) (model.Encounter, bool) {

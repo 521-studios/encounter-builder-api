@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 
+	"github.com/521studios/encounter-builder-api/internal/imageclean"
 	"github.com/521studios/encounter-builder-api/internal/imagefetch"
 	"github.com/521studios/encounter-builder-api/internal/maps"
 	"github.com/521studios/encounter-builder-api/internal/model"
@@ -17,7 +19,9 @@ import (
 // so tests can stub S3. maps.Store is the real one.
 type MapStore interface {
 	PresignUpload(ctx context.Context, key, contentType string) (url string, fields map[string]string, err error)
-	ContentType(ctx context.Context, key string) (string, error)
+	Uploaded(ctx context.Context, key string) (contentType string, uncleaned bool, err error)
+	Get(ctx context.Context, key string) ([]byte, error)
+	Replace(ctx context.Context, key, contentType string, body []byte) error
 	ClearPending(ctx context.Context, key string) error
 	Put(ctx context.Context, key, contentType string, body []byte) error
 	Copy(ctx context.Context, from, to string) error
@@ -35,6 +39,18 @@ func mapKeyPrefix(campaignID, chapterID string) string {
 // random hex, so a chapter can never be called "encounters".
 func encounterMapKeyPrefix(campaignID, encounterID string) string {
 	return "maps/" + campaignID + "/encounters/" + encounterID + "/"
+}
+
+// settingsImagePrefix holds the pictures in the module's own text (qkv8e), beside "encounters".
+func settingsImagePrefix(moduleID string) string { return mapKeyPrefix(moduleID, "settings") }
+
+// settingsImageUploadURL presigns a picture for the module's own text.
+func (h *handler) settingsImageUploadURL(w http.ResponseWriter, r *http.Request) {
+	if h.cfg.Maps == nil {
+		writeJSON(w, http.StatusServiceUnavailable, errBody("map uploads are not configured"))
+		return
+	}
+	h.presignMapImage(w, r, settingsImagePrefix(scopeOf(r).mapPrefix))
 }
 
 // mapImageUploadURL presigns a browser POST of one map image for an existing chapter.
@@ -92,6 +108,10 @@ func (h *handler) encounterImageFromURL(w http.ResponseWriter, r *http.Request) 
 		msg := imagefetch.ErrFetch
 		_ = errors.As(err, &msg)
 		writeJSON(w, http.StatusUnprocessableEntity, errBody(msg.Error()))
+		return
+	}
+	if body, err = imageclean.Clean(body); err != nil {
+		writeJSON(w, http.StatusUnprocessableEntity, errBody("Couldn't read that picture. Save it as PNG and choose the file instead."))
 		return
 	}
 	key := encounterMapKeyPrefix(scopeOf(r).mapPrefix, enc.ID) + newID() + "." + mapImageExt[ct]
@@ -177,16 +197,17 @@ func (h *handler) deleteModuleImages(ctx context.Context, moduleID string) error
 }
 
 // keepUpload checks that a newly referenced upload exists with an image content type
-// and clears its pending tag so lifecycle keeps it. field names the key in errors. On
-// failure it writes the error response and returns false.
+// and clears its pending tag so lifecycle keeps it. One still as the browser sent it is
+// replaced by a copy without its hidden data first (jzaga), or deleted if it can't be
+// read. field names the key for an API client. On failure it writes the error response and returns false.
 func (h *handler) keepUpload(w http.ResponseWriter, r *http.Request, key, field string) bool {
 	if h.cfg.Maps == nil {
 		writeJSON(w, http.StatusServiceUnavailable, errBody("map uploads are not configured"))
 		return false
 	}
-	ct, err := h.cfg.Maps.ContentType(r.Context(), key)
+	ct, uncleaned, err := h.cfg.Maps.Uploaded(r.Context(), key)
 	if errors.Is(err, maps.ErrNotFound) {
-		writeJSON(w, http.StatusBadRequest, errBody(field+" has not been uploaded"))
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "a picture you added is missing; choose it again, saved as PNG if it was refused, or remove it", "field": field})
 		return false
 	}
 	if err != nil {
@@ -198,8 +219,35 @@ func (h *handler) keepUpload(w http.ResponseWriter, r *http.Request, key, field 
 		writeJSON(w, http.StatusBadRequest, errBody(field+" is not a png, jpeg or webp image"))
 		return false
 	}
+	if uncleaned {
+		return h.cleanUpload(w, r, key, ct, field)
+	}
 	if err := h.cfg.Maps.ClearPending(r.Context(), key); err != nil {
 		slog.Error("clear upload pending tag", "key", key, "err", err)
+		writeJSON(w, http.StatusBadGateway, errBody("could not keep image"))
+		return false
+	}
+	return true
+}
+
+// cleanUpload replaces the upload at key with a copy without its hidden data. One that
+// can't be read is deleted, as it can't be cleaned. On failure it writes the error
+// response and returns false.
+func (h *handler) cleanUpload(w http.ResponseWriter, r *http.Request, key, contentType, field string) bool {
+	body, err := h.cfg.Maps.Get(r.Context(), key)
+	if err == nil {
+		clean, unreadable := imageclean.Clean(body)
+		if unreadable != nil {
+			if err := h.cfg.Maps.Delete(r.Context(), key); err != nil { // still pending, so it expires in a day
+				slog.ErrorContext(r.Context(), "delete unreadable upload", "key", key, "err", err)
+			}
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "couldn't read the picture you added; choose it again, saved as PNG, or remove it", "field": field})
+			return false
+		}
+		err = h.cfg.Maps.Replace(r.Context(), key, contentType, clean)
+	}
+	if err != nil {
+		slog.ErrorContext(r.Context(), "clean upload", "key", key, "err", err)
 		writeJSON(w, http.StatusBadGateway, errBody("could not keep image"))
 		return false
 	}
@@ -219,8 +267,8 @@ func contentImageKey(c model.ContentItem) (key, field string) {
 }
 
 // keepContentImages checks every image in the content whose key wasn't already on the
-// encounter (ugom.2): it must sit directly under the encounter's upload prefix (the
-// same presigned upload the room image uses) and pass keepUpload. A blank key is an
+// encounter, chapter or module (ugom.2): it must sit directly under its upload prefix (the
+// same presigned upload its map image uses) and pass keepUpload. A blank key is an
 // image not picked yet and is left for the completeness gate.
 func (h *handler) keepContentImages(w http.ResponseWriter, r *http.Request, before, after []model.ContentItem, prefix string) bool {
 	known := map[string]bool{}
@@ -260,29 +308,31 @@ func presentMapImage(m *model.MapImage) *model.MapImage {
 
 func presentChapter(ch model.Chapter) model.Chapter {
 	ch.MapImage = presentMapImage(ch.MapImage)
+	ch.Content = presentContent(ch.Content)
 	return ch
+}
+
+// presentContent is content with its pictures' URLs, in a copy: the slice is shared with what's stored.
+func presentContent(content []model.ContentItem) []model.ContentItem {
+	content = slices.Clone(content)
+	for i, c := range content {
+		if c.Image != nil && c.Image.Key != "" {
+			img := *c.Image
+			img.URL = "/" + img.Key
+			content[i].Image = &img
+		}
+		if c.Monster != nil && c.Monster.Image != nil {
+			m := *c.Monster
+			m.Image = &model.MonsterImage{Key: m.Image.Key, URL: "/" + m.Image.Key}
+			content[i].Monster = &m
+		}
+	}
+	return content
 }
 
 func presentEncounter(enc model.Encounter) model.Encounter {
 	enc.MapImage = presentMapImage(enc.MapImage)
-	if len(enc.Content) > 0 {
-		// Copy before adding URLs: the slice is shared with the stored encounter.
-		content := make([]model.ContentItem, len(enc.Content))
-		copy(content, enc.Content)
-		for i, c := range content {
-			if c.Image != nil && c.Image.Key != "" {
-				img := *c.Image
-				img.URL = "/" + img.Key
-				content[i].Image = &img
-			}
-			if c.Monster != nil && c.Monster.Image != nil {
-				m := *c.Monster
-				m.Image = &model.MonsterImage{Key: m.Image.Key, URL: "/" + m.Image.Key}
-				content[i].Monster = &m
-			}
-		}
-		enc.Content = content
-	}
+	enc.Content = presentContent(enc.Content)
 	enc.Status = enc.Status.Canonical() // stored rows may still say draft/run
 	return enc
 }

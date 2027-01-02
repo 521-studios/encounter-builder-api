@@ -112,6 +112,10 @@ itself. A PUT that sends it back is a 409 with `current` if someone has saved si
 A run's `rev` is the module's room's. A new type read with a rev needs `Stored` and `SetRev` (`model/modulerun.go`).
 Invite tokens travel only in bodies, never a path or a log. No answer may carry another person's `sub`.
 
+A module's and a chapter's own text and pictures (qkv8e) are `content`, a `model.Story`: rows as in a room's content, but only
+markdown, box_text and image. The module's are in its SETTINGS, not its META, because someone with write access may change them.
+A save that leaves `content` out keeps it. Pictures sit under `maps/<module>/settings/` or the chapter's own prefix.
+
 Example modules (r8kxw, module-sharing.md section 11): an admin (`auth.Admin`) opens their own module with
 `PUT /modules/{id}/open`, and everyone may read and copy it (`store/open.go`, `api/open.go`; list row `OPEN`/`MODULE#<id>`).
 `store.ModuleAccess` leaves that out, so an invite still works; `withAccess` adds it, with `via: "open"`, whose reader sees
@@ -123,7 +127,10 @@ item or image that belongs to a person must be added there and to its test.
 
 Monster images (evzz): a creature row's `image.key` is an upload under the encounter's
 `maps/` prefix, from `map-image/upload-url` or `image-from-url` (`internal/imagefetch`: a pasted
-link is downloaded once under an SSRF guard and never logged). Push and pull send it as
+link is downloaded once under an SSRF guard and never logged).
+Hidden data (jzaga): `internal/imageclean` cuts EXIF (location), XMP, comments and trailing bytes from every picture,
+keeping only its rotation. A link's is cleaned before it's stored; a browser's upload sits as sent, `no-store` and
+pending, until the first save that uses it (`keepUpload`) replaces it under the same key or deletes an unreadable one. Push and pull send it as
 `image_path`, a path; lets-roll adds the host.
 
 ## Dev
