@@ -123,7 +123,10 @@ item or image that belongs to a person must be added there and to its test.
 
 Monster images (evzz): a creature row's `image.key` is an upload under the encounter's
 `maps/` prefix, from `map-image/upload-url` or `image-from-url` (`internal/imagefetch`: a pasted
-link is downloaded once under an SSRF guard and never logged). Push and pull send it as
+link is downloaded once under an SSRF guard and never logged).
+Hidden data (jzaga): `internal/imageclean` cuts EXIF (location), XMP, comments and trailing bytes from every picture,
+keeping only its rotation. A link's is cleaned before it's stored; a browser's upload sits as sent, `no-store` and
+pending, until the first save that uses it (`keepUpload`) replaces it under the same key or deletes an unreadable one. Push and pull send it as
 `image_path`, a path; lets-roll adds the host.
 
 ## Dev
