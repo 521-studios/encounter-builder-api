@@ -37,6 +37,12 @@ also be `encounter-builder-<ENV>-api`, a token minted from a user's personal API
 Those are scope-checked (GET needs `eb.read` or `eb.write`, anything else `eb.write`;
 a miss is 403 `insufficient_scope`); SPA tokens aren't. Role checks apply to both.
 
+Who can see the app (04mpl.6, `../521-architect/docs/architecture/admin-app.md`): auth-service's `apps` claim
+must name `encounter-builder`, or the answer is 403 `not_open` (`open` in router.go). Missing claim = empty list, so
+auth-service ships the claim first and goes back last. Not checked: the two invite routes, requests with no token, and
+Let's Roll's own calls. A new route goes inside a checked group; `TestClosedToWhoCantSeeIt` walks the router. Accepting
+an invite first asks auth-service to let the person in (`internal/invited`, scope `apps:invite`), before the link is used up.
+
 API contract: `openapi.yaml` (root symlink to `service/internal/api/openapi.yaml`,
 embedded and served at `/api/app/openapi.yaml`). `TestOpenAPICoversEveryRoute` fails
 when a router route is missing from it, or it documents one that doesn't exist; new

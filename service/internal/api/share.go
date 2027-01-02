@@ -317,10 +317,10 @@ func (h *handler) letIn(w http.ResponseWriter, r *http.Request, m model.Module) 
 		return true
 	case errors.As(err, &no): // every reason reads the same to them
 		slog.InfoContext(r.Context(), "an invite can't let someone in", "module", m.ID, "reason", string(no))
-		writeJSON(w, http.StatusForbidden, errBody("Encounter Builder can’t take new people by invite right now."))
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "invite_refused", "error_description": "Encounter Builder can’t take new people by invite right now."})
 	default:
 		slog.ErrorContext(r.Context(), "let in by an invite", "module", m.ID, "error", err)
-		writeJSON(w, http.StatusServiceUnavailable, errBody("Couldn’t let you in just now. Try again."))
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "invite_failed", "error_description": "Couldn’t let you in just now. Try again."})
 	}
 	return false
 }

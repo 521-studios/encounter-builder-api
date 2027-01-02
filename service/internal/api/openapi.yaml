@@ -21,6 +21,11 @@ info:
     A scope never grants more than the user has: the role checks (GM of the
     Let's Roll game, owner of the module, GM of the run) apply to both kinds.
 
+    **Not open yet.** While Encounter Builder isn't open to everyone, a request with the
+    token of someone who can't see it is a 403 with `error` `not_open` and `app`
+    `encounter-builder`, whatever it asks for. Only the two invite routes still answer.
+    Nothing of theirs is lost.
+
     **Shapes.** Two ways to reach the same encounters:
     - `/modules/{moduleID}`: authored content (no play state), your own or shared with you.
       Answers carry `module_id`. A module you have no access to is a 404. One shared with
@@ -359,6 +364,12 @@ paths:
       responses:
         "200": { description: The module, content: { application/json: { schema: { $ref: "#/components/schemas/Module" } } } }
         "400": { $ref: "#/components/responses/BadRequest" }
+        "403":
+          description: |
+            `invite_refused`: Encounter Builder isn't open to you, and the link can't let you in right
+            now. `not_open`: the same, asked with a personal API token, which can't let anyone in.
+            The link still works.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "404": { description: "Used, cancelled, expired or never made", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "409":
           description: You already have this module. The link still works for someone else.
@@ -368,6 +379,9 @@ paths:
                 allOf:
                   - $ref: "#/components/schemas/Error"
                   - { type: object, properties: { module_id: { type: string }, already: { $ref: "#/components/schemas/Access" } } }
+        "503":
+          description: "`invite_failed`: you couldn't be let in just now. The link still works; try again."
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
   /api/app/modules/{moduleID}/encounters:
     parameters: [{ $ref: "#/components/parameters/moduleID" }]
     get:

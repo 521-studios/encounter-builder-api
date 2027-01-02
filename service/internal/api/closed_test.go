@@ -125,8 +125,8 @@ func TestAnInviteLetsYouIn(t *testing.T) {
 		want   int
 		says   string
 	}{
-		{"no answer", map[string]any{"apps": hasnt}, errors.New("down"), 1, 503, "Couldn’t let you in just now. Try again."},
-		{"removed by an admin", map[string]any{"apps": hasnt}, invited.Refused("removed"), 1, 403, "can’t take new people"},
+		{"no answer", map[string]any{"apps": hasnt}, errors.New("down"), 1, 503, `"error":"invite_failed"`},
+		{"removed by an admin", map[string]any{"apps": hasnt}, invited.Refused("removed"), 1, 403, `"error":"invite_refused"`},
 		{"acting as them", map[string]any{"apps": hasnt, "act": acting}, nil, 0, 403, "not_open"},
 		{"a script", map[string]any{"apps": hasnt, "aud": script}, nil, 0, 403, "not_open"},
 		{"let in", map[string]any{"apps": hasnt}, nil, 1, 200, ""},
