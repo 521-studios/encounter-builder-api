@@ -248,6 +248,7 @@ func (h *handler) mountModules(r chi.Router) {
 	on("POST", "/chapters/{chapterID}/map-image/upload-url", h.mapImageUploadURL, model.AccessWrite)
 
 	on("PUT", "/settings", h.putSettings, model.AccessWrite)
+	on("POST", "/settings/image/upload-url", h.settingsImageUploadURL, model.AccessWrite)
 
 	on("POST", "/copy", h.copyModule, model.AccessRead)
 	on("DELETE", "/members/me", h.leaveModule, model.AccessRead)

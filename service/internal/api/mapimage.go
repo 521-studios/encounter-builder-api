@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/521studios/encounter-builder-api/internal/imageclean"
@@ -38,6 +39,18 @@ func mapKeyPrefix(campaignID, chapterID string) string {
 // random hex, so a chapter can never be called "encounters".
 func encounterMapKeyPrefix(campaignID, encounterID string) string {
 	return "maps/" + campaignID + "/encounters/" + encounterID + "/"
+}
+
+// settingsImagePrefix holds the pictures in the module's own text (qkv8e), beside "encounters".
+func settingsImagePrefix(moduleID string) string { return mapKeyPrefix(moduleID, "settings") }
+
+// settingsImageUploadURL presigns a picture for the module's own text.
+func (h *handler) settingsImageUploadURL(w http.ResponseWriter, r *http.Request) {
+	if h.cfg.Maps == nil {
+		writeJSON(w, http.StatusServiceUnavailable, errBody("map uploads are not configured"))
+		return
+	}
+	h.presignMapImage(w, r, settingsImagePrefix(scopeOf(r).mapPrefix))
 }
 
 // mapImageUploadURL presigns a browser POST of one map image for an existing chapter.
@@ -254,8 +267,8 @@ func contentImageKey(c model.ContentItem) (key, field string) {
 }
 
 // keepContentImages checks every image in the content whose key wasn't already on the
-// encounter (ugom.2): it must sit directly under the encounter's upload prefix (the
-// same presigned upload the room image uses) and pass keepUpload. A blank key is an
+// encounter, chapter or module (ugom.2): it must sit directly under its upload prefix (the
+// same presigned upload its map image uses) and pass keepUpload. A blank key is an
 // image not picked yet and is left for the completeness gate.
 func (h *handler) keepContentImages(w http.ResponseWriter, r *http.Request, before, after []model.ContentItem, prefix string) bool {
 	known := map[string]bool{}
@@ -295,29 +308,31 @@ func presentMapImage(m *model.MapImage) *model.MapImage {
 
 func presentChapter(ch model.Chapter) model.Chapter {
 	ch.MapImage = presentMapImage(ch.MapImage)
+	ch.Content = presentContent(ch.Content)
 	return ch
+}
+
+// presentContent is content with its pictures' URLs, in a copy: the slice is shared with what's stored.
+func presentContent(content []model.ContentItem) []model.ContentItem {
+	content = slices.Clone(content)
+	for i, c := range content {
+		if c.Image != nil && c.Image.Key != "" {
+			img := *c.Image
+			img.URL = "/" + img.Key
+			content[i].Image = &img
+		}
+		if c.Monster != nil && c.Monster.Image != nil {
+			m := *c.Monster
+			m.Image = &model.MonsterImage{Key: m.Image.Key, URL: "/" + m.Image.Key}
+			content[i].Monster = &m
+		}
+	}
+	return content
 }
 
 func presentEncounter(enc model.Encounter) model.Encounter {
 	enc.MapImage = presentMapImage(enc.MapImage)
-	if len(enc.Content) > 0 {
-		// Copy before adding URLs: the slice is shared with the stored encounter.
-		content := make([]model.ContentItem, len(enc.Content))
-		copy(content, enc.Content)
-		for i, c := range content {
-			if c.Image != nil && c.Image.Key != "" {
-				img := *c.Image
-				img.URL = "/" + img.Key
-				content[i].Image = &img
-			}
-			if c.Monster != nil && c.Monster.Image != nil {
-				m := *c.Monster
-				m.Image = &model.MonsterImage{Key: m.Image.Key, URL: "/" + m.Image.Key}
-				content[i].Monster = &m
-			}
-		}
-		enc.Content = content
-	}
+	enc.Content = presentContent(enc.Content)
 	enc.Status = enc.Status.Canonical() // stored rows may still say draft/run
 	return enc
 }

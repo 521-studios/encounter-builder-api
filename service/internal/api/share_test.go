@@ -71,7 +71,7 @@ func share(t *testing.T) shared {
 func TestModuleRoutesByAccess(t *testing.T) {
 	guestMay := []string{"GET ", "GET /encounters", "GET /encounters/{encounterID}", "GET /chapters", "GET /settings", "POST /copy", "DELETE /members/me"}
 	writerMay := append([]string{"POST /encounters", "PUT /encounters/{encounterID}", "DELETE /encounters/{encounterID}", "POST /encounters/{encounterID}/map-image/upload-url", "POST /encounters/{encounterID}/image-from-url",
-		"POST /chapters", "PUT /chapters/{chapterID}", "DELETE /chapters/{chapterID}", "POST /chapters/{chapterID}/map-image/upload-url", "PUT /settings"}, guestMay...)
+		"POST /chapters", "PUT /chapters/{chapterID}", "DELETE /chapters/{chapterID}", "POST /chapters/{chapterID}/map-image/upload-url", "PUT /settings", "POST /settings/image/upload-url"}, guestMay...)
 	const prefix = "/api/app/modules/{moduleID}"
 	r := chi.NewRouter()
 	(&handler{}).mountModules(r)
@@ -550,6 +550,11 @@ func copyFixture(t *testing.T) (shared, *fakeMaps) {
 		}
 	})
 	key("maps/" + s.mod + "/encounters/" + s.room + "/not-used.png")
+	for path, k := range map[string]string{"/settings": "settings/cover.png", "/chapters/" + s.chapter: s.chapter + "/street.png"} { // qkv8e
+		if rec := do(t, s.owner, http.MethodPut, s.base+path, storyBody(path, key("maps/"+s.mod+"/"+k))); rec.Code != http.StatusOK {
+			t.Fatalf("%s = %d %s", path, rec.Code, rec.Body)
+		}
+	}
 	if rec := do(t, s.owner, http.MethodPost, "/api/app/runs", `{"module_id":"`+s.mod+`"}`); rec.Code != http.StatusCreated {
 		t.Fatalf("run = %d %s", rec.Code, rec.Body)
 	}
@@ -573,7 +578,7 @@ func TestCopyModule(t *testing.T) {
 		}
 	}
 	slices.Sort(sks)
-	if want := []string{"CHAPTER#" + s.chapter, "ENCOUNTER#" + s.room, "META"}; !slices.Equal(sks, want) {
+	if want := []string{"CHAPTER#" + s.chapter, "ENCOUNTER#" + s.room, "META", "SETTINGS"}; !slices.Equal(sks, want) {
 		t.Fatalf("copied %v, want %v", sks, want)
 	}
 	if m, _ := s.h.cfg.Store.GetModule(context.Background(), c.ID); c.Rev == "" || m.Rev != c.Rev {
@@ -597,6 +602,12 @@ func TestCopyModule(t *testing.T) {
 	slices.Sort(got)
 	if !slices.Equal(got, []string{"item.png", "old.png", "wolf.png"}) {
 		t.Errorf("pictures copied: %v", got)
+	}
+
+	for sk, k := range map[string]string{"SETTINGS": "settings/cover.png", "CHAPTER#" + s.chapter: s.chapter + "/street.png"} { // qkv8e
+		if at := "maps/" + c.ID + "/" + k; fm.objects[at] == "" || !strings.Contains(av(s.mem.items["MODULE#"+c.ID+"\x00"+sk]["payload"]), at) {
+			t.Errorf("%s: the copy's picture isn't at %s", sk, at)
+		}
 	}
 
 	// It's theirs: it runs, it's edited, and it outlives the original's sharing.

@@ -64,6 +64,7 @@ func (sc scope) chapter(ch model.Chapter) model.Chapter {
 }
 
 func (sc scope) settings(cs model.CampaignSettings) model.CampaignSettings {
+	cs.Content = presentContent(cs.Content)
 	cs.CampaignID, cs.ModuleID = "", sc.moduleID
 	return cs
 }

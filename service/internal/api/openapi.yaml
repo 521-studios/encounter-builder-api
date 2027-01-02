@@ -519,7 +519,7 @@ paths:
     parameters: [{ $ref: "#/components/parameters/moduleID" }, { $ref: "#/components/parameters/chapterID" }]
     post:
       tags: [modules]
-      summary: Get a presigned upload for a chapter's map image
+      summary: Get a presigned upload for a chapter's map image, or a picture in its text
       x-scopes: [eb.write]
       requestBody: { $ref: "#/components/requestBodies/UploadURLInput" }
       responses:
@@ -537,13 +537,24 @@ paths:
         "200": { $ref: "#/components/responses/Settings" }
     put:
       tags: [modules]
-      summary: Set the module's party defaults
+      summary: Set the module's party defaults (each one left out is cleared), and its own text and pictures
       x-scopes: [eb.write]
       requestBody: { $ref: "#/components/requestBodies/SettingsInput" }
       responses:
         "200": { $ref: "#/components/responses/Settings" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "409": { $ref: "#/components/responses/Stale" }
+  /api/app/modules/{moduleID}/settings/image/upload-url:
+    parameters: [{ $ref: "#/components/parameters/moduleID" }]
+    post:
+      tags: [modules]
+      summary: Get a presigned upload for a picture in the module's own text
+      x-scopes: [eb.write]
+      requestBody: { $ref: "#/components/requestBodies/UploadURLInput" }
+      responses:
+        "200": { $ref: "#/components/responses/UploadURL" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "503": { $ref: "#/components/responses/NotConfigured" }
 
   # ---- runs ----
   /api/app/runs:
@@ -798,7 +809,7 @@ components:
       content: { application/json: { schema: { $ref: "#/components/schemas/ChapterInput" } } }
     SettingsInput:
       required: true
-      content: { application/json: { schema: { allOf: [{ $ref: "#/components/schemas/ModuleDefaults" }, { type: object, properties: { rev: { $ref: "#/components/schemas/Rev" } } }] } } }
+      content: { application/json: { schema: { allOf: [{ $ref: "#/components/schemas/ModuleDefaults" }, { type: object, properties: { rev: { $ref: "#/components/schemas/Rev" }, content: { $ref: "#/components/schemas/StoryPatch" } } }] } } }
     UploadURLInput:
       required: true
       content:
@@ -994,6 +1005,7 @@ components:
         - $ref: "#/components/schemas/ModuleDefaults"
         - type: object
           properties:
+            content: { $ref: "#/components/schemas/Story" }
             updated_at: { type: string, format: date-time }
             rev: { $ref: "#/components/schemas/Rev" }
     Scope:
@@ -1015,6 +1027,7 @@ components:
             map_positions: { description: "opaque layout the app owns" }
             map_image: { $ref: "#/components/schemas/MapImage" }
             source: { $ref: "#/components/schemas/Source" }
+            content: { $ref: "#/components/schemas/Story" }
             created_at: { type: string, format: date-time }
             updated_at: { type: string, format: date-time }
     ChapterInput:
@@ -1029,6 +1042,7 @@ components:
             map_positions: { description: "opaque layout the app owns" }
             map_image: { $ref: "#/components/schemas/MapImagePatch" }
             source: { description: "omit: unchanged; null: remove", oneOf: [{ type: "null" }, { $ref: "#/components/schemas/Source" }] }
+            content: { $ref: "#/components/schemas/StoryPatch" }
     MapImage:
       type: object
       properties:
@@ -1191,6 +1205,30 @@ components:
     Currency:
       type: object
       properties: { cp: { type: integer }, sp: { type: integer }, gp: { type: integer }, pp: { type: integer } }
+    Story:
+      type: array
+      description: "A module's or chapter's own text and pictures, in order; left out when there are none"
+      items: { $ref: "#/components/schemas/StoryItem" }
+    StoryPatch:
+      description: "omit: unchanged; null or []: remove them all; a list replaces the whole list"
+      oneOf: [{ type: "null" }, { $ref: "#/components/schemas/Story" }]
+    StoryItem:
+      type: object
+      description: |
+        A row as in a room's content, with the field its `type` uses: `image` for a picture,
+        `markdown` for the other two. Any other field is dropped. An image's key comes from the
+        chapter's map-image upload-url (so a chapter being created can't have one yet), or the module's settings/image upload-url.
+      required: [id, type]
+      properties:
+        id: { type: string, minLength: 1, description: "different in each row, and kept: two people's saves are merged by it" }
+        type: { type: string, enum: [markdown, box_text, image] }
+        markdown:
+          type: object
+          properties: { title: { type: string }, body: { type: string } }
+        image:
+          type: object
+          properties: { key: { type: string }, url: { type: string, readOnly: true }, caption: { type: string }, alt: { type: string } }
+        source: { $ref: "#/components/schemas/Source" }
     ContentItem:
       type: object
       description: |

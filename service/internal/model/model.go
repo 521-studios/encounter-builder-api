@@ -908,6 +908,7 @@ type Chapter struct {
 	MapPositions json.RawMessage `json:"map_positions,omitempty"`
 	MapImage     *MapImage       `json:"map_image,omitempty"`
 	Source       *Source         `json:"source,omitempty"` // gql1.1
+	Content      Story           `json:"content,omitempty"`
 	CreatedAt    time.Time       `json:"created_at"`
 	UpdatedAt    time.Time       `json:"updated_at"`
 }
@@ -1026,6 +1027,7 @@ type ChapterInput struct {
 	MapPositions *json.RawMessage `json:"map_positions,omitempty"`
 	MapImage     MapImagePatch    `json:"map_image"`
 	Source       Patch[Source]    `json:"source"` // omit keeps, null clears (gql1.1)
+	Content      StoryPatch       `json:"content"`
 }
 
 func (in ChapterInput) Validate() error {
@@ -1033,6 +1035,9 @@ func (in ChapterInput) Validate() error {
 		return fmt.Errorf("name is required")
 	}
 	if err := in.Source.Value.Validate(""); err != nil {
+		return err
+	}
+	if err := validateStoryPatch(in.Content); err != nil {
 		return err
 	}
 	return validateParty(in.PartyLevel, in.PartySize)
@@ -1048,22 +1053,27 @@ type CampaignSettings struct {
 	PartyLevel *int       `json:"party_level,omitempty"`
 	PartySize  *int       `json:"party_size,omitempty"`
 	Edition    *string    `json:"edition,omitempty"` // fe1z: "legacy" or "remastered"; nil = remastered first
+	Content    Story      `json:"content,omitempty"` // the module's own text and pictures
 	UpdatedAt  *time.Time `json:"updated_at,omitempty"`
 	Rev        string     `json:"rev,omitempty"` // see Encounter.Rev
 }
 
-// CampaignSettingsInput is the client-writable shape (PUT replaces the settings;
-// server owns campaign id + timestamp).
+// CampaignSettingsInput is the client-writable shape (PUT replaces the settings, but keeps
+// content that isn't sent; server owns campaign id + timestamp).
 type CampaignSettingsInput struct {
-	Rev        string  `json:"rev,omitempty"`
-	PartyLevel *int    `json:"party_level,omitempty"`
-	PartySize  *int    `json:"party_size,omitempty"`
-	Edition    *string `json:"edition,omitempty"`
+	Rev        string     `json:"rev,omitempty"`
+	PartyLevel *int       `json:"party_level,omitempty"`
+	PartySize  *int       `json:"party_size,omitempty"`
+	Edition    *string    `json:"edition,omitempty"`
+	Content    StoryPatch `json:"content"`
 }
 
 func (in CampaignSettingsInput) Validate() error {
 	if in.Edition != nil && *in.Edition != "legacy" && *in.Edition != "remastered" {
 		return fmt.Errorf("edition must be legacy or remastered")
+	}
+	if err := validateStoryPatch(in.Content); err != nil {
+		return err
 	}
 	return validateParty(in.PartyLevel, in.PartySize)
 }
