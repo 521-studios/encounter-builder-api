@@ -93,6 +93,15 @@ func (s *Source) Token(ctx context.Context) (string, error) {
 	return s.tok, nil
 }
 
+// Forget drops a token that was refused, so the next Token call fetches a new one.
+func (s *Source) Forget(token string) {
+	s.sem <- struct{}{} // held for one fetch at most, which has a timeout
+	defer func() { <-s.sem }()
+	if s.tok == token {
+		s.tok = ""
+	}
+}
+
 // discover reads token_endpoint from the issuer's OIDC discovery document.
 func (s *Source) discover(ctx context.Context) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.issuer+"/.well-known/openid-configuration", nil)

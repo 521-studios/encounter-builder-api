@@ -12,6 +12,7 @@ import (
 	"github.com/521studios/encounter-builder-api/internal/model"
 	"github.com/521studios/encounter-builder-api/internal/store"
 	"github.com/go-chi/chi/v5"
+	"github.com/lestrrat-go/jwx/v2/jwt"
 )
 
 // moduleRoutes mounts the /modules and /runs routes as caller sub, with the verified-token context the auth middleware would set.
@@ -20,10 +21,15 @@ func moduleRoutes(h *handler, sub string) http.Handler {
 	r.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 			ctx := auth.WithSubject(auth.WithRawToken(req.Context(), "user-bearer"), sub)
+			if auth.Token(ctx) == nil {
+				tok, _ := jwt.NewBuilder().Subject(sub).Claim("apps", []any{appName}).Build()
+				ctx = auth.WithToken(ctx, tok)
+			}
 			next.ServeHTTP(w, req.WithContext(ctx))
 		})
 	})
 	h.mountModules(r)
+	h.mountInvites(r)
 	h.mountExamples(r)
 	h.mountRuns(r)
 	return r

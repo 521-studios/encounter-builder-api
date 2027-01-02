@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/521studios/encounter-builder-api/internal/auth"
+	"github.com/521studios/encounter-builder-api/internal/invited"
 	"github.com/521studios/encounter-builder-api/internal/maps"
 	"github.com/521studios/encounter-builder-api/internal/model"
 	"github.com/521studios/encounter-builder-api/internal/store"
@@ -277,6 +278,9 @@ func (h *handler) acceptInvite(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, map[string]any{"error": "you already have this module", "module_id": m.ID, "already": m.Access})
 		return
 	}
+	if !h.letIn(w, r, m) { // before the link is used up, so it can be tried again
+		return
+	}
 	err := h.cfg.Store.AcceptInvite(r.Context(), inv, auth.Subject(r.Context()),
 		model.Member{ID: newID(), Name: name, Access: inv.Access, JoinedAt: time.Now().UTC()})
 	if errors.Is(err, store.ErrNotFound) {
@@ -289,6 +293,36 @@ func (h *handler) acceptInvite(w http.ResponseWriter, r *http.Request) {
 	}
 	m.Access = inv.Access
 	writeJSON(w, http.StatusOK, moduleAnswer(m))
+}
+
+// letIn sees to it that whoever accepts an invite to m can see Encounter Builder (04mpl.6).
+// On failure it writes the answer and returns false.
+func (h *handler) letIn(w http.ResponseWriter, r *http.Request, m model.Module) bool {
+	tok := auth.Token(r.Context())
+	if auth.Sees(tok, appName) {
+		return true
+	}
+	// Only the person themselves, in our own page, can be let in.
+	if auth.Actor(tok) != "" || auth.FromScript(tok) {
+		notOpen(w)
+		return false
+	}
+	err := errors.New("not configured")
+	if h.cfg.Invited != nil {
+		err = h.cfg.Invited.LetIn(r.Context(), auth.Subject(r.Context()), m.OwnerSub)
+	}
+	var no invited.Refused
+	switch {
+	case err == nil:
+		return true
+	case errors.As(err, &no): // every reason reads the same to them
+		slog.InfoContext(r.Context(), "an invite can't let someone in", "module", m.ID, "reason", string(no))
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "invite_refused", "error_description": "Encounter Builder can’t take new people by invite right now."})
+	default:
+		slog.ErrorContext(r.Context(), "let in by an invite", "module", m.ID, "error", err)
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "invite_failed", "error_description": "Couldn’t let you in just now. Try again."})
+	}
+	return false
 }
 
 // copyModule makes the caller their own copy of a module they can read.
