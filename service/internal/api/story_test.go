@@ -200,3 +200,34 @@ func TestStory_TooBig(t *testing.T) {
 		}
 	}
 }
+
+// The same for a chapter: a rename that knows nothing of the text, and sends no rev.
+func TestStory_ChapterKeepsTheNewestText(t *testing.T) {
+	h, mem := newHandler(t, true, 0)
+	me := moduleRoutes(h, "u7")
+	m := decodeJSON[model.Module](t, do(t, me, "POST", "/api/app/modules", `{"name":"AV"}`))
+	chapters := "/api/app/modules/" + m.ID + "/chapters"
+	ch := decodeJSON[model.Chapter](t, do(t, me, "POST", chapters, `{"name":"Old"}`))
+	theirs := 0
+	during := func(f func()) {
+		mem.onGet = func(sk string) {
+			if sk == "CHAPTER#"+ch.ID {
+				mem.onGet = nil
+				f()
+			}
+		}
+	}
+	during(func() {
+		theirs = do(t, me, "PUT", chapters+"/"+ch.ID, `{"name":"Old","content":[{"id":"t","type":"markdown","markdown":{"body":"theirs"}}]}`).Code
+	})
+	rec := do(t, me, "PUT", chapters+"/"+ch.ID, `{"name":"New"}`)
+	got := do(t, me, "GET", chapters, "").Body.String()
+	if theirs != 200 || rec.Code != 200 || !strings.Contains(got, `"theirs"`) || !strings.Contains(got, `"New"`) {
+		t.Errorf("theirs %d, mine %d %s, then %s", theirs, rec.Code, rec.Body, got)
+	}
+	// One deleted meanwhile stays deleted.
+	during(func() { do(t, me, "DELETE", chapters+"/"+ch.ID, "") })
+	if rec := do(t, me, "PUT", chapters+"/"+ch.ID, `{"name":"Back"}`); rec.Code != http.StatusNotFound {
+		t.Errorf("saved over a deleted chapter = %d %s, want 404", rec.Code, rec.Body)
+	}
+}
